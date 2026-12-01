@@ -35,6 +35,8 @@ pub struct Runner {
     timer_shown: Vec<(KeyId, KeyView)>,
     /// Push to talk is held: any key release ends it (also after a page change).
     ptt_held: bool,
+    /// Last deck error, logged once until it changes or the deck works again.
+    last_error: Option<String>,
     /// How often the dashboard samples while it is on screen.
     pub dash_poll: Duration,
     last_sample: Option<Instant>,
@@ -165,7 +167,7 @@ impl Runner {
     pub fn new(profile: Profile) -> Self {
         let nav = Navigator::new(&profile.start_page);
         Runner { profile, nav, deck: None, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, last_error: None, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
     }
 
     /// New profile from disk (after the Ulanzi editor closed): start page, shown on the next connect.
@@ -337,9 +339,17 @@ impl Runner {
             return Step::Wait;
         }
         match self.turn(open, os, time_hms) {
-            Ok(()) => Step::Idle,
+            Ok(()) => {
+                self.last_error = None;
+                Step::Idle
+            }
             Err(e) => {
-                tracing::warn!("deck: {e:#}");
+                // Unplugged deck: one line, not one every 2 s.
+                let msg = format!("{e:#}");
+                if self.last_error.as_deref() != Some(msg.as_str()) {
+                    tracing::warn!("deck: {msg} (retrying every 2 s)");
+                    self.last_error = Some(msg);
+                }
                 self.deck = None; // reconnect next time, page stack is kept
                 Step::Wait
             }

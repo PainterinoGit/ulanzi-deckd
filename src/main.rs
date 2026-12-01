@@ -155,7 +155,8 @@ fn discord_login() -> anyhow::Result<()> {
 fn run() -> anyhow::Result<()> {
     config::set(config::load(&deckd_dir()?.join("deckd.toml")));
     let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
-    let profile = profile::load_active(&root)?;
+    let profile = profile::load_active(&root).map_err(|e| anyhow::anyhow!(
+        "no Ulanzi Studio profile found ({e:#}). Install Ulanzi Studio, set up your keys, quit it and start deckd again"))?;
     tracing::info!("profile {:?}, {} pages", profile.name, profile.pages.len());
     let (brightness, font) = (profile.brightness, profile.font.clone());
     let mut open = move || -> anyhow::Result<Box<dyn device::Deck>> { Ok(Box::new(device::hid::open(brightness, &font)?)) };
