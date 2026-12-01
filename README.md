@@ -87,6 +87,46 @@ folder = "Dashboard"
 Without a chosen setting, the Discord volume key steps through 50 / 100 / 150 / 200 % and the server stats key
 counts the people in voice channels of the server you are in.
 
+## Day to day
+
+- **Change keys:** open Ulanzi Studio, edit, quit it completely (also from the tray). deckd releases the deck while
+  Ulanzi Studio runs and shows your changes within a few seconds after it closes.
+- **Update deckd:** stop it (`Stop-Process -Name deckd`), run the new `deckd.exe --install`, start it again.
+- **Remove deckd:** `deckd --uninstall` (Ulanzi Studio starts with Windows again), then delete
+  `%LOCALAPPDATA%\deckd` and `%APPDATA%\deckd`.
+
+## Troubleshooting
+
+Look at `%LOCALAPPDATA%\deckd\deckd.log` first; every key press that does nothing is logged with the reason.
+
+| Symptom | Fix |
+|---|---|
+| Deck stays dark or shows Ulanzi's screen | Ulanzi Studio (or `UlanziDeck.exe` in the tray) is still running; quit it. |
+| Nothing happens at all, no `deckd` in Task Manager | Start `%LOCALAPPDATA%\deckd\deckd.exe`; only one deckd runs at a time. |
+| OBS keys do nothing, log says `OBS: not reachable` | Start OBS and enable the WebSocket server (Tools → WebSocket Server Settings). |
+| Discord keys log `not logged in` / `Discord: not running` | Run `deckd --discord-login` (Discord must be open), then restart deckd. |
+| Discord camera / screen share refused | Discord only allows them inside a voice channel. |
+| Twitch clip: `Channel offline` | Clips and markers only work while you are live. |
+
+## Set up with an AI assistant
+
+You can let a coding assistant with terminal access (for example Claude Code) do the setup. Paste this prompt:
+
+```text
+Set up deckd (https://github.com/PainterinoGit/deckd) for my Ulanzi D200 on this Windows PC.
+Read its README first and follow it. Steps:
+1. Check that Ulanzi Studio is installed and that my keys are set up there; tell me to quit it
+   (also from the tray) and wait until UlanziDeck.exe is no longer running.
+2. Download the latest deckd.exe from the GitHub releases (or build it with cargo if I prefer),
+   run `deckd.exe --install`, start %LOCALAPPDATA%\deckd\deckd.exe and check deckd.log for "deck connected".
+3. Ask me whether I use OBS, Discord or Twitch keys and set up only those, as the README describes.
+   Never ask me to paste a Client Secret, token or password into the chat: let me type the secret
+   myself when `deckd --discord-login` asks for it in my terminal.
+4. Ask whether I want %APPDATA%\deckd\deckd.toml (Discord audio devices, clock folder) and write it
+   with device names from my PC.
+5. At the end, ask me to press a few keys and check deckd.log for errors.
+```
+
 ## Build
 
 ```powershell
