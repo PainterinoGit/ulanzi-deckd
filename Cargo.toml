@@ -1,0 +1,33 @@
+[package]
+name = "deckd"
+version = "0.1.0"
+edition = "2024"
+description = "Runs an Ulanzi D200 stream deck without Ulanzi Studio in the background (unofficial)"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/PainterinoGit/deckd"
+readme = "README.md"
+keywords = ["ulanzi", "d200", "stream-deck", "obs", "discord"]
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+nvml-wrapper = "0.13.0"
+rodio = "0.23.0"
+ryu-js = "1.0.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+tungstenite = "0.30.0"
+ureq = { version = "3.5.2", features = ["json"] }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Security_Cryptography"] }
+windows-core = "0.101.0"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_System_Console", "Win32_Security", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+winreg = "0.56.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+
+[[bin]]
+name = "deckd"
+path = "src/main.rs"

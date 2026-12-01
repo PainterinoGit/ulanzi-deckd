@@ -1,0 +1,143 @@
+/// Everything an action does to the PC; faked in tests.
+pub trait Os {
+    /// ShellExecute "open": exe, .lnk, file, URL or protocol (steam://, discord://).
+    fn shell_open(&mut self, target: &str) -> anyhow::Result<()>;
+    /// Press all keys in order, release in reverse.
+    fn send_combo(&mut self, keys: &[u16]) -> anyhow::Result<()>;
+    /// Plays this file, or stops it if it is still playing.
+    fn sound_toggle(&mut self, _path: &str) -> anyhow::Result<()> {
+        anyhow::bail!("sound not supported")
+    }
+    fn sound_stop_all(&mut self) {}
+    /// Default playback device for console, multimedia and communications.
+    fn set_default_render(&mut self, _device_id: &str) -> anyhow::Result<()> {
+        anyhow::bail!("audio not supported")
+    }
+    /// Flips mute of the default playback device; returns the new state (true = muted).
+    fn toggle_mute(&mut self) -> anyhow::Result<bool> {
+        anyhow::bail!("mute not supported")
+    }
+    fn is_muted(&mut self) -> anyhow::Result<bool> {
+        anyhow::bail!("mute not supported")
+    }
+    /// obs-websocket request (answer and state come back as events).
+    fn obs(&mut self, _kind: &str, _data: serde_json::Value) -> anyhow::Result<()> {
+        anyhow::bail!("OBS not supported")
+    }
+    /// OBS events since the last call.
+    fn obs_events(&mut self) -> Vec<crate::obs::ObsEvent> {
+        Vec::new()
+    }
+    /// Discord key command; runs in the background, state comes back as events.
+    fn discord(&mut self, _c: crate::discord::client::Cmd) {}
+    /// Discord events since the last call.
+    fn discord_events(&mut self) -> Vec<crate::discord::client::DiscordEvent> {
+        Vec::new()
+    }
+    /// Twitch stream marker + clip (only called while live); runs in the background.
+    fn twitch_clip(&mut self) {}
+    /// System metrics for the dashboard keys.
+    fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
+        None
+    }
+}
+
+/// Programs like OBS load files relative to the working directory (locale/en-US.ini): start them in their own folder.
+pub fn work_dir(target: &str) -> Option<String> {
+    let p = std::path::Path::new(target);
+    if !p.is_absolute() {
+        return None; // "chrome", "calc", URLs and protocols
+    }
+    p.parent().map(|d| d.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn work_dir_is_the_program_folder() {
+        assert_eq!(super::work_dir(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe").as_deref(), Some(r"C:\Program Files\obs-studio\bin\64bit"));
+        assert_eq!(super::work_dir(r"C:\Users\x\Shortcuts\Claude.lnk").as_deref(), Some(r"C:\Users\x\Shortcuts"));
+        for no in ["steam://open/main", "discord://", "chrome", "calc", "https://claude.ai"] {
+            assert_eq!(super::work_dir(no), None, "{no}");
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct WinOs {
+    sound: super::sound::SoundBoard,
+    pub obs: Option<crate::obs::client::ObsClient>,
+    pub twitch: Option<crate::twitch::api::TwitchWorker>,
+    pub discord: Option<crate::discord::client::DiscordClient>,
+    sysmon: crate::sysmon::sample::Sampler,
+}
+
+impl Os for WinOs {
+    fn obs(&mut self, kind: &str, data: serde_json::Value) -> anyhow::Result<()> {
+        self.obs.as_ref().ok_or_else(|| anyhow::anyhow!("OBS client not started"))?.send(kind, data);
+        Ok(())
+    }
+    fn obs_events(&mut self) -> Vec<crate::obs::ObsEvent> {
+        self.obs.as_ref().map(|c| c.events()).unwrap_or_default()
+    }
+    fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
+        Some(self.sysmon.sample())
+    }
+    fn discord(&mut self, c: crate::discord::client::Cmd) {
+        match &self.discord {
+            Some(d) => d.send(c),
+            None => tracing::info!("Discord {c:?}: client not started"),
+        }
+    }
+    fn discord_events(&mut self) -> Vec<crate::discord::client::DiscordEvent> {
+        self.discord.as_ref().map(|d| d.events()).unwrap_or_default()
+    }
+    fn twitch_clip(&mut self) {
+        if let Some(t) = &self.twitch {
+            t.request_clip();
+        }
+    }
+    fn sound_toggle(&mut self, path: &str) -> anyhow::Result<()> {
+        self.sound.toggle(path)
+    }
+    fn sound_stop_all(&mut self) {
+        self.sound.stop_all()
+    }
+    fn set_default_render(&mut self, device_id: &str) -> anyhow::Result<()> {
+        super::audio::set_default(device_id)
+    }
+    fn toggle_mute(&mut self) -> anyhow::Result<bool> {
+        let muted = !super::audio::get_mute()?;
+        super::audio::set_mute(muted)?;
+        Ok(muted)
+    }
+    fn is_muted(&mut self) -> anyhow::Result<bool> {
+        super::audio::get_mute()
+    }
+
+    fn shell_open(&mut self, target: &str) -> anyhow::Result<()> {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (verb, file) = (wide("open"), wide(target));
+        let dir = work_dir(target).map(|d| wide(&d));
+        let dir_ptr = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+        let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), dir_ptr, SW_SHOWNORMAL) };
+        // ShellExecute returns a value > 32 on success.
+        anyhow::ensure!(r as isize > 32, "ShellExecute {target:?} failed: {}", r as isize);
+        Ok(())
+    }
+
+    fn send_combo(&mut self, keys: &[u16]) -> anyhow::Result<()> {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+        let input = |vk: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } },
+        };
+        let all: Vec<INPUT> = keys.iter().map(|&k| input(k, false)).chain(keys.iter().rev().map(|&k| input(k, true))).collect();
+        // One call: Windows inserts it atomically, so no key is left down if a later part fails.
+        let sent = unsafe { SendInput(all.len() as u32, all.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        anyhow::ensure!(sent as usize == all.len(), "SendInput sent {sent}/{}", all.len());
+        Ok(())
+    }
+}

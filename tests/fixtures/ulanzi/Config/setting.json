@@ -1,0 +1,15 @@
+{
+	"Brightness": 86,
+    "CurrentDevice": "Ulanzi Deck",
+    "CurrentProfile": "My Deck",
+    "Font": {
+        "Align": "top",
+        "Color": 16777215,
+        "FontName": "Source Han Sans SC",
+        "ShowTitle": true,
+        "Size": 10,
+        "Weight": 80
+    },
+    "HiddenActions": [
+    ]
+}

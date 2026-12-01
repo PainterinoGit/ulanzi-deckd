@@ -1,0 +1,868 @@
+use crate::actions::{self, Os, Outcome};
+use crate::device::{Deck, Incoming, KeyView};
+use crate::key::{DeckEvent, KeyId};
+use crate::nav::Navigator;
+use crate::profile::Profile;
+use crate::render::key_view;
+use std::time::{Duration, Instant};
+
+pub const READ_TIMEOUT: Duration = Duration::from_millis(500);
+pub const KEEP_ALIVE: Duration = Duration::from_secs(5);
+/// How often the Ton key re-reads Windows mute (catches keyboard mute keys).
+pub const MUTE_POLL: Duration = Duration::from_millis(500);
+const MUTE_ACTION: &str = "com.ulanzi.ulanzistudio.sysmon.mute";
+const SYSMON: &str = "com.ulanzi.ulanzistudio.sysmon.";
+
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    /// Ran normally; call again.
+    Idle,
+    /// Ulanzi Studio holds the deck or the deck is gone: sleep ~2 s, then call again.
+    Wait,
+}
+
+pub struct Runner {
+    pub profile: Profile,
+    pub nav: Navigator,
+    deck: Option<Box<dyn Deck>>,
+    last_alive: Instant,
+    muted: Option<bool>,
+    last_mute_poll: Option<Instant>,
+    obs: ObsState,
+    discord: DiscordState,
+    last_timer: Option<Instant>,
+    /// Timer keys as last drawn by tick_timers (only changed ones are sent).
+    timer_shown: Vec<(KeyId, KeyView)>,
+    /// Push to talk is held: any key release ends it (also after a page change).
+    ptt_held: bool,
+    /// How often the dashboard samples while it is on screen.
+    pub dash_poll: Duration,
+    last_sample: Option<Instant>,
+    metrics: crate::sysmon::sample::Metrics,
+    history: std::collections::HashMap<String, Vec<f64>>,
+}
+
+/// What Discord last told us; reset when the connection ends.
+#[derive(Default)]
+struct DiscordState {
+    voice: crate::discord::client::Voice,
+    video: bool,
+    screen: bool,
+    ptt: bool,
+    pings: u32,
+    stats: std::collections::HashMap<String, Option<u32>>,
+}
+
+impl DiscordState {
+    fn apply(&mut self, e: crate::discord::client::DiscordEvent) {
+        use crate::discord::client::DiscordEvent::*;
+        match e {
+            Voice(v) => self.voice = v,
+            Video(on) => self.video = on,
+            Screen(on) => self.screen = on,
+            Ptt(on) => self.ptt = on,
+            Pings(n) => self.pings = n,
+            Stats { guild, users } => {
+                self.stats.insert(guild, users);
+            }
+            Disconnected => *self = DiscordState::default(),
+            Connected => {}
+        }
+    }
+
+    fn view(&self, def: &crate::profile::KeyDef, action: &str) -> KeyView {
+        let with_text = |text: String| KeyView { text, ..key_view(def, 0) };
+        match action {
+            "mute" => key_view(def, self.voice.mute as usize),
+            "deafen" => key_view(def, self.voice.deaf as usize),
+            "pushtotalk" => key_view(def, self.ptt as usize),
+            "togglevideo" => key_view(def, self.video as usize),
+            "togglescreenshare" => key_view(def, self.screen as usize),
+            // Both states may share one picture: the text says which mode is on.
+            "togglepushtotalk" => KeyView { text: if self.voice.ptt_mode { "PTT" } else { "Voice" }.into(), ..key_view(def, self.voice.ptt_mode as usize) },
+            "setaudiodevice" => match &self.voice.out_device {
+                // "Kopfhörer (Realtek USB Audio)" -> "Kopfhörer"
+                Some(d) => with_text(d.split(" (").next().unwrap_or(d).to_string()),
+                None => key_view(def, 0),
+            },
+            "notification" if self.pings > 0 => {
+                KeyView { text: if self.pings > 99 { "99+".into() } else { self.pings.to_string() }, ..key_view(def, 1) }
+            }
+            "volumecontrol" => {
+                let v = if def.param["device"] == "input" { self.voice.in_volume } else { self.voice.out_volume };
+                v.map_or_else(|| key_view(def, 0), |v| with_text(v.to_string()))
+            }
+            "serverstats" => match self.stats.get(def.param["guildId"].as_str().unwrap_or_default()) {
+                Some(Some(n)) => with_text(n.to_string()),
+                Some(None) => with_text("--".into()),
+                None => key_view(def, 0),
+            },
+            _ => key_view(def, 0),
+        }
+    }
+}
+
+/// What OBS last told us; reset to "off" when the connection ends.
+#[derive(Default)]
+struct ObsState {
+    stream: bool,
+    record: bool,
+    paused: bool,
+    mics: std::collections::HashMap<String, bool>,
+    scene: Option<String>,
+    /// When the stream started (as far as we know).
+    stream_since: Option<Instant>,
+    /// Recorded time before the current run (pauses are not counted) and when that run started.
+    record_base: Duration,
+    record_since: Option<Instant>,
+}
+
+/// 0:05:03 style; under an hour 5:03.
+pub fn hms(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+impl ObsState {
+    fn apply(&mut self, e: crate::obs::ObsEvent) {
+        use crate::obs::ObsEvent::*;
+        match e {
+            Stream(on) | StreamStatus { active: on, .. } => {
+                let known = if let StreamStatus { ms, .. } = e { Some(Duration::from_millis(ms)) } else { None };
+                self.stream = on;
+                self.stream_since = match (on, known) {
+                    (false, _) => None,
+                    (true, Some(d)) => Instant::now().checked_sub(d),
+                    (true, None) => self.stream_since.or(Some(Instant::now())),
+                };
+            }
+            Record { active, paused } | RecordStatus { active, paused, .. } => {
+                let known = if let RecordStatus { ms, .. } = e { Some(Duration::from_millis(ms)) } else { None };
+                (self.record, self.paused) = (active, paused);
+                if let Some(d) = known {
+                    // Answer from OBS: its count is the truth.
+                    self.record_base = d;
+                    self.record_since = (active && !paused).then(Instant::now);
+                } else if !active {
+                    (self.record_base, self.record_since) = (Duration::ZERO, None);
+                } else if paused {
+                    self.record_base += self.record_since.take().map(|t| t.elapsed()).unwrap_or_default();
+                } else if self.record_since.is_none() {
+                    self.record_since = Some(Instant::now()); // started or resumed
+                }
+            }
+            InputMute { uuid, muted, .. } => {
+                self.mics.insert(uuid, muted);
+            }
+            Scene(name) => self.scene = Some(name),
+            Disconnected | AuthFailed => *self = ObsState::default(),
+            Connected | StudioMode(_) => {}
+        }
+    }
+}
+
+impl Runner {
+    pub fn new(profile: Profile) -> Self {
+        let nav = Navigator::new(&profile.start_page);
+        Runner { profile, nav, deck: None, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
+                 discord: DiscordState::default(), ptt_held: false, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
+    }
+
+    /// New profile from disk (after the Ulanzi editor closed): start page, shown on the next connect.
+    pub fn reload(&mut self, profile: Profile) {
+        self.nav = Navigator::new(&profile.start_page);
+        self.profile = profile;
+    }
+
+    fn view(&self, def: &crate::profile::KeyDef) -> KeyView {
+        let obs = |a: &str| def.action.strip_suffix(a).is_some_and(|p| p == "com.ulanzi.ulanzideck.obsstudio.");
+        match def.action.as_str() {
+            MUTE_ACTION if self.muted.is_some() => crate::live::mute_view(self.muted.unwrap_or_default(), &def.font),
+            _ if obs("stream") => match self.obs.stream_since {
+                Some(t) if self.obs.stream => crate::live::timer_view(true, &def.title, &hms(t.elapsed()), &def.font),
+                _ => key_view(def, self.obs.stream as usize),
+            },
+            _ if obs("record") && self.obs.record => {
+                let d = self.obs.record_base + self.obs.record_since.map(|t| t.elapsed()).unwrap_or_default();
+                crate::live::timer_view(false, &def.title, &hms(d), &def.font)
+            }
+            _ if obs("record") => key_view(def, 0),
+            _ if obs("recordpause") => key_view(def, self.obs.paused as usize),
+            _ if obs("scene") && self.obs.scene.as_deref() == def.param["name"].as_str() => {
+                // Active scene: the device draws the title, so the marker lives there.
+                KeyView { text: format!("● {}", def.title), ..key_view(def, 0) }
+            }
+            _ if obs("audiomixer") => match def.param["sourceuuid"].as_str().and_then(|u| self.obs.mics.get(u)) {
+                Some(&m) => crate::live::mic_view(m, &def.font),
+                None => key_view(def, 0),
+            },
+            a if a.starts_with(actions::DISCORD) => self.discord.view(def, &a[actions::DISCORD.len()..]),
+            a if a.starts_with(SYSMON) && crate::sysmon::view::metric_info(&a[SYSMON.len()..]).is_some() => {
+                let m = &a[SYSMON.len()..];
+                let hist = self.history.get(m).map(Vec::as_slice).unwrap_or_default();
+                crate::sysmon::view::metric_view(m, self.metric(m), hist, self.metrics.vram_total, &def.font)
+            }
+            _ => key_view(def, 0),
+        }
+    }
+
+    fn metric(&self, m: &str) -> Option<f64> {
+        let x = &self.metrics;
+        match m {
+            "cpu" => x.cpu, "ram" => x.ram, "gpu" => x.gpu, "gputemp" => x.gputemp,
+            "vram" => x.vram, "netdown" => x.netdown, "netup" => x.netup, _ => None,
+        }
+    }
+
+    /// Once a second while streaming or recording: redraw the keys whose time changed.
+    fn tick_timers(&mut self) -> anyhow::Result<()> {
+        if !(self.obs.stream || self.obs.record) || self.last_timer.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return Ok(());
+        }
+        self.last_timer = Some(Instant::now());
+        let keys: Vec<_> = self.profile.pages.get(self.nav.current()).into_iter().flat_map(|p| p.keys.iter())
+            .filter(|(_, d)| (self.obs.stream && d.action == "com.ulanzi.ulanzideck.obsstudio.stream")
+                || (self.obs.record && d.action == "com.ulanzi.ulanzideck.obsstudio.record"))
+            .map(|(id, d)| (*id, self.view(d))).collect();
+        let changed: Vec<_> = keys.into_iter().filter(|k| !self.timer_shown.contains(k)).collect();
+        if !changed.is_empty() {
+            self.deck.as_mut().expect("connected").update_keys(&changed)?;
+            self.timer_shown = changed;
+        }
+        Ok(())
+    }
+
+    /// Samples while a dashboard key is on screen and redraws the keys whose look changed.
+    fn tick_dashboard(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
+        let on_page = self.profile.pages.get(self.nav.current())
+            .is_some_and(|p| p.keys.values().any(|k| k.action.starts_with(SYSMON) && k.action != MUTE_ACTION));
+        if !on_page || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
+            return Ok(());
+        }
+        let Some(m) = os.sample_metrics() else { return Ok(()) };
+        self.last_sample = Some(Instant::now());
+        let before = self.page_views();
+        self.metrics = m;
+        for name in ["cpu", "ram", "gpu", "gputemp", "vram", "netdown", "netup"] {
+            if let Some(v) = self.metric(name) {
+                let h = self.history.entry(name.to_string()).or_default();
+                h.push(v);
+                if h.len() > crate::sysmon::format::HISTORY {
+                    h.remove(0);
+                }
+            }
+        }
+        let changed: Vec<_> = self.page_views().into_iter().filter(|v| !before.contains(v)).collect();
+        if !changed.is_empty() {
+            self.deck.as_mut().expect("connected").update_keys(&changed)?;
+        }
+        Ok(())
+    }
+
+    pub fn page_views(&self) -> Vec<(KeyId, KeyView)> {
+        self.profile.pages.get(self.nav.current())
+            .map(|p| p.keys.iter().map(|(id, def)| (*id, self.view(def))).collect())
+            .unwrap_or_default()
+    }
+
+    /// Applies OBS and Discord events; redraws only keys of the current page whose look changed.
+    fn apply_events(&mut self, obs: Vec<crate::obs::ObsEvent>, discord: Vec<crate::discord::client::DiscordEvent>) -> anyhow::Result<()> {
+        if obs.is_empty() && discord.is_empty() {
+            return Ok(());
+        }
+        let before = self.page_views();
+        for e in obs {
+            self.obs.apply(e);
+        }
+        for e in discord {
+            self.discord.apply(e);
+        }
+        let changed: Vec<_> = self.page_views().into_iter().filter(|v| !before.contains(v)).collect();
+        if !changed.is_empty() {
+            self.deck.as_mut().expect("connected").update_keys(&changed)?;
+        }
+        Ok(())
+    }
+
+    /// The clock (under deckd no profile wheel): opens the Dashboard folder, a second press goes back.
+    /// The folder is found by its title (`[clock] folder` in deckd.toml).
+    fn clock_key(&self) -> Option<crate::profile::KeyDef> {
+        let dash = self.profile.pages.values().flat_map(|p| p.keys.values())
+            .find(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && k.title == crate::config::get().clock.folder)?;
+        if dash.param["ProfileUUID"].as_str() == Some(self.nav.current()) {
+            Some(crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.back".into(), ..dash.clone() })
+        } else {
+            Some(dash.clone())
+        }
+    }
+
+    fn mute_key(&self) -> Option<(KeyId, serde_json::Value)> {
+        self.profile.pages.get(self.nav.current())?
+            .keys.iter().find(|(_, d)| d.action == MUTE_ACTION).map(|(id, d)| (*id, d.font.clone()))
+    }
+
+    /// Re-reads mute if the current page shows the Ton key; true when the state changed.
+    fn poll_mute(&mut self, os: &mut dyn Os) -> bool {
+        if self.mute_key().is_none() {
+            return false;
+        }
+        self.last_mute_poll = Some(Instant::now());
+        match os.is_muted() {
+            Ok(m) if self.muted != Some(m) => {
+                self.muted = Some(m);
+                true
+            }
+            Ok(_) => false,
+            Err(e) => {
+                tracing::warn!("mute state: {e:#}");
+                false
+            }
+        }
+    }
+
+    fn redraw_mute(&mut self) -> anyhow::Result<()> {
+        if let (Some((id, font)), Some(m)) = (self.mute_key(), self.muted) {
+            self.deck.as_mut().expect("connected").update_keys(&[(id, crate::live::mute_view(m, &font))])?;
+        }
+        Ok(())
+    }
+
+    /// One turn of the main loop. `open` connects the deck, `ulanzi_running` guards the hand-over.
+    pub fn step(&mut self, open: &mut dyn FnMut() -> anyhow::Result<Box<dyn Deck>>, ulanzi_running: bool,
+                os: &mut dyn Os, time_hms: &dyn Fn() -> String) -> Step {
+        if ulanzi_running {
+            if self.deck.take().is_some() {
+                tracing::info!("Ulanzi Studio started: deck released");
+            }
+            return Step::Wait;
+        }
+        match self.turn(open, os, time_hms) {
+            Ok(()) => Step::Idle,
+            Err(e) => {
+                tracing::warn!("deck: {e:#}");
+                self.deck = None; // reconnect next time, page stack is kept
+                Step::Wait
+            }
+        }
+    }
+
+    fn turn(&mut self, open: &mut dyn FnMut() -> anyhow::Result<Box<dyn Deck>>, os: &mut dyn Os,
+            time_hms: &dyn Fn() -> String) -> anyhow::Result<()> {
+        if self.deck.is_none() {
+            let t = Instant::now();
+            let mut d = open()?;
+            d.set_brightness(self.profile.brightness)?;
+            self.poll_mute(os);
+            d.show_page(&self.page_views())?;
+            self.deck = Some(d);
+            tracing::info!("deck connected after {:?}, page {}", t.elapsed(), self.nav.current());
+        }
+        let deck = self.deck.as_mut().expect("connected");
+        let mut alive_due = self.last_alive.elapsed() >= KEEP_ALIVE;
+        let pressed = match deck.read(READ_TIMEOUT)? {
+            Some(Incoming::Key(DeckEvent::KeyDown(id))) => {
+                self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned().map(Some)
+            }
+            Some(Incoming::Screen) => Some(self.clock_key()),
+            Some(Incoming::Key(DeckEvent::KeyUp(_))) if self.ptt_held => {
+                self.ptt_held = false;
+                os.discord(crate::discord::client::Cmd::Ptt(false));
+                None
+            }
+            _ => None,
+        };
+        if let Some(def) = pressed {
+            if let Some(def) = def {
+                // Clip key while live: also a Twitch marker + clip (plan 3b); offline only the OBS replay.
+                if def.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave" && self.obs.stream {
+                    os.twitch_clip();
+                }
+                if def.action == "com.buzs.ulanzideck.discord.pushtotalk" {
+                    self.ptt_held = true;
+                }
+                let pages = &self.profile.pages;
+                match actions::press(&def, &mut self.nav, os, &|p| pages.contains_key(p)) {
+                    Outcome::PageChanged => {
+                        self.poll_mute(os);
+                        let views = self.page_views();
+                        self.deck.as_mut().expect("connected").show_page(&views)?;
+                    }
+                    Outcome::StateChanged => {
+                        self.poll_mute(os);
+                        self.redraw_mute()?;
+                    }
+                    _ => {}
+                }
+            }
+            alive_due = true; // Ulanzi refreshes the display after every press
+        }
+        if self.last_mute_poll.is_none_or(|t| t.elapsed() >= MUTE_POLL) && self.poll_mute(os) {
+            self.redraw_mute()?;
+        }
+        let (obs, discord) = (os.obs_events(), os.discord_events());
+        self.apply_events(obs, discord)?;
+        self.tick_timers()?;
+        self.tick_dashboard(os)?;
+        if alive_due {
+            self.deck.as_mut().expect("connected").keep_alive(&time_hms())?;
+            self.last_alive = Instant::now();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::mock::MockDeck;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct Shared(Rc<RefCell<MockDeck>>);
+    impl Deck for Shared {
+        fn read(&mut self, t: Duration) -> anyhow::Result<Option<Incoming>> { self.0.borrow_mut().read(t) }
+        fn show_page(&mut self, k: &[(KeyId, KeyView)]) -> anyhow::Result<()> { self.0.borrow_mut().show_page(k) }
+        fn update_keys(&mut self, k: &[(KeyId, KeyView)]) -> anyhow::Result<()> { self.0.borrow_mut().update_keys(k) }
+        fn set_brightness(&mut self, p: u8) -> anyhow::Result<()> { self.0.borrow_mut().set_brightness(p) }
+        fn keep_alive(&mut self, t: &str) -> anyhow::Result<()> { self.0.borrow_mut().keep_alive(t) }
+    }
+
+    struct NoOs;
+    impl Os for NoOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+    }
+
+    fn setup() -> (Runner, Rc<RefCell<MockDeck>>, Rc<RefCell<usize>>) {
+        let profile = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        (Runner::new(profile), Rc::new(RefCell::new(MockDeck::default())), Rc::new(RefCell::new(0)))
+    }
+
+    fn run(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, opens: &Rc<RefCell<usize>>, ulanzi: bool, n: usize) -> Vec<Step> {
+        let (m, o) = (mock.clone(), opens.clone());
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { *o.borrow_mut() += 1; Ok(Box::new(Shared(m.clone()))) };
+        (0..n).map(|_| r.step(&mut open, ulanzi, &mut NoOs, &|| "12:00:00".into())).collect()
+    }
+
+    fn key(s: &str) -> Incoming { Incoming::Key(DeckEvent::KeyDown(KeyId::parse(s).unwrap())) }
+
+    use std::cell::Cell;
+    #[derive(Clone, Default)]
+    struct MuteOs { muted: Rc<Cell<bool>>, polls: Rc<Cell<usize>> }
+    impl Os for MuteOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn is_muted(&mut self) -> anyhow::Result<bool> { self.polls.set(self.polls.get() + 1); Ok(self.muted.get()) }
+        fn toggle_mute(&mut self) -> anyhow::Result<bool> { self.muted.set(!self.muted.get()); Ok(self.muted.get()) }
+    }
+
+    fn run_os(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, os: &mut MuteOs, n: usize) {
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        for _ in 0..n {
+            r.step(&mut open, false, os, &|| "12:00:00".into());
+        }
+    }
+
+    fn svg_of(v: &KeyView) -> String { String::from_utf8(v.icon.clone().unwrap().1).unwrap() }
+
+    #[derive(Default)]
+    struct ObsOs { queue: Rc<RefCell<Vec<crate::obs::ObsEvent>>>, sent: Vec<String>, twitch: usize }
+    impl Os for ObsOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn obs_events(&mut self) -> Vec<crate::obs::ObsEvent> { std::mem::take(&mut self.queue.borrow_mut()) }
+        fn obs(&mut self, kind: &str, _: serde_json::Value) -> anyhow::Result<()> { self.sent.push(kind.into()); Ok(()) }
+        fn twitch_clip(&mut self) { self.twitch += 1; }
+    }
+
+    const CLIP: KeyId = KeyId { col: 1, row: 2 };
+
+    #[derive(Default)]
+    struct DashOs { samples: usize }
+    impl Os for DashOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
+            self.samples += 1;
+            Some(crate::sysmon::sample::Metrics { cpu: Some(10.0 * self.samples as f64), ..Default::default() })
+        }
+    }
+
+    fn step_dash(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, os: &mut DashOs, input: Option<Incoming>) {
+        if let Some(i) = input { mock.borrow_mut().input.push_back(i); }
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        r.step(&mut open, false, os, &|| "12:00:00".into());
+    }
+
+    const CPU: KeyId = KeyId { col: 1, row: 0 };
+
+    #[test]
+    fn dashboard_updates_every_tick() {
+        let (mut r, mock, _) = setup();
+        r.dash_poll = Duration::ZERO;
+        let mut os = DashOs::default();
+        step_dash(&mut r, &mock, &mut os, None);
+        step_dash(&mut r, &mock, &mut os, Some(Incoming::Screen)); // clock -> dashboard
+        step_dash(&mut r, &mock, &mut os, None);
+        let up = mock.borrow().updated.last().cloned().unwrap();
+        let cpu = up.iter().find(|(id, _)| *id == CPU).unwrap();
+        assert!(cpu.1.text.starts_with("CPU
+") && cpu.1.text.ends_with(" %"), "{}", cpu.1.text);
+    }
+
+    #[test]
+    fn no_sampling_off_dashboard() {
+        let (mut r, mock, _) = setup();
+        r.dash_poll = Duration::ZERO;
+        let mut os = DashOs::default();
+        for _ in 0..3 { step_dash(&mut r, &mock, &mut os, None); }
+        assert_eq!(os.samples, 0);
+    }
+
+    #[test]
+    fn values_kept_while_away() {
+        let (mut r, mock, _) = setup();
+        r.dash_poll = Duration::ZERO;
+        let mut os = DashOs::default();
+        step_dash(&mut r, &mock, &mut os, None);
+        step_dash(&mut r, &mock, &mut os, Some(Incoming::Screen));
+        step_dash(&mut r, &mock, &mut os, None);
+        step_dash(&mut r, &mock, &mut os, Some(Incoming::Screen)); // back to main
+        let samples = os.samples;
+        r.dash_poll = Duration::from_secs(3600); // no new sample on return
+        step_dash(&mut r, &mock, &mut os, Some(Incoming::Screen)); // dashboard again
+        assert_eq!(os.samples, samples);
+        let shown = mock.borrow().shown.last().cloned().unwrap();
+        assert!(shown.iter().find(|(id, _)| *id == CPU).unwrap().1.text.starts_with("CPU
+"), "last value shown right away");
+    }
+
+    #[test]
+    fn clip_live_triggers_twitch_and_replay() {
+        let (mut r, mock, mut os) = on_stream_page();
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Stream(true)]);
+        mock.borrow_mut().input.push_back(Incoming::Key(DeckEvent::KeyDown(CLIP)));
+        feed(&mut r, &mock, &mut os, vec![]);
+        assert_eq!(os.twitch, 1);
+        assert_eq!(os.sent, ["SaveReplayBuffer"]);
+    }
+
+    #[test]
+    fn clip_offline_no_twitch() {
+        let (mut r, mock, mut os) = on_stream_page();
+        mock.borrow_mut().input.push_back(Incoming::Key(DeckEvent::KeyDown(CLIP)));
+        feed(&mut r, &mock, &mut os, vec![]);
+        assert_eq!(os.twitch, 0);
+        assert_eq!(os.sent, ["SaveReplayBuffer"]);
+    }
+
+    /// Runner on the Stream page (main 1_0) with OBS events fed through `os.queue`.
+    fn on_stream_page() -> (Runner, Rc<RefCell<MockDeck>>, ObsOs) {
+        let (mut r, mock, _) = setup();
+        let mut os = ObsOs::default();
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        r.step(&mut open, false, &mut os, &|| "12:00:00".into());
+        mock.borrow_mut().input.push_back(key("1_0"));
+        r.step(&mut open, false, &mut os, &|| "12:00:00".into());
+        (r, mock, os)
+    }
+
+    fn feed(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, os: &mut ObsOs, ev: Vec<crate::obs::ObsEvent>) {
+        os.queue.borrow_mut().extend(ev);
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        r.step(&mut open, false, os, &|| "12:00:00".into());
+    }
+
+    const LIVE: KeyId = KeyId { col: 2, row: 0 };
+    const MIC: KeyId = KeyId { col: 4, row: 0 };
+
+    #[test]
+    fn stream_event_updates_live_key() {
+        let (mut r, mock, mut os) = on_stream_page();
+        let live = r.profile.pages[r.nav.current()].keys[&LIVE].clone();
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Connected, crate::obs::ObsEvent::Stream(true)]);
+        let up = mock.borrow().updated.last().cloned().unwrap();
+        // Live: dark timer key, title plus running time.
+        assert_eq!(up, vec![(LIVE, crate::live::timer_view(true, &live.title, "0:00", &live.font))]);
+    }
+
+    #[test]
+    fn mic_mute_event_only_matching_uuid() {
+        use crate::obs::ObsEvent::InputMute;
+        let (mut r, mock, mut os) = on_stream_page();
+        feed(&mut r, &mock, &mut os, vec![InputMute { uuid: "someone-else".into(), name: "Desktop".into(), muted: true }]);
+        assert!(mock.borrow().updated.is_empty());
+        feed(&mut r, &mock, &mut os, vec![InputMute { uuid: "fc448a95-e7e9-4a84-8372-06a82c42d30f".into(), name: "Mic".into(), muted: true }]);
+        let up = mock.borrow().updated.last().cloned().unwrap();
+        assert_eq!(up.len(), 1);
+        assert_eq!((up[0].0, up[0].1.text.as_str()), (MIC, "STUMM"));
+    }
+
+    #[test]
+    fn active_scene_is_marked_in_title() {
+        let (mut r, mock, mut os) = on_stream_page();
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Scene("BRB".into())]);
+        let up = mock.borrow().updated.last().cloned().unwrap();
+        assert_eq!(up.len(), 1);
+        assert_eq!((up[0].0, up[0].1.text.as_str()), (KeyId { col: 3, row: 1 }, "● BRB"));
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Scene("Intro 2".into())]);
+        let up = mock.borrow().updated.last().cloned().unwrap();
+        let titles: Vec<_> = up.iter().map(|(_, v)| v.text.as_str()).collect();
+        assert!(titles.contains(&"BRB") && titles.contains(&"● Intro"), "{titles:?}");
+    }
+
+    #[test]
+    fn clock_toggles_dashboard() {
+        let (mut r, mock, opens) = setup();
+        let start = r.nav.current().to_string();
+        run(&mut r, &mock, &opens, false, 1);
+        mock.borrow_mut().input.push_back(Incoming::Screen);
+        run(&mut r, &mock, &opens, false, 1);
+        assert!(mock.borrow().shown.last().unwrap().iter().any(|(_, v)| v.text.starts_with("CPU")), "dashboard shown");
+        mock.borrow_mut().input.push_back(Incoming::Screen);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(r.nav.current(), start);
+    }
+
+    #[test]
+    fn reload_shows_new_profile() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        mock.borrow_mut().input.push_back(key("0_0")); // into Apps
+        run(&mut r, &mock, &opens, false, 1);
+        run(&mut r, &mock, &opens, true, 1); // Ulanzi editor takes the deck
+        let mut edited = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        let start = edited.start_page.clone();
+        edited.pages.get_mut(&start).unwrap().keys.get_mut(&KeyId::parse("0_0").unwrap()).unwrap().title = "Apps NEU".into();
+        r.reload(edited);
+        run(&mut r, &mock, &opens, false, 1); // editor closed: deckd takes over
+        assert_eq!(r.nav.current(), start, "back on the start page");
+        assert!(mock.borrow().shown.last().unwrap().iter().any(|(_, v)| v.text == "Apps NEU"));
+    }
+
+    #[test]
+    fn disconnect_resets_states() {
+        let (mut r, mock, mut os) = on_stream_page();
+        let live = r.profile.pages[r.nav.current()].keys[&LIVE].clone();
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Stream(true)]);
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Disconnected]);
+        assert!(mock.borrow().updated.last().unwrap().contains(&(LIVE, key_view(&live, 0))));
+    }
+
+    #[test]
+    fn events_for_other_page_do_not_update() {
+        let (mut r, mock, _) = setup();
+        let mut os = ObsOs::default();
+        feed(&mut r, &mock, &mut os, vec![]); // connect on main page
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Stream(true)]);
+        assert!(mock.borrow().updated.is_empty());
+        mock.borrow_mut().input.push_back(key("1_0")); // later on the Stream page the state is there
+        feed(&mut r, &mock, &mut os, vec![]);
+        let live = r.profile.pages[r.nav.current()].keys[&LIVE].clone();
+        assert!(mock.borrow().shown.last().unwrap().contains(&(LIVE, crate::live::timer_view(true, &live.title, "0:00", &live.font))));
+    }
+    const TON: KeyId = KeyId { col: 4, row: 1 };
+
+    #[test]
+    fn mute_key_shows_state_on_page_load() {
+        let (mut r, mock, _) = setup();
+        run_os(&mut r, &mock, &mut MuteOs::default(), 1);
+        let shown = &mock.borrow().shown[0];
+        assert_eq!(shown.iter().find(|(id, _)| *id == TON).unwrap().1.text, "AN");
+    }
+
+    #[test]
+    fn press_mute_updates_key() {
+        let (mut r, mock, _) = setup();
+        let mut os = MuteOs::default();
+        run_os(&mut r, &mock, &mut os, 1);
+        mock.borrow_mut().input.push_back(Incoming::Key(DeckEvent::KeyDown(TON)));
+        run_os(&mut r, &mock, &mut os, 1);
+        let m = mock.borrow();
+        assert!(os.muted.get());
+        assert_eq!(m.updated.last().unwrap()[0].1.text, "STUMM");
+    }
+
+    #[test]
+    fn external_mute_change_updates_key() {
+        let (mut r, mock, _) = setup();
+        let mut os = MuteOs::default();
+        run_os(&mut r, &mock, &mut os, 1);
+        os.muted.set(true); // muted with the keyboard
+        std::thread::sleep(MUTE_POLL + Duration::from_millis(50));
+        run_os(&mut r, &mock, &mut os, 1);
+        assert_eq!(mock.borrow().updated.last().unwrap()[0].1.text, "STUMM");
+    }
+
+    #[test]
+    fn no_polling_without_mute_key() {
+        let (mut r, mock, _) = setup();
+        let mut os = MuteOs::default();
+        run_os(&mut r, &mock, &mut os, 1);
+        mock.borrow_mut().input.push_back(key("0_0")); // Apps page: no Ton key
+        run_os(&mut r, &mock, &mut os, 1);
+        let before = os.polls.get();
+        std::thread::sleep(MUTE_POLL + Duration::from_millis(50));
+        run_os(&mut r, &mock, &mut os, 2);
+        assert_eq!(os.polls.get(), before);
+    }
+
+    #[test]
+    fn shows_start_page_with_brightness() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        let m = mock.borrow();
+        assert_eq!(m.shown.len(), 1);
+        assert_eq!(m.shown[0].len(), 13);
+        assert_eq!(m.brightness, Some(86));
+        assert!(m.shown[0].iter().any(|(_, v)| v.text == "Apps"));
+    }
+
+    #[test]
+    fn folder_press_shows_subpage() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        mock.borrow_mut().input.push_back(key("0_0")); // Apps folder
+        run(&mut r, &mock, &opens, false, 2);
+        let m = mock.borrow();
+        assert_eq!(m.shown.len(), 2);
+        assert!(m.shown[1].iter().any(|(_, v)| v.text == "Antigravity"));
+    }
+
+    #[test]
+    fn unknown_keys_do_nothing() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        mock.borrow_mut().input.extend([key("3_1")]); // Discord mute: no handler yet
+        run(&mut r, &mock, &opens, false, 3);
+        assert_eq!(mock.borrow().shown.len(), 1);
+    }
+
+    #[test]
+    fn reconnect_keeps_page() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        mock.borrow_mut().input.push_back(key("0_0"));
+        run(&mut r, &mock, &opens, false, 1);
+        mock.borrow_mut().fail_next = true;
+        let steps = run(&mut r, &mock, &opens, false, 2);
+        assert_eq!(steps[0], Step::Wait);
+        assert_eq!(*opens.borrow(), 2);
+        let m = mock.borrow();
+        assert!(m.shown.last().unwrap().iter().any(|(_, v)| v.text == "Antigravity"));
+    }
+
+    #[test]
+    fn ulanzi_running_releases_deck() {
+        let (mut r, mock, opens) = setup();
+        assert_eq!(run(&mut r, &mock, &opens, true, 2), [Step::Wait, Step::Wait]);
+        assert_eq!(*opens.borrow(), 0);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(*opens.borrow(), 1);
+        assert_eq!(run(&mut r, &mock, &opens, true, 1), [Step::Wait]);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(*opens.borrow(), 2, "must reopen after Ulanzi closed");
+    }
+
+    use crate::discord::client::{Cmd, DiscordEvent, Voice};
+
+    #[derive(Default)]
+    struct DiscordOs { sent: Vec<Cmd>, pending: Vec<DiscordEvent> }
+    impl Os for DiscordOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn discord(&mut self, c: Cmd) { self.sent.push(c) }
+        fn discord_events(&mut self) -> Vec<DiscordEvent> { std::mem::take(&mut self.pending) }
+    }
+
+    fn step_d(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, os: &mut DiscordOs, input: Option<Incoming>) {
+        if let Some(i) = input { mock.borrow_mut().input.push_back(i); }
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        r.step(&mut open, false, os, &|| "12:00:00".into());
+    }
+
+    fn up(s: &str) -> Incoming { Incoming::Key(DeckEvent::KeyUp(KeyId::parse(s).unwrap())) }
+
+    /// Runner on the Discord page (folder 3_0 of the start page).
+    fn discord_page() -> (Runner, Rc<RefCell<MockDeck>>, DiscordOs) {
+        let (mut r, mock, _) = setup();
+        let mut os = DiscordOs::default();
+        step_d(&mut r, &mock, &mut os, None);
+        step_d(&mut r, &mock, &mut os, Some(key("3_0")));
+        (r, mock, os)
+    }
+
+    fn def_at(r: &Runner, k: &str) -> crate::profile::KeyDef {
+        r.profile.pages[r.nav.current()].keys[&KeyId::parse(k).unwrap()].clone()
+    }
+
+    #[test]
+    fn discord_keys_send_commands() {
+        let (mut r, mock, mut os) = discord_page();
+        for k in ["1_0", "2_0", "4_0", "0_1", "3_1", "4_1", "1_2"] {
+            step_d(&mut r, &mock, &mut os, Some(key(k)));
+        }
+        assert_eq!(os.sent, [Cmd::ToggleMute, Cmd::ToggleDeaf, Cmd::ToggleScreen, Cmd::ToggleVideo,
+            Cmd::VolumeCycle { input: false }, Cmd::OpenLastPing, Cmd::ToggleInputMode]);
+    }
+
+    #[test]
+    fn unconfigured_device_and_stats_keys_use_defaults() {
+        let (mut r, mock, mut os) = discord_page();
+        step_d(&mut r, &mock, &mut os, Some(key("0_2")));
+        step_d(&mut r, &mock, &mut os, Some(key("2_2")));
+        assert!(matches!(os.sent[..], [Cmd::Stats(ref g)] if g.is_empty()), "device key needs devices in deckd.toml");
+    }
+
+    #[test]
+    fn ptt_released_even_after_page_change() {
+        let (mut r, mock, mut os) = discord_page();
+        step_d(&mut r, &mock, &mut os, Some(key("3_0")));
+        step_d(&mut r, &mock, &mut os, Some(up("3_0")));
+        step_d(&mut r, &mock, &mut os, Some(up("3_0"))); // a second release sends nothing
+        assert_eq!(os.sent, [Cmd::Ptt(true), Cmd::Ptt(false)]);
+    }
+
+    #[test]
+    fn discord_state_redraws_changed_keys_only() {
+        let (mut r, mock, mut os) = discord_page();
+        os.pending = vec![DiscordEvent::Voice(Voice { mute: true, out_volume: Some(120), ..Default::default() }), DiscordEvent::Pings(3)];
+        step_d(&mut r, &mock, &mut os, None);
+        let upd = mock.borrow().updated.last().unwrap().clone();
+        let at = |k: &str| upd.iter().find(|(id, _)| *id == KeyId::parse(k).unwrap()).map(|(_, v)| v.clone());
+        assert_eq!(at("1_0"), Some(key_view(&def_at(&r, "1_0"), 1)), "mute shows its muted state");
+        assert_eq!(at("3_1").unwrap().text, "120");
+        assert_eq!(at("4_1").unwrap().text, "3");
+        assert_eq!(at("2_0"), None, "deafen did not change");
+
+        os.pending = vec![DiscordEvent::Disconnected];
+        step_d(&mut r, &mock, &mut os, None);
+        let upd = mock.borrow().updated.last().unwrap().clone();
+        assert!(upd.iter().any(|(id, v)| *id == KeyId::parse("3_1").unwrap() && v.text == def_at(&r, "3_1").title));
+    }
+
+    #[test]
+    fn timer_format_and_record_pauses() {
+        use crate::obs::ObsEvent::*;
+        assert_eq!(hms(Duration::from_secs(65)), "1:05");
+        assert_eq!(hms(Duration::from_secs(3 * 3600 + 7)), "3:00:07");
+        let mut o = ObsState::default();
+        o.apply(RecordStatus { active: true, paused: true, ms: 90_000 }); // deckd started during a pause
+        assert_eq!((o.record_base, o.record_since.is_none()), (Duration::from_secs(90), true));
+        o.apply(Record { active: true, paused: false }); // resumed
+        assert!(o.record_since.is_some());
+        o.apply(Record { active: true, paused: true });
+        assert!(o.record_base >= Duration::from_secs(90) && o.record_since.is_none());
+        o.apply(Record { active: false, paused: false });
+        assert_eq!(o.record_base, Duration::ZERO);
+        o.apply(StreamStatus { active: true, ms: 3_600_000 }); // already live for an hour
+        assert!(o.stream_since.unwrap().elapsed() >= Duration::from_secs(3599));
+        o.apply(Stream(false));
+        assert!(o.stream_since.is_none());
+    }
+}
