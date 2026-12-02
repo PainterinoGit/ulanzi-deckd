@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Runs an Ulanzi D200 stream deck without Ulanzi Studio in the background (unofficial)"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/PainterinoGit/deckd"
+repository = "https://github.com/PainterinoGit/ulanzi-deckd"
 readme = "README.md"
 keywords = ["ulanzi", "d200", "stream-deck", "obs", "discord"]
 

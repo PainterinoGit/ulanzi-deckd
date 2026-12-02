@@ -113,7 +113,7 @@ Look at `%LOCALAPPDATA%\deckd\deckd.log` first; every key press that does nothin
 You can let a coding assistant with terminal access (for example Claude Code) do the setup. Paste this prompt:
 
 ```text
-Set up deckd (https://github.com/PainterinoGit/deckd) for my Ulanzi D200 on this Windows PC.
+Set up deckd (https://github.com/PainterinoGit/ulanzi-deckd) for my Ulanzi D200 on this Windows PC.
 Read its README first and follow it. Steps:
 1. Check that Ulanzi Studio is installed and that my keys are set up there; tell me to quit it
    (also from the tray) and wait until UlanziDeck.exe is no longer running.
