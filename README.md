@@ -25,6 +25,18 @@ Keys deckd does not know are ignored (and logged).
 
 Optional: the OBS **replay buffer** key can also create a Twitch clip and stream marker while you are live.
 
+## Supported devices
+
+| Device | Status |
+|---|---|
+| Ulanzi D200 (USB `2207:0019`, 13 keys + small display) | Supported and tested (firmware 5.3.6) |
+| Other Ulanzi decks | Not supported yet |
+
+Other models differ in USB ID, key count, layout and icon size, and maybe in the protocol. Adding one needs the
+device (or its owner's help): the USB ID, a capture of what Ulanzi Studio sends to it (see
+[docs/PROTOCOL.md](docs/PROTOCOL.md)), its key layout and icon size, and a test on the real device.
+If you own another Ulanzi deck and want to help, open an issue.
+
 ## Requirements
 
 - Windows 10 or 11, an Ulanzi D200, Ulanzi Studio (as the editor).
@@ -33,40 +45,35 @@ Optional: the OBS **replay buffer** key can also create a Twitch clip and stream
 
 ## Install
 
-1. Set up your keys in Ulanzi Studio, then quit it completely (also from the tray).
-2. Download `deckd.exe` from the releases (or build it, see below) and run in a terminal:
+1. Set up your keys in Ulanzi Studio.
+2. Download `deckd.exe` from the releases (or build it, see below) and double-click it.
+   Windows may warn about an unknown publisher (the exe is not code-signed): **More info → Run anyway**.
+3. A deckd icon appears in the tray and the **setup page** opens in your browser. It shows what deckd found and
+   guides through the rest, top to bottom:
+   - quit Ulanzi Studio (button on the page), so deckd can take over the deck;
+   - **Start with Windows** (replaces Ulanzi Studio's autostart; switching it off restores it);
+   - OBS, Discord and Twitch – only the parts your profile uses, with step-by-step instructions;
+   - **Done**: deckd saves the settings and restarts.
 
-   ```powershell
-   .\deckd.exe --install
-   ```
+The tray icon shows whether the deck is connected; its menu has **Set up …** (the page again), **Open Ulanzi Studio**,
+**Open log**, **Start with Windows** and **Quit**. The log is `%LOCALAPPDATA%\deckd\deckd.log`.
 
-   This copies deckd to `%LOCALAPPDATA%\deckd\` and starts it with Windows **instead of** Ulanzi Studio.
-   Start it now with `& "$env:LOCALAPPDATA\deckd\deckd.exe"` or sign out and in again.
-   `deckd --uninstall` restores Ulanzi Studio's autostart exactly as it was.
+### Discord keys
 
-The log is `%LOCALAPPDATA%\deckd\deckd.log`.
+Discord only lets apps you own control it locally, so you create your own small Discord app once (about 5 minutes).
+The setup page lists the steps: create an application at <https://discord.com/developers/applications>, add the
+OAuth2 redirect `http://localhost:30910`, copy Client ID and Client Secret into the page, click **Authorize** in
+Discord. The secret and tokens are stored encrypted for your Windows user (DPAPI) in `%APPDATA%\deckd\discord.bin`.
 
-### Discord keys (optional)
+### Twitch clips
 
-1. Create an application at <https://discord.com/developers/applications>.
-   Under **OAuth2** add the redirect `http://localhost:30910` and copy the **Client ID** and **Client Secret**.
-2. With Discord running:
+Create an application at <https://dev.twitch.tv/console/apps> with client type **Public**, paste its Client ID into
+the setup page and confirm the code on twitch.tv.
 
-   ```powershell
-   & "$env:LOCALAPPDATA\deckd\deckd.exe" --discord-login
-   ```
+### Command line (optional)
 
-   Enter the Client ID and Secret (the secret is not shown while typing) and click **Authorize** in Discord.
-   Restart deckd.
-
-The secret and tokens are stored encrypted for your Windows user (DPAPI) in `%APPDATA%\deckd\discord.bin`.
-
-### Twitch clips (optional)
-
-1. Create an application at <https://dev.twitch.tv/console/apps> with client type **Public**
-   (any OAuth redirect URL, e.g. `http://localhost`). Copy the **Client ID**.
-2. Save it to `%APPDATA%\deckd\twitch-client-id.txt`, then run `deckd --twitch-login` and confirm the code on
-   twitch.tv. Restart deckd.
+The same steps work without the page: `deckd --install` / `deckd --uninstall`, `deckd --discord-login`,
+`deckd --twitch-login` (reads the Client ID from `deckd.toml`).
 
 ## Settings
 
@@ -91,7 +98,7 @@ counts the people in voice channels of the server you are in.
 
 - **Change keys:** open Ulanzi Studio, edit, quit it completely (also from the tray). deckd releases the deck while
   Ulanzi Studio runs and shows your changes within a few seconds after it closes.
-- **Update deckd:** stop it (`Stop-Process -Name deckd`), run the new `deckd.exe --install`, start it again.
+- **Update deckd:** quit it from the tray, then start the new `deckd.exe`; with **Start with Windows** on, run `deckd.exe --install` once to replace the installed copy.
 - **Remove deckd:** `deckd --uninstall` (Ulanzi Studio starts with Windows again), then delete
   `%LOCALAPPDATA%\deckd` and `%APPDATA%\deckd`.
 
@@ -115,16 +122,14 @@ You can let a coding assistant with terminal access (for example Claude Code) do
 ```text
 Set up deckd (https://github.com/PainterinoGit/ulanzi-deckd) for my Ulanzi D200 on this Windows PC.
 Read its README first and follow it. Steps:
-1. Check that Ulanzi Studio is installed and that my keys are set up there; tell me to quit it
-   (also from the tray) and wait until UlanziDeck.exe is no longer running.
-2. Download the latest deckd.exe from the GitHub releases (or build it with cargo if I prefer),
-   run `deckd.exe --install`, start %LOCALAPPDATA%\deckd\deckd.exe and check deckd.log for "deck connected".
-3. Ask me whether I use OBS, Discord or Twitch keys and set up only those, as the README describes.
-   Never ask me to paste a Client Secret, token or password into the chat: let me type the secret
-   myself when `deckd --discord-login` asks for it in my terminal.
-4. Ask whether I want %APPDATA%\deckd\deckd.toml (Discord audio devices, clock folder) and write it
-   with device names from my PC.
-5. At the end, ask me to press a few keys and check deckd.log for errors.
+1. Check that Ulanzi Studio is installed and that my keys are set up there.
+2. Download the latest deckd.exe from the GitHub releases (or build it with cargo if I prefer) and start it.
+   It shows a tray icon and opens its setup page in my browser.
+3. Walk me through the setup page section by section and explain what each step does. For Discord,
+   help me create the Discord app as the page describes. Never ask me to paste a Client Secret,
+   token or password into the chat: I type the secret into the setup page myself.
+4. When I clicked Done, check %LOCALAPPDATA%\deckd\deckd.log for "deck connected" and errors,
+   then ask me to press a few keys.
 ```
 
 ## Build

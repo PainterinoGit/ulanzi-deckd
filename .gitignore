@@ -1,2 +1,7 @@
 target/
+research/strmdck/.venv/
+.superpowers/
+research/strmdck/
+research/captures/
+research/hello_work/
 target-release/

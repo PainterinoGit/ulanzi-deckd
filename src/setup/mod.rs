@@ -1,0 +1,201 @@
+//! Setup page: a local web page that guides through the first start (see docs/superpowers/specs).
+pub mod api;
+pub mod login;
+pub mod server;
+
+use std::time::Duration;
+
+#[derive(Debug, PartialEq)]
+pub enum Opened {
+    /// The browser was asked to open this URL.
+    Browser(String),
+    /// No browser: show this text to the user (the URL is also on the clipboard).
+    Notice(String),
+}
+
+/// Keeps the running setup server, so a second "Set up …" reopens the same page (same token).
+#[derive(Default)]
+pub struct Setup {
+    server: Option<server::Server>,
+}
+
+impl Setup {
+    pub const fn new() -> Self {
+        Setup { server: None }
+    }
+
+    pub fn open(&mut self, make_api: impl FnOnce() -> server::ApiFn, page: &'static str, idle: Duration,
+                opener: &dyn Fn(&str) -> bool, after_done: impl FnOnce() + Send + 'static) -> anyhow::Result<Opened> {
+        if !self.server.as_ref().is_some_and(|s| s.running()) {
+            self.server = Some(server::start(make_api(), page, idle, Box::new(after_done))?);
+        }
+        let url = self.server.as_ref().expect("started above").url.clone();
+        Ok(if opener(&url) { Opened::Browser(url) } else { Opened::Notice(fallback_notice(&url)) })
+    }
+}
+
+pub fn fallback_notice(url: &str) -> String {
+    format!("Could not open a browser. Open this address (copied to the clipboard): {url}")
+}
+
+/// The setup page: one file with inline CSS/JS and English/German texts, nothing loaded from the internet.
+pub const PAGE: &str = include_str!("page.html");
+
+/// The page stays reachable while it polls; 10 minutes without any request closes it.
+pub const IDLE: Duration = Duration::from_secs(600);
+
+/// Opens the setup page (tray "Set up …", first start); without a browser: notification + clipboard.
+/// `after_done` runs once "Done" was answered (deckd restarts there).
+pub fn open_page(make_api: impl FnOnce() -> server::ApiFn, after_done: impl FnOnce() + Send + 'static) {
+    static SETUP: std::sync::Mutex<Setup> = std::sync::Mutex::new(Setup::new());
+    let mut s = SETUP.lock().unwrap_or_else(|e| e.into_inner());
+    match s.open(make_api, PAGE, IDLE, &browser, after_done) {
+        Ok(Opened::Browser(_)) => {}
+        Ok(Opened::Notice(text)) => {
+            if let Some(url) = text.split_whitespace().last() {
+                to_clipboard(url);
+            }
+            crate::tray::notify("deckd setup", &text);
+        }
+        Err(e) => {
+            tracing::warn!("setup page: {e:#}");
+            crate::tray::notify("deckd setup", &format!("{e:#}"));
+        }
+    }
+}
+
+/// Written by "Done" on the setup page (in the deckd config folder): the first start is finished.
+pub const SETUP_DONE: &str = "setup-done";
+
+/// First start (setup never finished with "Done") and started by hand: open the setup page.
+/// Never for `--autostart` (Windows start) or `--restarted` (after "Done").
+pub fn opens_setup(deckd_dir: &std::path::Path, args: &[String]) -> bool {
+    !args.iter().any(|a| a == "--autostart" || a == "--restarted") && !deckd_dir.join(SETUP_DONE).exists()
+}
+
+/// Opens the URL in the default browser.
+pub fn browser(url: &str) -> bool {
+    use crate::actions::Os;
+    crate::actions::WinOs::default().shell_open(url).is_ok()
+}
+
+/// Puts text on the Windows clipboard (fallback when no browser opens).
+pub fn to_clipboard(text: &str) -> bool {
+    use windows_sys::Win32::System::DataExchange::*;
+    use windows_sys::Win32::System::Memory::*;
+    const CF_UNICODETEXT: u32 = 13;
+    let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        // Owner window: with a NULL owner, EmptyClipboard leaves no owner and SetClipboardData may fail.
+        if OpenClipboard(crate::tray::hwnd()) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let mem = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2);
+        let mut ok = false;
+        if !mem.is_null() {
+            let p = GlobalLock(mem) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+                GlobalUnlock(mem);
+                // On success the clipboard owns the memory.
+                ok = !SetClipboardData(CF_UNICODETEXT, mem).is_null();
+            }
+            if !ok {
+                windows_sys::Win32::Foundation::GlobalFree(mem);
+            }
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn api() -> server::ApiFn {
+        Box::new(|_, _, _| (200, "{}".into()))
+    }
+
+    #[test]
+    fn open_twice_same_url() {
+        let mut s = Setup::default();
+        let opened = std::cell::RefCell::new(Vec::new());
+        let opener = |u: &str| {
+            opened.borrow_mut().push(u.to_string());
+            true
+        };
+        let a = s.open(api, "x", Duration::from_secs(5), &opener, || {}).unwrap();
+        let b = s.open(api, "x", Duration::from_secs(5), &opener, || {}).unwrap();
+        assert_eq!(a, b);
+        assert!(matches!(a, Opened::Browser(ref u) if u.starts_with("http://127.0.0.1:") && u.contains("?t=")));
+        assert_eq!(opened.borrow().len(), 2, "the browser is asked both times");
+    }
+
+    #[test]
+    fn first_start_only_without_config() {
+        let dir = std::env::temp_dir().join(format!("deckd-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let none: Vec<String> = vec![];
+        assert!(opens_setup(&dir, &none));
+        assert!(!opens_setup(&dir, &["--autostart".to_string()]));
+        assert!(!opens_setup(&dir, &["--restarted".to_string()]));
+        std::fs::write(dir.join("deckd.toml"), "").unwrap();
+        assert!(opens_setup(&dir, &none), "deckd.toml alone (e.g. written by a Twitch login) does not finish the setup");
+        std::fs::write(dir.join(SETUP_DONE), "").unwrap();
+        assert!(!opens_setup(&dir, &none));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn page_loads_nothing_external() {
+        let lower = PAGE.to_ascii_lowercase();
+        for bad in ["src=\"http", "src='http", "@import", "url(http", "<link"] {
+            assert!(!lower.contains(bad), "external resource: {bad}");
+        }
+        // Only plain links to the developer portals may point outside.
+        for (i, _) in lower.match_indices("href=\"http") {
+            let link = &lower[i + 6..i + 60];
+            assert!(link.starts_with("https://discord.com/developers") || link.starts_with("https://dev.twitch.tv/") || link.starts_with("https://www.ulanzi.com"), "{link}");
+        }
+    }
+
+    #[test]
+    fn page_expires_when_server_is_gone() {
+        // A closed port makes fetch reject (no 403): the page must show the banner then too.
+        let api_fn = &PAGE[PAGE.find("async function api(").unwrap()..];
+        let api_fn = &api_fn[..api_fn.find("\nfunction expire").unwrap()];
+        let fetch_at = api_fn.find("await fetch(").unwrap();
+        assert!(api_fn[..fetch_at].contains("try {"), "fetch must be inside try/catch that calls expire(): {api_fn}");
+    }
+
+    #[test]
+    fn poll_does_not_flip_the_autostart_switch_mid_toggle() {
+        assert!(PAGE.contains("if (!autostartBusy) $(\"autostart\").checked"), "status poll must skip the switch while a toggle runs");
+    }
+
+    #[test]
+    fn page_has_both_languages() {
+        for s in ["Log in", "Anmelden", "Start with Windows", "Mit Windows starten", "Done", "Fertig"] {
+            assert!(PAGE.contains(s), "missing {s}");
+        }
+    }
+
+    #[test]
+    fn page_never_puts_secret_in_url() {
+        assert!(!PAGE.contains("?secret") && !PAGE.contains("&secret"));
+        assert!(PAGE.contains("type=\"password\""), "secret field is a password field");
+        assert!(PAGE.contains("X-Deckd-Token") && PAGE.contains("replaceState"), "token sent as header, removed from the address bar");
+        assert!(!PAGE.contains("innerHTML"), "names from Discord/profile are set as text, never as HTML");
+    }
+
+    #[test]
+    fn open_falls_back_to_notice() {
+        let mut s = Setup::default();
+        match s.open(api, "x", Duration::from_secs(5), &|_| false, || {}).unwrap() {
+            Opened::Notice(text) => assert!(text.contains("http://127.0.0.1:") && text.contains("?t="), "{text}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}

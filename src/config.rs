@@ -7,6 +7,14 @@ use std::sync::OnceLock;
 pub struct Config {
     pub discord: DiscordCfg,
     pub clock: ClockCfg,
+    pub twitch: TwitchCfg,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct TwitchCfg {
+    /// Client ID of the user's own Twitch app (public client); not a secret.
+    pub client_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -32,7 +40,7 @@ impl Default for ClockCfg {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { discord: DiscordCfg::default(), clock: ClockCfg::default() }
+        Config { discord: DiscordCfg::default(), clock: ClockCfg::default(), twitch: TwitchCfg::default() }
     }
 }
 
@@ -40,10 +48,67 @@ impl Default for Config {
 pub fn load(path: &std::path::Path) -> Config {
     match std::fs::read_to_string(path) {
         Err(_) => Config::default(),
-        Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
+        Ok(text) => {
+            let unknown = unknown_keys(&text);
+            if !unknown.is_empty() {
+                tracing::warn!("{}: unknown settings ignored: {}", path.display(), unknown.join(", "));
+            }
+            toml::from_str(&text).unwrap_or_else(|e| {
             tracing::warn!("{}: {e}; using defaults", path.display());
             Config::default()
-        }),
+            })
+        }
+    }
+}
+
+/// Like `load`, but a file that exists and does not parse is an error (so nobody overwrites it).
+pub fn load_checked(path: &std::path::Path) -> Result<Config, String> {
+    match std::fs::read_to_string(path) {
+        Err(_) => Ok(Config::default()),
+        Ok(text) => toml::from_str(&text).map_err(|e| e.to_string().trim().replace('\n', " ")),
+    }
+}
+
+/// Keys in the file that deckd does not know ("section.key"), for a warning in the log.
+pub fn unknown_keys(text: &str) -> Vec<String> {
+    const KNOWN: [&str; 3] = ["discord.output_devices", "clock.folder", "twitch.client_id"];
+    let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
+    let mut out = Vec::new();
+    for (section, v) in &table {
+        match v.as_table() {
+            Some(t) => out.extend(t.keys().map(|k| format!("{section}.{k}")).filter(|k| !KNOWN.contains(&k.as_str()))),
+            None => out.push(section.clone()),
+        }
+    }
+    out
+}
+
+impl Config {
+    /// Writes the file with an explanation above every value (the setup page manages it).
+    pub fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        // toml::Value's Display quotes and escapes, so names with quotes or backslashes stay valid.
+        let devices = toml::Value::Array(self.discord.output_devices.iter().cloned().map(toml::Value::String).collect());
+        let text = format!(
+            "# deckd settings. The setup page (tray icon -> Set up ...) writes this file:\n\
+             # values you change here are kept, other comments are not.\n\n\
+             [discord]\n\
+             # Without a device chosen in Ulanzi Studio, the Discord audio device key cycles Discord's output\n\
+             # through these (part of the device name is enough).\n\
+             output_devices = {devices}\n\n\
+             [clock]\n\
+             # Title of the folder key the clock display opens (a second press goes back).\n\
+             folder = {}\n\n\
+             [twitch]\n\
+             # Client ID of your own Twitch app (client type Public), for clips; not a secret.\n\
+             client_id = {}\n",
+            toml::Value::String(self.clock.folder.clone()),
+            toml::Value::String(self.twitch.client_id.clone()),
+        );
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, text)?;
+        Ok(())
     }
 }
 
@@ -84,6 +149,39 @@ mod tests {
         let c = load(&p);
         assert_eq!(c.discord.output_devices, ["Headphones", "Speakers"]);
         assert_eq!(c.clock.folder, "Dashboard", "missing section keeps its default");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn saved_file_has_comments_and_loads_back() {
+        let p = tmp("save", None);
+        let c = Config {
+            discord: DiscordCfg { output_devices: vec!["Kopfhörer (Realtek".into(), "a \"quoted\" name".into()] },
+            clock: ClockCfg { folder: "Dash".into() },
+            twitch: TwitchCfg { client_id: "abc123".into() },
+        };
+        c.save(&p).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        for key in ["output_devices", "folder", "client_id"] {
+            let line = text.lines().position(|l| l.starts_with(key)).unwrap_or_else(|| panic!("{key} missing:\n{text}"));
+            assert!(text.lines().nth(line - 1).unwrap().starts_with('#'), "comment above {key}");
+        }
+        assert_eq!(load(&p), c);
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn unknown_keys_warned() {
+        let t = "[discord]\noutput_devices = []\ncolour = 1\n[extra]\nx = 2\n[clock]\nfolder = \"D\"\n";
+        assert_eq!(unknown_keys(t), ["discord.colour", "extra.x"]);
+        assert!(unknown_keys("[twitch]\nclient_id = \"x\"").is_empty());
+    }
+
+    #[test]
+    fn load_checked_reports_errors() {
+        assert_eq!(load_checked(&tmp("none2", None)), Ok(Config::default()));
+        let p = tmp("bad2", Some("[clock]\nfolder = 3\n"));
+        assert!(load_checked(&p).unwrap_err().contains("folder"));
         std::fs::remove_file(p).unwrap();
     }
 

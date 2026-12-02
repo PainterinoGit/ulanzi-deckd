@@ -37,6 +37,8 @@ pub struct Runner {
     ptt_held: bool,
     /// Last deck error, logged once until it changes or the deck works again.
     last_error: Option<String>,
+    /// What works right now, for the tray and the setup page.
+    pub status: crate::status::Shared,
     /// How often the dashboard samples while it is on screen.
     pub dash_poll: Duration,
     last_sample: Option<Instant>,
@@ -164,14 +166,22 @@ impl ObsState {
 }
 
 impl Runner {
-    pub fn new(profile: Profile) -> Self {
+    pub fn new(profile: Profile, status: crate::status::Shared) -> Self {
         let nav = Navigator::new(&profile.start_page);
+        {
+            let mut s = status.lock().expect("status lock");
+            (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
+        }
         Runner { profile, nav, deck: None, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, last_error: None, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
     }
 
     /// New profile from disk (after the Ulanzi editor closed): start page, shown on the next connect.
     pub fn reload(&mut self, profile: Profile) {
+        {
+            let mut s = self.status.lock().expect("status lock");
+            (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
+        }
         self.nav = Navigator::new(&profile.start_page);
         self.profile = profile;
     }
@@ -273,6 +283,25 @@ impl Runner {
             return Ok(());
         }
         let before = self.page_views();
+        {
+            use crate::status::Part;
+            let mut s = self.status.lock().expect("status lock");
+            for e in &obs {
+                match e {
+                    crate::obs::ObsEvent::Connected => s.obs = Part::Ok,
+                    crate::obs::ObsEvent::Disconnected => s.obs = Part::Off,
+                    crate::obs::ObsEvent::AuthFailed => s.obs = Part::Problem("OBS rejected the WebSocket password".into()),
+                    _ => {}
+                }
+            }
+            for e in &discord {
+                match e {
+                    crate::discord::client::DiscordEvent::Connected => s.discord = Part::Ok,
+                    crate::discord::client::DiscordEvent::Disconnected => s.discord = Part::Off,
+                    _ => {}
+                }
+            }
+        }
         for e in obs {
             self.obs.apply(e);
         }
@@ -332,20 +361,24 @@ impl Runner {
     /// One turn of the main loop. `open` connects the deck, `ulanzi_running` guards the hand-over.
     pub fn step(&mut self, open: &mut dyn FnMut() -> anyhow::Result<Box<dyn Deck>>, ulanzi_running: bool,
                 os: &mut dyn Os, time_hms: &dyn Fn() -> String) -> Step {
+        self.status.lock().expect("status lock").ulanzi_running = ulanzi_running;
         if ulanzi_running {
             if self.deck.take().is_some() {
                 tracing::info!("Ulanzi Studio started: deck released");
+                self.status.lock().expect("status lock").deck = crate::status::Part::Off;
             }
             return Step::Wait;
         }
         match self.turn(open, os, time_hms) {
             Ok(()) => {
                 self.last_error = None;
+                self.status.lock().expect("status lock").deck = crate::status::Part::Ok;
                 Step::Idle
             }
             Err(e) => {
                 // Unplugged deck: one line, not one every 2 s.
                 let msg = format!("{e:#}");
+                self.status.lock().expect("status lock").deck = crate::status::Part::Problem(msg.clone());
                 if self.last_error.as_deref() != Some(msg.as_str()) {
                     tracing::warn!("deck: {msg} (retrying every 2 s)");
                     self.last_error = Some(msg);
@@ -374,6 +407,12 @@ impl Runner {
                 self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned().map(Some)
             }
             Some(Incoming::Screen) => Some(self.clock_key()),
+            // Answer to the handshake: firmware version for the setup page.
+            Some(Incoming::DeviceInfo(info)) => {
+                let v: serde_json::Value = serde_json::from_str(&info).unwrap_or_default();
+                self.status.lock().expect("status lock").firmware = v["Dversion"].as_str().map(str::to_string);
+                None
+            }
             Some(Incoming::Key(DeckEvent::KeyUp(_))) if self.ptt_held => {
                 self.ptt_held = false;
                 os.discord(crate::discord::client::Cmd::Ptt(false));
@@ -445,7 +484,7 @@ mod tests {
 
     fn setup() -> (Runner, Rc<RefCell<MockDeck>>, Rc<RefCell<usize>>) {
         let profile = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
-        (Runner::new(profile), Rc::new(RefCell::new(MockDeck::default())), Rc::new(RefCell::new(0)))
+        (Runner::new(profile, Default::default()), Rc::new(RefCell::new(MockDeck::default())), Rc::new(RefCell::new(0)))
     }
 
     fn run(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, opens: &Rc<RefCell<usize>>, ulanzi: bool, n: usize) -> Vec<Step> {
@@ -474,7 +513,6 @@ mod tests {
         }
     }
 
-    fn svg_of(v: &KeyView) -> String { String::from_utf8(v.icon.clone().unwrap().1).unwrap() }
 
     #[derive(Default)]
     struct ObsOs { queue: Rc<RefCell<Vec<crate::obs::ObsEvent>>>, sent: Vec<String>, twitch: usize }
@@ -874,5 +912,37 @@ mod tests {
         assert!(o.stream_since.unwrap().elapsed() >= Duration::from_secs(3599));
         o.apply(Stream(false));
         assert!(o.stream_since.is_none());
+    }
+
+    #[test]
+    fn status_follows_deck_and_events() {
+        use crate::status::Part;
+        let (mut r, mock, _) = setup();
+        let mut os = ObsOs::default();
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Connected]);
+        let s = r.status.lock().unwrap().clone();
+        assert_eq!((s.deck, s.obs), (Part::Ok, Part::Ok));
+        assert_eq!(s.profile.as_deref(), Some("My Deck"));
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::AuthFailed]);
+        assert!(matches!(r.status.lock().unwrap().obs, Part::Problem(_)));
+        let mut d = DiscordOs { pending: vec![DiscordEvent::Connected], ..Default::default() };
+        step_d(&mut r, &mock, &mut d, None);
+        assert_eq!(r.status.lock().unwrap().discord, Part::Ok);
+        d.pending = vec![DiscordEvent::Disconnected];
+        step_d(&mut r, &mock, &mut d, None);
+        assert_eq!(r.status.lock().unwrap().discord, Part::Off);
+        mock.borrow_mut().fail_next = true;
+        step_d(&mut r, &mock, &mut d, None);
+        assert!(matches!(r.status.lock().unwrap().deck, Part::Problem(_)));
+    }
+
+    #[test]
+    fn device_info_sets_firmware() {
+        let (mut r, mock, _) = setup();
+        let mut os = ObsOs::default();
+        mock.borrow_mut().input.push_back(Incoming::DeviceInfo(r#"{"SerialNumber":"0","Dversion":"5.3.6","DeviceType":"D200"}"#.into()));
+        feed(&mut r, &mock, &mut os, vec![]);
+        feed(&mut r, &mock, &mut os, vec![]);
+        assert_eq!(r.status.lock().unwrap().firmware.as_deref(), Some("5.3.6"));
     }
 }

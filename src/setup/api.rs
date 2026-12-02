@@ -1,0 +1,459 @@
+//! JSON API behind the setup page: status, autostart, quitting Ulanzi Studio, saving the settings.
+use crate::status::Shared;
+use super::login::{Login, LoginState, Outputs};
+use serde::Serialize;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+
+pub struct Paths {
+    /// `%APPDATA%\deckd`: deckd.toml, ulanzi-run.txt, credentials.
+    pub deckd_dir: PathBuf,
+    /// Registry path under HKCU of the Windows Run key.
+    pub run_key: String,
+    /// The exe that is running now.
+    pub current_exe: PathBuf,
+    /// Where autostart runs deckd from (`%LOCALAPPDATA%\deckd\deckd.exe`).
+    pub installed_exe: PathBuf,
+}
+
+/// What the profile uses, so the page only shows the sections that matter.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ProfileInfo {
+    pub discord_keys: usize,
+    pub obs_keys: usize,
+    pub clip_key: bool,
+    pub folders: Vec<String>,
+}
+
+impl ProfileInfo {
+    pub fn of(p: &crate::profile::Profile) -> Self {
+        let keys = || p.pages.values().flat_map(|pg| pg.keys.values());
+        let mut folders: Vec<String> = keys()
+            .filter(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && !k.title.is_empty())
+            .map(|k| k.title.clone())
+            .collect();
+        folders.sort();
+        folders.dedup();
+        ProfileInfo {
+            discord_keys: keys().filter(|k| k.action.starts_with(crate::actions::DISCORD)).count(),
+            obs_keys: keys().filter(|k| k.action.starts_with("com.ulanzi.ulanzideck.obsstudio.")).count(),
+            clip_key: keys().any(|k| k.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave"),
+            folders,
+        }
+    }
+}
+
+type DiscordJob = dyn Fn(&str, &str, &std::path::Path, &dyn Fn(LoginState)) -> anyhow::Result<(String, Outputs)> + Send + Sync;
+type TwitchJob = dyn Fn(&str, &std::path::Path, &dyn Fn(LoginState)) -> anyhow::Result<String> + Send + Sync;
+
+/// Background logins started from the page; the jobs are replaceable for tests.
+pub struct Logins {
+    pub discord: Login,
+    pub twitch: Login,
+    /// Discord's outputs, known after a login on this page.
+    pub outputs: Arc<Mutex<Outputs>>,
+    pub discord_job: Arc<DiscordJob>,
+    pub twitch_job: Arc<TwitchJob>,
+}
+
+impl Default for Logins {
+    fn default() -> Self {
+        Logins {
+            discord: Login::default(),
+            twitch: Login::default(),
+            outputs: Arc::default(),
+            discord_job: Arc::new(|id, secret, save, p| super::login::discord_login(id, secret, save, p)),
+            twitch_job: Arc::new(|id, save, p| super::login::twitch_login(crate::TWITCH_ID, id, save, p)),
+        }
+    }
+}
+
+pub struct Api {
+    pub status: Shared,
+    pub paths: Paths,
+    /// Reads the profile again on every status request (the user may set it up while the page is open).
+    pub profile: Box<dyn FnMut() -> Option<ProfileInfo> + Send>,
+    pub quit_ulanzi: Box<dyn FnMut() -> bool + Send>,
+    /// "Start with Windows" copied this exe to the install place: restart from there.
+    pub on_copied: Box<dyn FnMut(PathBuf) + Send>,
+    pub logins: Logins,
+}
+
+impl Api {
+    pub fn handle(&mut self, method: &str, path: &str, body: &[u8]) -> (u16, String) {
+        let parsed = || serde_json::from_slice::<serde_json::Value>(if body.is_empty() { b"{}" } else { body })
+            .ok().filter(|v| v.is_object());
+        let r = match (method, path) {
+            ("GET", "/api/status") => Ok(self.status_json()),
+            ("POST", "/api/autostart") => match parsed() {
+                Some(v) => self.autostart(v["on"].as_bool().unwrap_or(false)),
+                None => return bad_json(),
+            },
+            ("POST", "/api/ulanzi/quit") => Ok(json!({"quit": (self.quit_ulanzi)()})),
+            ("POST", "/api/discord/login") => match parsed() {
+                Some(v) => return self.discord_login(&v),
+                None => return bad_json(),
+            },
+            ("GET", "/api/discord/login") => Ok(json!(self.logins.discord.state())),
+            ("GET", "/api/discord/devices") => Ok(self.devices_json()),
+            ("POST", "/api/twitch/login") => match parsed() {
+                Some(v) => return self.twitch_login(&v),
+                None => return bad_json(),
+            },
+            ("GET", "/api/twitch/login") => Ok(json!(self.logins.twitch.state())),
+            ("POST", "/api/done") => match parsed() {
+                Some(v) => match crate::config::load_checked(&self.config_path()) {
+                    // A hand-edited file with an error is not overwritten with defaults.
+                    Err(e) => return (409, json!({"error": format!("deckd.toml has an error ({e}) – fix or delete it, then press Done again")}).to_string()),
+                    Ok(_) => {
+                        // Saving rewrites the file from its template: say which unknown settings go away.
+                        let removed = std::fs::read_to_string(self.config_path()).map(|t| crate::config::unknown_keys(&t)).unwrap_or_default();
+                        if !removed.is_empty() {
+                            tracing::warn!("deckd.toml: removed unknown settings {}", removed.join(", "));
+                        }
+                        match self.done(&v) {
+                            Ok(()) => return (299, json!({"ok": true, "removed": removed}).to_string()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                },
+                None => return bad_json(),
+            },
+            _ => return (404, json!({"error": "not found"}).to_string()),
+        };
+        match r {
+            Ok(v) => (200, v.to_string()),
+            Err(e) => {
+                tracing::warn!("setup {method} {path}: {e:#}");
+                (500, json!({"error": format!("{e:#}")}).to_string())
+            }
+        }
+    }
+
+    fn discord_login(&mut self, v: &serde_json::Value) -> (u16, String) {
+        let (Some(id), Some(secret)) = (v["client_id"].as_str(), v["secret"].as_str()) else {
+            return (400, json!({"error": "client_id and secret are required"}).to_string());
+        };
+        let (id, secret) = (id.to_string(), secret.to_string());
+        let (job, outputs) = (self.logins.discord_job.clone(), self.logins.outputs.clone());
+        let save = self.paths.deckd_dir.join("discord.bin");
+        let started = self.logins.discord.start(vec![secret.clone()], move |p| {
+            let (user, outs) = job(&id, &secret, &save, p).map_err(|e| anyhow::anyhow!(super::login::discord_error_text(&e)))?;
+            *outputs.lock().expect("outputs lock") = outs;
+            Ok(user)
+        });
+        started_reply(started)
+    }
+
+    fn twitch_login(&mut self, v: &serde_json::Value) -> (u16, String) {
+        let Some(id) = v["client_id"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+            return (400, json!({"error": "client_id is required"}).to_string());
+        };
+        let (job, save, cfg) = (self.logins.twitch_job.clone(), self.paths.deckd_dir.join("twitch.bin"), self.config_path());
+        let started = self.logins.twitch.start(vec![], move |p| {
+            let user = job(&id, &save, p)?;
+            // The worker reads the Client ID from deckd.toml after the restart.
+            let mut c = crate::config::load_checked(&cfg)
+                .map_err(|e| anyhow::anyhow!("logged in, but deckd.toml has an error ({e}); fix it and log in again"))?;
+            c.twitch.client_id = id;
+            c.save(&cfg)?;
+            Ok(user)
+        });
+        started_reply(started)
+    }
+
+    fn devices_json(&self) -> serde_json::Value {
+        let parts = crate::config::load(&self.config_path()).discord.output_devices;
+        let outs = self.logins.outputs.lock().expect("outputs lock").clone();
+        json!(outs.into_iter().map(|(id, name)| {
+            let selected = parts.iter().any(|p| !p.is_empty() && name.contains(p.as_str()));
+            json!({"id": id, "name": name, "selected": selected})
+        }).collect::<Vec<_>>())
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.paths.deckd_dir.join("deckd.toml")
+    }
+
+    fn status_json(&mut self) -> serde_json::Value {
+        let status = self.status.lock().expect("status lock").clone();
+        let c = crate::config::load(&self.config_path());
+        json!({
+            "status": status,
+            "profile": (self.profile)(),
+            "autostart": crate::install::is_installed(&self.paths.run_key),
+            "config": {
+                "clock_folder": c.clock.folder,
+                "discord_output_devices": c.discord.output_devices,
+                "twitch_client_id": c.twitch.client_id,
+            },
+        })
+    }
+
+    fn autostart(&mut self, on: bool) -> anyhow::Result<serde_json::Value> {
+        let backup = self.paths.deckd_dir.join("ulanzi-run.txt");
+        if !on {
+            crate::install::uninstall(&self.paths.run_key, &backup)?;
+            return Ok(json!({"autostart": false}));
+        }
+        let p = &self.paths;
+        let same = |a: &std::path::Path, b: &std::path::Path| {
+            let norm = |x: &std::path::Path| x.display().to_string().trim_start_matches(r"\\?\").to_lowercase();
+            norm(a) == norm(b)
+        };
+        let moved = !same(&p.current_exe, &p.installed_exe);
+        if moved {
+            if let Some(dir) = p.installed_exe.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::copy(&p.current_exe, &p.installed_exe)?;
+        }
+        crate::install::install(&p.run_key, &p.installed_exe, &backup)?;
+        // Running from Downloads etc.: deckd restarts from the installed copy after "Done".
+        if moved {
+            (self.on_copied)(p.installed_exe.clone());
+        }
+        Ok(json!({"autostart": true, "restart_from": moved.then(|| p.installed_exe.display().to_string())}))
+    }
+
+    fn done(&mut self, v: &serde_json::Value) -> anyhow::Result<()> {
+        let mut c = crate::config::load_checked(&self.config_path()).map_err(anyhow::Error::msg)?;
+        if let Some(f) = v["clock_folder"].as_str() {
+            c.clock.folder = f.to_string();
+        }
+        if let Some(list) = v["discord_output_devices"].as_array() {
+            c.discord.output_devices = list.iter().filter_map(|d| d.as_str().map(str::to_string)).collect();
+        }
+        if let Some(id) = v["twitch_client_id"].as_str() {
+            c.twitch.client_id = id.trim().to_string();
+        }
+        c.save(&self.config_path())?;
+        std::fs::write(self.paths.deckd_dir.join(super::SETUP_DONE), b"")?;
+        Ok(())
+    }
+}
+
+fn started_reply(started: bool) -> (u16, String) {
+    if started { (200, json!({"started": true}).to_string()) } else { (409, json!({"error": "a login is already running"}).to_string()) }
+}
+
+fn bad_json() -> (u16, String) {
+    (400, json!({"error": "expected a JSON object"}).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    struct Env {
+        dir: PathBuf,
+        run_key: String,
+    }
+    impl Env {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("deckd-api-{}-{tag}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Env { dir, run_key: format!(r"Software\deckd-test-{}-api{tag}\Run", std::process::id()) }
+        }
+        fn api(&self) -> Api {
+            let fixture = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+            let info = ProfileInfo::of(&fixture);
+            std::fs::write(self.dir.join("current.exe"), b"exe").unwrap();
+            Api {
+                status: Shared::default(),
+                paths: Paths {
+                    deckd_dir: self.dir.join("cfg"),
+                    run_key: self.run_key.clone(),
+                    current_exe: self.dir.join("current.exe"),
+                    installed_exe: self.dir.join("installed").join("deckd.exe"),
+                },
+                profile: Box::new(move || Some(info.clone())),
+                quit_ulanzi: Box::new(|| true),
+                on_copied: Box::new(|_| {}),
+                logins: Logins::default(),
+            }
+        }
+    }
+    impl Drop for Env {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+            let parent = self.run_key.trim_end_matches(r"\Run");
+            let _ = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).delete_subkey_all(parent);
+        }
+    }
+
+    fn json(r: (u16, String)) -> (u16, Value) {
+        (r.0, serde_json::from_str(&r.1).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn status_lists_profile_features() {
+        let e = Env::new("s");
+        let (code, v) = json(e.api().handle("GET", "/api/status", b""));
+        assert_eq!(code, 200);
+        assert_eq!(v["profile"]["discord_keys"], 11, "10 on the Discord page + Discord Mic on the start page");
+        assert!(v["profile"]["obs_keys"].as_u64().unwrap() > 0);
+        assert_eq!(v["profile"]["clip_key"], true);
+        assert!(v["profile"]["folders"].as_array().unwrap().iter().any(|f| f == "Dashboard"));
+        assert_eq!(v["autostart"], false);
+        assert_eq!(v["config"]["clock_folder"], "Dashboard");
+        assert_eq!(v["status"]["deck"]["state"], "off");
+    }
+
+    #[test]
+    fn done_reports_removed_unknown_keys() {
+        let e = Env::new("k");
+        let p = e.dir.join("cfg").join("deckd.toml");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "[clock]\nfolder = \"D\"\n[extra]\nx = 1\n").unwrap();
+        let (code, v) = json(e.api().handle("POST", "/api/done", b"{}"));
+        assert_eq!(code, 299);
+        assert_eq!(v["removed"], serde_json::json!(["extra.x"]));
+    }
+
+    #[test]
+    fn done_writes_config() {
+        let e = Env::new("d");
+        let mut api = e.api();
+        let body = json!({"clock_folder": "Stats", "discord_output_devices": ["A", "B"], "twitch_client_id": "tw1"});
+        assert_eq!(api.handle("POST", "/api/done", body.to_string().as_bytes()).0, 299);
+        let c = crate::config::load(&e.dir.join("cfg").join("deckd.toml"));
+        assert_eq!((c.clock.folder.as_str(), c.discord.output_devices.len(), c.twitch.client_id.as_str()), ("Stats", 2, "tw1"));
+    }
+
+    #[test]
+    fn done_keeps_defaults_for_missing_fields() {
+        let e = Env::new("m");
+        assert_eq!(e.api().handle("POST", "/api/done", b"{}").0, 299);
+        let c = crate::config::load(&e.dir.join("cfg").join("deckd.toml"));
+        assert_eq!(c, crate::config::Config::default());
+        assert!(e.dir.join("cfg").join("deckd.toml").exists(), "Done always writes the file");
+        assert!(e.dir.join("cfg").join(super::super::SETUP_DONE).exists(), "Done ends the first start");
+    }
+
+    #[test]
+    fn autostart_on_off() {
+        let e = Env::new("a");
+        let mut api = e.api();
+        let (code, v) = json(api.handle("POST", "/api/autostart", br#"{"on":true}"#));
+        assert_eq!(code, 200);
+        assert!(crate::install::is_installed(&e.run_key));
+        assert_eq!(std::fs::read(e.dir.join("installed").join("deckd.exe")).unwrap(), b"exe", "copied to the install place");
+        assert!(v["restart_from"].as_str().unwrap().ends_with("deckd.exe"));
+        let (_, v) = json(api.handle("GET", "/api/status", b""));
+        assert_eq!(v["autostart"], true);
+        api.handle("POST", "/api/autostart", br#"{"on":false}"#);
+        assert!(!crate::install::is_installed(&e.run_key));
+    }
+
+    fn wait_done(api: &mut Api, path: &str) -> Value {
+        for _ in 0..200 {
+            let (_, v) = json(api.handle("GET", path, b""));
+            if v["state"] != "waiting" {
+                return v;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("login still waiting");
+    }
+
+    #[test]
+    fn devices_marks_configured() {
+        let e = Env::new("v");
+        let cfg = crate::config::Config {
+            discord: crate::config::DiscordCfg { output_devices: vec!["Kopfhörer (Realtek".into()] },
+            ..Default::default()
+        };
+        cfg.save(&e.dir.join("cfg").join("deckd.toml")).unwrap();
+        let mut api = e.api();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let s2 = seen.clone();
+        api.logins.discord_job = std::sync::Arc::new(move |id, _secret, _save, progress| {
+            *s2.lock().unwrap() = id.to_string();
+            progress(super::super::login::LoginState::Waiting("click".into()));
+            Ok(("jane".into(), vec![("k".into(), "Kopfhörer (Realtek USB Audio)".into()), ("l".into(), "Lautsprecher (Realtek USB Audio)".into())]))
+        });
+        let body = br#"{"client_id":"123","secret":"S3CRET"}"#;
+        assert_eq!(api.handle("POST", "/api/discord/login", body).0, 200);
+        assert_eq!(wait_done(&mut api, "/api/discord/login")["text"], "jane");
+        assert_eq!(*seen.lock().unwrap(), "123");
+        let (_, v) = json(api.handle("GET", "/api/discord/devices", b""));
+        assert_eq!(v, serde_json::json!([
+            {"id": "k", "name": "Kopfhörer (Realtek USB Audio)", "selected": true},
+            {"id": "l", "name": "Lautsprecher (Realtek USB Audio)", "selected": false},
+        ]));
+    }
+
+    #[test]
+    fn login_needs_fields_and_hides_secret() {
+        let e = Env::new("l");
+        let mut api = e.api();
+        assert_eq!(api.handle("POST", "/api/discord/login", br#"{"client_id":"1"}"#).0, 400);
+        api.logins.discord_job = std::sync::Arc::new(|_, secret, _, _| anyhow::bail!("rejected {secret}: invalid_client"));
+        api.handle("POST", "/api/discord/login", br#"{"client_id":"1","secret":"S3CRET"}"#);
+        let v = wait_done(&mut api, "/api/discord/login");
+        assert_eq!(v["state"], "failed");
+        let t = v["text"].as_str().unwrap();
+        assert!(t.contains("Secret") && !t.contains("S3CRET"), "{t}");
+    }
+
+    #[test]
+    fn twitch_login_saves_client_id() {
+        let e = Env::new("t");
+        let mut api = e.api();
+        api.logins.twitch_job = std::sync::Arc::new(|_, _, _| Ok("Twitch".into()));
+        assert_eq!(api.handle("POST", "/api/twitch/login", br#"{"client_id":" tw9 "}"#).0, 200);
+        assert_eq!(wait_done(&mut api, "/api/twitch/login")["state"], "done");
+        assert_eq!(crate::config::load(&e.dir.join("cfg").join("deckd.toml")).twitch.client_id, "tw9");
+        assert!(!e.dir.join("cfg").join(super::super::SETUP_DONE).exists(), "a login alone does not finish the setup");
+    }
+
+    #[test]
+    fn quit_ulanzi_route() {
+        let e = Env::new("q");
+        let (code, v) = json(e.api().handle("POST", "/api/ulanzi/quit", b"{}"));
+        assert_eq!((code, v["quit"].clone()), (200, json!(true)));
+    }
+
+    #[test]
+    fn done_keeps_a_broken_config_file() {
+        let e = Env::new("x");
+        let p = e.dir.join("cfg").join("deckd.toml");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "[clock]\nfolder = 3\n# my notes\n").unwrap();
+        let (code, v) = json(e.api().handle("POST", "/api/done", br#"{"clock_folder":"X"}"#));
+        assert_eq!(code, 409);
+        assert!(v["error"].as_str().unwrap().contains("deckd.toml"), "{v}");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "[clock]\nfolder = 3\n# my notes\n", "file untouched");
+    }
+
+    #[test]
+    fn autostart_same_exe_in_other_case_is_not_copied() {
+        let e = Env::new("c");
+        let mut api = e.api();
+        let installed = api.paths.installed_exe.clone();
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        std::fs::write(&installed, b"running").unwrap();
+        api.paths.current_exe = PathBuf::from(installed.display().to_string().to_uppercase());
+        let (code, v) = json(api.handle("POST", "/api/autostart", br#"{"on":true}"#));
+        assert_eq!(code, 200, "{v}");
+        assert!(v["restart_from"].is_null());
+        assert_eq!(std::fs::read(&installed).unwrap(), b"running");
+    }
+
+    #[test]
+    fn unknown_route_404() {
+        let e = Env::new("u");
+        assert_eq!(e.api().handle("GET", "/api/nope", b"").0, 404);
+        assert_eq!(e.api().handle("GET", "/api/done", b"").0, 404, "wrong method");
+    }
+
+    #[test]
+    fn bad_json_400() {
+        let e = Env::new("b");
+        assert_eq!(e.api().handle("POST", "/api/done", b"{not json").0, 400);
+        assert_eq!(e.api().handle("POST", "/api/autostart", b"[]").0, 400);
+    }
+}

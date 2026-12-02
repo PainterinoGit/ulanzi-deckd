@@ -18,8 +18,16 @@ pub fn install(run_key: &str, exe: &Path, backup: &Path) -> anyhow::Result<()> {
         }
         run.delete_value(ULANZI)?;
     }
-    run.set_value(DECKD, &format!("\"{}\"", exe.display()))?;
+    run.set_value(DECKD, &format!("\"{}\" --autostart", exe.display()))?;
     Ok(())
+}
+
+/// deckd starts with Windows (its Run entry exists).
+pub fn is_installed(run_key: &str) -> bool {
+    winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(run_key)
+        .and_then(|k| k.get_value::<String, _>(DECKD))
+        .is_ok()
 }
 
 /// Removes deckd and puts Ulanzi's entry back exactly as it was.
@@ -60,10 +68,21 @@ mod tests {
     }
 
     #[test]
+    fn is_installed_follows_install() {
+        let t = TestKey::new("d");
+        assert!(!is_installed(&t.0));
+        install(&t.0, Path::new(r"C:\d\deckd.exe"), &t.1).unwrap();
+        assert!(is_installed(&t.0));
+        uninstall(&t.0, &t.1).unwrap();
+        assert!(!is_installed(&t.0));
+    }
+
+    #[test]
     fn install_replaces_ulanzi_autostart() {
         let t = TestKey::new("a");
         install(&t.0, Path::new(r"C:\Users\x\AppData\Local\deckd\deckd.exe"), &t.1).unwrap();
-        assert_eq!(t.get(DECKD).as_deref(), Some(r#""C:\Users\x\AppData\Local\deckd\deckd.exe""#));
+        assert_eq!(t.get(DECKD).as_deref(), Some(r#""C:\Users\x\AppData\Local\deckd\deckd.exe" --autostart"#),
+                   "--autostart: a Windows start never opens the setup page");
         assert_eq!(t.get(ULANZI), None);
         assert!(std::fs::read_to_string(&t.1).unwrap().contains("--autorun"));
     }

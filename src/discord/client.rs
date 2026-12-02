@@ -192,6 +192,16 @@ impl<'a, W: Write> Session<'a, W> {
         self.request_with(cmd, args, REPLY_TIMEOUT)
     }
 
+    /// Ends the connection: Discord closes the pipe, so the reader thread ends too.
+    pub fn close(&mut self) {
+        let _ = self.send(ipc::OP_CLOSE, &json!({}));
+    }
+
+    /// Discord's audio settings, including the device lists.
+    pub fn voice_settings(&mut self) -> anyhow::Result<Value> {
+        self.request("GET_VOICE_SETTINGS", json!({}))
+    }
+
     pub fn handshake(&mut self, client_id: &str) -> anyhow::Result<()> {
         self.send(OP_HANDSHAKE, &json!({"v": 1, "client_id": client_id}))?;
         self.wait(None, REPLY_TIMEOUT).map(|_| ())
@@ -721,6 +731,17 @@ mod tests {
         let e = |evt: &str, d: Value| Input::Msg(1, Msg::Event { evt: evt.into(), data: d });
         let (_, ev) = run(vec![e("VIDEO_STATE_UPDATE", json!({"active": true})), e("SCREENSHARE_STATE_UPDATE", json!({"enabled": false}))], &[]);
         assert!(ev.contains(&DiscordEvent::Video(true)) && ev.contains(&DiscordEvent::Screen(false)));
+    }
+
+    #[test]
+    fn close_tells_discord_to_hang_up() {
+        let (_tx, rx) = channel();
+        let (etx, _erx) = channel();
+        let (ftx, frx) = channel();
+        let mut s = Session::new(ToFake(ftx), &rx, &etx, 1);
+        s.close();
+        let frame = frx.try_recv().expect("a frame was written");
+        assert_eq!(ipc::decode(&frame).unwrap().0, ipc::OP_CLOSE);
     }
 
     #[test]
