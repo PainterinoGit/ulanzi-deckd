@@ -25,30 +25,6 @@ Keys deckd does not know are ignored (and logged).
 
 Optional: the OBS **replay buffer** key can also create a Twitch clip and stream marker while you are live.
 
-## Reporting a bug
-
-1. If the problem comes and goes, switch on **Detailed logging** first (tray icon → *Detailed logging (until restart)*,
-   or the switch at the end of the setup page) and make it happen again.
-2. Tray icon → **Create bug report …** (or the button on the setup page). deckd saves
-   `deckd-bugreport-<date>-<time>.zip` on your Desktop, shows it in Explorer and opens the issue form.
-3. Describe what happened and attach the zip.
-
-The zip holds the log files, a short status (deckd and Windows version, deck and firmware, which services are
-connected), a profile summary (page and key counts and action names – no titles or icons) and `deckd.toml`
-(with the Twitch client ID replaced by `<set>`).
-Your Windows user name, PC name, folders and profile name are replaced by `<user>`, `<pc>`, `<home>`, `<appdata>`,
-`<profile>`; tokens,
-secrets and IDs are never written to the log. Nothing is sent anywhere by deckd. Look into the zip before you
-attach it if you want to be sure.
-
-Logs: `%LOCALAPPDATA%\deckd\deckd.log` (plus `deckd.1.log` … `deckd.4.log`, 1 MB each). For detailed logging on
-every start put this into `%APPDATA%\deckd\deckd.toml`:
-
-```toml
-[log]
-level = "debug"
-```
-
 ## Supported devices
 
 | Device | Status |
@@ -113,6 +89,10 @@ output_devices = ["Headphones (Realtek", "Speakers (Realtek"]
 [clock]
 # Folder key the clock display opens; a second press goes back.
 folder = "Dashboard"
+
+[log]
+# "debug" = detailed logging from every start (the tray switch works until restart).
+level = "info"
 ```
 
 Without a chosen setting, the Discord volume key steps through 50 / 100 / 150 / 200 % and the server stats key
@@ -128,7 +108,8 @@ counts the people in voice channels of the server you are in.
 
 ## Troubleshooting
 
-Look at `%LOCALAPPDATA%\deckd\deckd.log` first; every key press that does nothing is logged with the reason.
+Open the log first (tray icon → **Open log**, or `%LOCALAPPDATA%\deckd\deckd.log`); every key press that does
+nothing is logged with the reason. For more detail switch on **Detailed logging** in the tray menu.
 
 | Symptom | Fix |
 |---|---|
@@ -138,6 +119,30 @@ Look at `%LOCALAPPDATA%\deckd\deckd.log` first; every key press that does nothin
 | Discord keys log `not logged in` / `Discord: not running` | Run `deckd --discord-login` (Discord must be open), then restart deckd. |
 | Discord camera / screen share refused | Discord only allows them inside a voice channel. |
 | Twitch clip: `Channel offline` | Clips and markers only work while you are live. |
+
+## Reporting a bug
+
+1. If the problem comes and goes, switch on **Detailed logging** first (tray icon → *Detailed logging (until restart)*,
+   or the switch at the end of the setup page) and make it happen again.
+2. Tray icon → **Create bug report …** (or the button on the setup page). deckd saves
+   `deckd-bugreport-<date>-<time>.zip` on your Desktop, shows it in Explorer and opens the issue form.
+3. Describe what happened and attach the zip.
+
+The zip holds the log files, a short status (deckd and Windows version, deck and firmware, which services are
+connected), a profile summary (page and key counts and action names – no titles or icons) and `deckd.toml`
+(with the Twitch client ID replaced by `<set>`).
+Your Windows user name, PC name, folders and profile name are replaced by `<user>`, `<pc>`, `<home>`, `<appdata>`,
+`<profile>`; tokens,
+secrets and IDs are never written to the log. Nothing is sent anywhere by deckd. Look into the zip before you
+attach it if you want to be sure.
+
+Logs: `%LOCALAPPDATA%\deckd\deckd.log` (plus `deckd.1.log` … `deckd.4.log`, 1 MB each). For detailed logging on
+every start put this into `%APPDATA%\deckd\deckd.toml`:
+
+```toml
+[log]
+level = "debug"
+```
 
 ## Set up with an AI assistant
 
@@ -155,6 +160,14 @@ Read its README first and follow it. Steps:
 4. When I clicked Done, check %LOCALAPPDATA%\deckd\deckd.log for "deck connected" and errors,
    then ask me to press a few keys.
 ```
+
+## Roadmap
+
+deckd is meant to replace Ulanzi Studio completely (own profile file, editor, device settings, plugins); firmware
+updates stay with Ulanzi Studio. Next step: taking the Ulanzi profile over into deckd's own file. See
+[docs/ROADMAP.md](docs/ROADMAP.md).
+
+On a Mac? [ulanzi-deck-open](https://github.com/edufalcao/ulanzi-deck-open) is an open-source D200 app for macOS.
 
 ## Build
 
