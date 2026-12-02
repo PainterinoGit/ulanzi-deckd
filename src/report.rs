@@ -136,6 +136,13 @@ pub fn profile_text(p: Option<&Profile>) -> String {
 }
 
 /// Reads a file the running deckd may hold open for writing.
+/// (file name, text) of each log file; one that rotated away meanwhile is left out.
+pub(crate) fn log_entries(files: &[PathBuf]) -> Vec<(String, String)> {
+    files.iter()
+        .filter_map(|f| Some((f.file_name()?.to_string_lossy().into_owned(), read_shared(f).ok()?)))
+        .collect()
+}
+
 fn read_shared(path: &Path) -> std::io::Result<String> {
     use std::os::windows::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new().read(true).share_mode(1 | 2 | 4).open(path)?;
@@ -152,10 +159,7 @@ fn stamp() -> String {
 
 pub fn create(out_dir: &Path, log_dir: &Path, config: &Path, status: &Status, profile: Option<&Profile>, id: &Identity)
     -> anyhow::Result<PathBuf> {
-    let mut entries: Vec<(String, String)> = Vec::new();
-    for f in crate::log::log_files(log_dir) {
-        entries.push((f.file_name().unwrap_or_default().to_string_lossy().into_owned(), read_shared(&f)?));
-    }
+    let mut entries = log_entries(&crate::log::log_files(log_dir));
     entries.push(("status.txt".into(), status_text(status)));
     entries.push(("profile.txt".into(), profile_text(profile)));
     entries.push(("deckd.toml".into(), read_shared(config).map(|t| config_text(&t)).unwrap_or_else(|_| "(none)\n".into())));
@@ -164,7 +168,8 @@ pub fn create(out_dir: &Path, log_dir: &Path, config: &Path, status: &Status, pr
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for (name, text) in entries {
         w.start_file(name, opts)?;
-        w.write_all(redact(&text, id).as_bytes())?;
+        // CRLF: opens right in every Windows editor.
+        w.write_all(redact(&text, id).replace("\r\n", "\n").replace('\n', "\r\n").as_bytes())?;
     }
     w.finish()?;
     Ok(path)
@@ -214,6 +219,33 @@ mod tests {
         let t = redact(r#"C:/Users/JaneD/x and "C:\\Users\\JaneD\\y" profile "Jane Deck""#, &id);
         assert!(!t.contains("JaneD") && !t.contains("Jane Deck"), "{t}");
         assert!(t.contains("<profile>"), "{t}");
+    }
+
+    #[test]
+    fn vanished_log_file_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("deckd-report-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("deckd.log"), "a\n").unwrap();
+        let e = log_entries(&[dir.join("deckd.log"), dir.join("deckd.1.log")]);
+        assert_eq!(e, vec![("deckd.log".to_string(), "a\n".to_string())]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn zip_texts_use_windows_line_ends() {
+        let dir = std::env::temp_dir().join(format!("deckd-report-crlf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("deckd.log"), "one\ntwo\r\n").unwrap();
+        let zip = create(&dir, &dir, &dir.join("none.toml"), &crate::status::Status::default(), None, &fake()).unwrap();
+        let mut a = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
+        for n in ["deckd.log", "status.txt"] {
+            let mut s = String::new();
+            a.by_name(n).unwrap().read_to_string(&mut s).unwrap();
+            assert!(s.contains("\r\n") && !s.replace("\r\n", "").contains('\n'), "{n}: {s:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

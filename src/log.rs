@@ -97,16 +97,27 @@ impl tracing_subscriber::fmt::time::FormatTime for LocalTime {
     fn format_time(&self, w: &mut tracing_subscriber::fmt::format::Writer<'_>) -> std::fmt::Result {
         use windows_sys::Win32::System::SystemInformation::GetLocalTime;
         use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
-        let (t, bias) = unsafe {
+        // Bias read again at most once a minute (daylight saving switches are rare).
+        static BIAS: Mutex<Option<(std::time::Instant, i32)>> = Mutex::new(None);
+        let mut cached = BIAS.lock().unwrap_or_else(|e| e.into_inner());
+        let bias = match *cached {
+            Some((at, b)) if at.elapsed() < std::time::Duration::from_secs(60) => b,
+            _ => {
+                let mut tz: TIME_ZONE_INFORMATION = unsafe { std::mem::zeroed() };
+                let b = match unsafe { GetTimeZoneInformation(&mut tz) } {
+                    1 => tz.Bias + tz.StandardBias,
+                    2 => tz.Bias + tz.DaylightBias,
+                    _ => tz.Bias,
+                };
+                *cached = Some((std::time::Instant::now(), b));
+                b
+            }
+        };
+        drop(cached);
+        let t = unsafe {
             let mut t = std::mem::zeroed();
             GetLocalTime(&mut t);
-            let mut tz: TIME_ZONE_INFORMATION = std::mem::zeroed();
-            let bias = match GetTimeZoneInformation(&mut tz) {
-                1 => tz.Bias + tz.StandardBias,
-                2 => tz.Bias + tz.DaylightBias,
-                _ => tz.Bias,
-            };
-            (t, bias)
+            t
         };
         write!(w, "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}{}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
             t.wSecond, t.wMilliseconds, fmt_offset(bias))

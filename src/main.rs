@@ -82,6 +82,10 @@ fn main() -> anyhow::Result<()> {
     if setup::opens_setup(&deckd_dir()?, &args) {
         let _ = on_tray(tray::TrayCmd::OpenSetup);
     }
+    // Once per process: the tray switch then holds until deckd really restarts.
+    if config::load(&deckd_dir()?.join("deckd.toml")).log.level.eq_ignore_ascii_case("debug") {
+        log::set_detailed(true);
+    }
     loop {
         // Without a console, stderr is lost: put fatal errors into deckd.log too.
         let exit = run(status.clone(), &tray).inspect_err(|e| tracing::error!("fatal: {e:#}"));
@@ -144,7 +148,16 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
             log::set_detailed(!log::detailed());
             Ok(())
         }
-        BugReport => bug_report().map(|_| ()),
+        // Reading and packing up to 5 MB of logs must not pause the keys.
+        BugReport => {
+            std::thread::spawn(|| {
+                if let Err(e) = bug_report() {
+                    tracing::warn!("bug report: {e:#}");
+                    tray::notify("deckd", &format!("Bug report failed: {e:#}"));
+                }
+            });
+            Ok(())
+        }
         ToggleAutostart if install::is_installed(install::RUN_KEY) => {
             deckd_dir().and_then(|d| install::uninstall(install::RUN_KEY, &d.join("ulanzi-run.txt")))
         }
@@ -305,11 +318,7 @@ fn wait_for_profile(root: &std::path::Path, status: &status::Shared, tray: &std:
 }
 
 fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) -> anyhow::Result<Exit> {
-    let cfg = config::load(&deckd_dir()?.join("deckd.toml"));
-    if cfg.log.level.eq_ignore_ascii_case("debug") {
-        log::set_detailed(true);
-    }
-    config::set(cfg);
+    config::set(config::load(&deckd_dir()?.join("deckd.toml")));
     let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
     let profile = match wait_for_profile(&root, &status, tray) {
         Ok(p) => p,
