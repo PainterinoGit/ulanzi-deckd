@@ -413,8 +413,11 @@ impl Runner {
             Some(Incoming::DeviceInfo(info)) => {
                 let v: serde_json::Value = serde_json::from_str(&info).unwrap_or_default();
                 let fw = v["Dversion"].as_str().map(str::to_string);
-                tracing::info!("deck firmware {}", fw.as_deref().unwrap_or("unknown"));
-                self.status.lock().expect("status lock").firmware = fw;
+                let mut s = self.status.lock().expect("status lock");
+                if s.firmware != fw {
+                    tracing::info!("deck firmware {}", fw.as_deref().unwrap_or("unknown"));
+                }
+                s.firmware = fw;
                 None
             }
             Some(Incoming::Key(DeckEvent::KeyUp(_))) if self.ptt_held => {
@@ -970,11 +973,14 @@ mod tests {
         tracing::subscriber::with_default(sub, || {
             let (mut r, mock, _) = setup();
             let mut os = ObsOs::default();
-            mock.borrow_mut().input.push_back(Incoming::DeviceInfo(r#"{"SerialNumber":"0","Dversion":"5.3.6","DeviceType":"D200"}"#.into()));
-            feed(&mut r, &mock, &mut os, vec![]);
-            feed(&mut r, &mock, &mut os, vec![]);
+            for _ in 0..2 {
+                mock.borrow_mut().input.push_back(Incoming::DeviceInfo(r#"{"SerialNumber":"0","Dversion":"5.3.6","DeviceType":"D200"}"#.into()));
+            }
+            for _ in 0..3 {
+                feed(&mut r, &mock, &mut os, vec![]);
+            }
         });
         let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
-        assert!(log.contains("firmware 5.3.6"), "{log}");
+        assert_eq!(log.matches("firmware 5.3.6").count(), 1, "the device answers twice; one line is enough: {log}");
     }
 }
