@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Please create a bug report zip first: tray icon → **Create bug report …**
+        (switch on *Detailed logging* before reproducing the problem if you can).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Press the Discord mute key\n2. …"
+  - type: input
+    id: version
+    attributes:
+      label: deckd version
+      description: First line of status.txt in the zip, e.g. deckd 0.1.0
+  - type: textarea
+    id: zip
+    attributes:
+      label: Bug report zip
+      description: Drag the deckd-bugreport-….zip from your Desktop into this field.
+    validations:
+      required: true

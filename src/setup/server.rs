@@ -97,6 +97,8 @@ pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box
             let headers: Vec<(String, String)> =
                 req.headers().iter().map(|x| (x.field.as_str().to_string(), x.value.as_str().to_string())).collect();
             let path = full.split('?').next().unwrap_or("/").to_string();
+            // Never the query (token) or the body (secrets).
+            tracing::debug!("setup {method} {path}");
             let resp = match check(&method, &full, &headers, port, &token) {
                 Err(code) => Response::from_string(r#"{"error":"forbidden"}"#).with_status_code(code),
                 Ok(()) if path == "/" && method == "GET" => Response::from_string(page)

@@ -315,6 +315,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         Err(exit) => return Ok(exit),
     };
     tracing::info!("profile {:?}, {} pages", profile.name, profile.pages.len());
+    tracing::debug!("profile source: Ulanzi Studio ({} keys)", profile.pages.values().map(|p| p.keys.len()).sum::<usize>());
     let (brightness, font) = (profile.brightness, profile.font.clone());
     let mut open = move || -> anyhow::Result<Box<dyn device::Deck>> { Ok(Box::new(device::hid::open(brightness, &font)?)) };
 
