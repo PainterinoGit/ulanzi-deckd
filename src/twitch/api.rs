@@ -61,7 +61,8 @@ impl Twitch {
             match status {
                 200..=299 => return Ok(v),
                 401 if attempt == 0 => self.refresh()?,
-                _ => anyhow::bail!("Twitch {method} {path}: {status} {}", v["message"]),
+                // Path without the query: it holds the user's Twitch ID, and this text reaches the log.
+                _ => anyhow::bail!("Twitch {method} {}: {status} {}", path.split('?').next().unwrap_or(path), v["message"]),
             }
         }
         anyhow::bail!("Twitch: still unauthorized after refresh, log in again (deckd --twitch-login)")
@@ -197,6 +198,14 @@ mod tests {
         assert!(marker.starts_with("POST /helix/streams/markers "), "{marker}");
         let body: Value = serde_json::from_str(marker.split("\n\n").nth(1).unwrap()).unwrap();
         assert_eq!(body["user_id"], "42", "{marker}");
+    }
+
+    #[test]
+    fn error_text_has_no_channel_id() {
+        // The error goes to the log and into bug reports: the query holds the user's Twitch ID.
+        let (base, _rx) = serve(vec![(200, r#"{"data":[{"id":"89825955"}]}"#, 0), (404, r#"{"message":"Channel offline."}"#, 0), (200, r#"{"data":[{}]}"#, 0)]);
+        let e = format!("{:#}", twitch(&base, tmp("off")).clip_and_marker().unwrap_err());
+        assert!(e.contains("Channel offline") && !e.contains("89825955"), "{e}");
     }
 
     #[test]

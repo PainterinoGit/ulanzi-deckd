@@ -53,7 +53,24 @@ fn replace_ci(text: &str, needle: &str, with: &str) -> String {
     out
 }
 
+/// Twitch/Discord account IDs after `broadcaster_id=`, `user_id=` or `"user_id":"` → `<id>` (older deckd logged them).
+fn strip_ids(text: &str) -> String {
+    let mut out = text.to_string();
+    for key in ["broadcaster_id=", "user_id=", "\"user_id\":\""] {
+        let mut at = 0;
+        while let Some(i) = out[at..].find(key).map(|i| at + i + key.len()) {
+            let end = out[i..].find(|c: char| !c.is_ascii_digit()).map_or(out.len(), |e| i + e);
+            if end > i {
+                out.replace_range(i..end, "<id>");
+            }
+            at = i;
+        }
+    }
+    out
+}
+
 pub fn redact(text: &str, id: &Identity) -> String {
+    let text = &strip_ids(text);
     let mut pairs: Vec<(String, &str)> = Vec::new();
     for (path, with) in [(&id.localappdata, "<localappdata>"), (&id.appdata, "<appdata>"), (&id.home, "<home>")] {
         // Also as written with / and as Debug-escaped \\.
@@ -219,6 +236,12 @@ mod tests {
         let t = redact(r#"C:/Users/JaneD/x and "C:\\Users\\JaneD\\y" profile "Jane Deck""#, &id);
         assert!(!t.contains("JaneD") && !t.contains("Jane Deck"), "{t}");
         assert!(t.contains("<profile>"), "{t}");
+    }
+
+    #[test]
+    fn ids_in_old_log_lines_are_removed() {
+        let t = redact(r#"POST /clips?broadcaster_id=89825955: 404 {"user_id":"42"} user_id=7"#, &fake());
+        assert!(!t.contains("89825955") && !t.contains("42") && !t.contains("=7"), "{t}");
     }
 
     #[test]
