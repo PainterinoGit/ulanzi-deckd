@@ -9,6 +9,7 @@ mod guard;
 mod install;
 mod key;
 mod live;
+mod log;
 mod nav;
 mod obs;
 mod profile;
@@ -33,10 +34,8 @@ fn local_hms() -> String {
 
 fn main() -> anyhow::Result<()> {
     let log_dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd");
-    std::fs::create_dir_all(&log_dir)?;
-    let _ = service::rotate_log(&log_dir.join("deckd.log"), 1_000_000);
-    let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join("deckd.log"))?;
-    tracing_subscriber::fmt().with_writer(std::sync::Mutex::new(log)).with_ansi(false).init();
+    log::init(&log_dir, false)?;
+    tracing::info!("deckd {} on {}", env!("CARGO_PKG_VERSION"), log::windows_version());
     // No console in release: without this a panic ends deckd with nothing in the log.
     std::panic::set_hook(Box::new(|info| tracing::error!("panic: {info}")));
     // ShellExecute may load shell extensions (.lnk, protocol handlers) that need an STA.
