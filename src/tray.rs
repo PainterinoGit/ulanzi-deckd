@@ -13,6 +13,7 @@ pub enum TrayCmd {
     OpenUlanzi,
     OpenLog,
     ToggleDetailedLog,
+    BugReport,
     ToggleAutostart,
     Quit,
 }
@@ -26,6 +27,7 @@ pub fn menu_items(s: &Status, autostart_on: bool, detailed: bool) -> Vec<(Option
         (Some(TrayCmd::OpenUlanzi), "Open Ulanzi Studio (edit keys)".into(), false),
         (Some(TrayCmd::OpenLog), "Open log".into(), false),
         (Some(TrayCmd::ToggleDetailedLog), "Detailed logging (until restart)".into(), detailed),
+        (Some(TrayCmd::BugReport), "Create bug report …".into(), false),
         (Some(TrayCmd::ToggleAutostart), "Start with Windows".into(), autostart_on),
         (None, "-".into(), false),
         (Some(TrayCmd::Quit), "Quit".into(), false),
@@ -291,6 +293,13 @@ mod tests {
         let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::OpenLog)).unwrap();
         assert_eq!(m[i + 1], (Some(TrayCmd::ToggleDetailedLog), "Detailed logging (until restart)".to_string(), true));
         assert!(!menu_items(&Status::default(), false, false)[i + 1].2);
+    }
+
+    #[test]
+    fn bug_report_item_follows_detailed_log() {
+        let m = menu_items(&Status::default(), false, false);
+        let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::ToggleDetailedLog)).unwrap();
+        assert_eq!(m[i + 1], (Some(TrayCmd::BugReport), "Create bug report …".to_string(), false));
     }
 
     #[test]

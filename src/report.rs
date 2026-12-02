@@ -1,0 +1,230 @@
+//! "Create bug report …": one zip with logs, status, a profile summary and deckd.toml, personal data replaced.
+use crate::profile::Profile;
+use crate::status::{Part, Status};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+pub const ISSUE_URL: &str = "https://github.com/PainterinoGit/ulanzi-deckd/issues/new?template=bug_report.yml";
+
+/// What identifies this user and PC; replaced in every text of the report.
+pub struct Identity {
+    pub home: String,
+    pub appdata: String,
+    pub localappdata: String,
+    pub user: String,
+    pub pc: String,
+}
+
+impl Identity {
+    pub fn current() -> Identity {
+        let v = |k: &str| std::env::var(k).unwrap_or_default();
+        Identity { home: v("USERPROFILE"), appdata: v("APPDATA"), localappdata: v("LOCALAPPDATA"), user: v("USERNAME"), pc: v("COMPUTERNAME") }
+    }
+}
+
+/// Byte range of the first case-insensitive match of `needle` in `hay` at or after `from`.
+fn find_ci(hay: &str, needle: &str, from: usize) -> Option<(usize, usize)> {
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    hay[from..].char_indices().map(|(i, _)| from + i).find_map(|start| {
+        let mut rest = hay[start..].chars();
+        let mut end = start;
+        for n in needle.chars() {
+            let h = rest.next()?;
+            if lower(h) != lower(n) {
+                return None;
+            }
+            end += h.len_utf8();
+        }
+        Some((start, end))
+    })
+}
+
+fn replace_ci(text: &str, needle: &str, with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some((s, e)) = find_ci(text, needle, at) {
+        out.push_str(&text[at..s]);
+        out.push_str(with);
+        at = e;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+pub fn redact(text: &str, id: &Identity) -> String {
+    // Longest first: the AppData paths contain the home path, which contains the user name.
+    let mut pairs = vec![
+        (id.localappdata.as_str(), "<localappdata>"),
+        (id.appdata.as_str(), "<appdata>"),
+        (id.home.as_str(), "<home>"),
+        (id.pc.as_str(), "<pc>"),
+        (id.user.as_str(), "<user>"),
+    ];
+    pairs.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
+    // shortcut: names under 3 characters would hit ordinary words everywhere; paths above still cover them.
+    pairs.into_iter().filter(|(n, _)| n.chars().count() >= 3).fold(text.to_string(), |t, (n, w)| replace_ci(&t, n, w))
+}
+
+fn part(p: &Part) -> String {
+    match p {
+        Part::Ok => "ok".into(),
+        Part::Off => "off".into(),
+        Part::Problem(t) => format!("problem: {t}"),
+    }
+}
+
+pub fn status_text(s: &Status) -> String {
+    format!(
+        "deckd {}\n{}\ndeck: {}\nfirmware: {}\nUlanzi Studio running: {}\nprofile: {}\nOBS: {}\nDiscord: {}\nTwitch: {}\nsetup finished: {}\ndetailed logging: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        crate::log::windows_version(),
+        part(&s.deck),
+        s.firmware.as_deref().unwrap_or("unknown"),
+        s.ulanzi_running,
+        // The profile name is the user's own text: only whether there is one.
+        if s.profile.is_some() { format!("yes, {} pages", s.pages) } else { "none".into() },
+        part(&s.obs),
+        part(&s.discord),
+        part(&s.twitch),
+        !s.setup_pending,
+        crate::log::detailed(),
+    )
+}
+
+/// Page and key counts and action names – no titles, parameters or icons.
+pub fn profile_text(p: Option<&Profile>) -> String {
+    let Some(p) = p else { return "no profile loaded\n".into() };
+    let mut out = format!("{} pages\n", p.pages.len());
+    let mut pages: Vec<_> = p.pages.iter().collect();
+    pages.sort_by_key(|(id, _)| id.as_str());
+    for (id, page) in pages {
+        let start = if *id == p.start_page { " (start)" } else { "" };
+        out += &format!("page {id}{start}: {} keys\n", page.keys.len());
+    }
+    let mut actions = std::collections::BTreeMap::<&str, usize>::new();
+    for k in p.pages.values().flat_map(|pg| pg.keys.values()) {
+        *actions.entry(k.action.as_str()).or_default() += 1;
+    }
+    out += "actions:\n";
+    for (a, n) in actions {
+        out += &format!("  {a}: {n}\n");
+    }
+    out
+}
+
+/// Reads a file the running deckd may hold open for writing.
+fn read_shared(path: &Path) -> std::io::Result<String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new().read(true).share_mode(1 | 2 | 4).open(path)?;
+    let mut b = Vec::new();
+    f.read_to_end(&mut b)?;
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+fn stamp() -> String {
+    let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+pub fn create(out_dir: &Path, log_dir: &Path, config: &Path, status: &Status, profile: Option<&Profile>, id: &Identity)
+    -> anyhow::Result<PathBuf> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for f in crate::log::log_files(log_dir) {
+        entries.push((f.file_name().unwrap_or_default().to_string_lossy().into_owned(), read_shared(&f)?));
+    }
+    entries.push(("status.txt".into(), status_text(status)));
+    entries.push(("profile.txt".into(), profile_text(profile)));
+    entries.push(("deckd.toml".into(), read_shared(config).unwrap_or_else(|_| "(none)\n".into())));
+    let path = out_dir.join(format!("deckd-bugreport-{}.zip", stamp()));
+    let mut w = zip::ZipWriter::new(std::fs::File::create(&path)?);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, text) in entries {
+        w.start_file(name, opts)?;
+        w.write_all(redact(&text, id).as_bytes())?;
+    }
+    w.finish()?;
+    Ok(path)
+}
+
+/// The user's Desktop (also when Windows moved it into OneDrive).
+pub fn desktop() -> anyhow::Result<PathBuf> {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath};
+    let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
+    let hr = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, 0, std::ptr::null_mut(), &mut p) };
+    let path = if hr == 0 && !p.is_null() {
+        let len = (0..).take_while(|&i| unsafe { *p.add(i) } != 0).count();
+        Some(String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, len) }))
+    } else {
+        None
+    };
+    unsafe { windows_sys::Win32::System::Com::CoTaskMemFree(p as *const _) };
+    path.map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("Desktop folder not found ({hr:#x})"))
+}
+
+/// Shows the zip in Explorer and opens the issue form.
+pub fn show(zip: &Path) {
+    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", zip.display())).spawn();
+    crate::setup::browser(ISSUE_URL);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn fake() -> Identity {
+        Identity {
+            home: r"C:\Users\Jane".into(),
+            appdata: r"C:\Users\Jane\AppData\Roaming".into(),
+            localappdata: r"C:\Users\Jane\AppData\Local".into(),
+            user: "Jane".into(),
+            pc: "DESKTOP-AB12".into(),
+        }
+    }
+
+    #[test]
+    fn redacts_paths_and_names() {
+        let t = r"C:\users\jane\AppData\Local\deckd\deckd.log on DESKTOP-ab12 by jane";
+        assert_eq!(redact(t, &fake()), r"<localappdata>\deckd\deckd.log on <pc> by <user>");
+        assert_eq!(redact(r"C:\Users\Jane\Desktop\x.zip", &fake()), r"<home>\Desktop\x.zip");
+    }
+
+    #[test]
+    fn profile_text_has_no_titles() {
+        let p = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        let t = profile_text(Some(&p));
+        assert!(t.contains("7 pages"), "{t}");
+        assert!(t.contains("com.ulanzi.ulanzideck.page.folder"), "{t}");
+        assert!(!t.contains("System"), "{t}");
+        assert!(profile_text(None).contains("no profile"));
+    }
+
+    #[test]
+    fn zip_has_all_parts_redacted() {
+        let dir = std::env::temp_dir().join(format!("deckd-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (logs, out) = (dir.join("logs"), dir.join("out"));
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        // Writer still open, as in the running deckd.
+        let mut w = crate::log::RotatingWriter::open(&logs, "deckd", 1_000_000, 5).unwrap();
+        w.write_all(br"INFO restarting from C:\Users\Jane\AppData\Local\deckd\deckd.exe on DESKTOP-AB12").unwrap();
+        w.flush().unwrap();
+        let status = crate::status::Status { profile: Some("My Deck".into()), ..Default::default() };
+        let zip = create(&out, &logs, &dir.join("missing.toml"), &status, None, &fake()).unwrap();
+        let name = zip.file_name().unwrap().to_string_lossy().to_string();
+        assert!(name.starts_with("deckd-bugreport-") && name.ends_with(".zip") && name.len() == "deckd-bugreport-20261202-183005.zip".len(), "{name}");
+        let mut a = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
+        let mut names: Vec<String> = a.file_names().map(|n| n.unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["deckd.log", "deckd.toml", "profile.txt", "status.txt"]);
+        for n in names {
+            let mut s = String::new();
+            a.by_name(&n).unwrap().read_to_string(&mut s).unwrap();
+            assert!(!s.contains("Jane") && !s.contains("DESKTOP-AB12"), "{n}: {s}");
+        }
+        drop(w);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -14,6 +14,7 @@ mod nav;
 mod obs;
 mod profile;
 mod render;
+mod report;
 mod runner;
 mod service;
 mod setup;
@@ -143,6 +144,7 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
             log::set_detailed(!log::detailed());
             Ok(())
         }
+        BugReport => bug_report().map(|_| ()),
         ToggleAutostart if install::is_installed(install::RUN_KEY) => {
             deckd_dir().and_then(|d| install::uninstall(install::RUN_KEY, &d.join("ulanzi-run.txt")))
         }
@@ -212,8 +214,21 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         profile: Box::new(move || profile::load_active(&root).ok().map(|p| setup::api::ProfileInfo::of(&p))),
         quit_ulanzi: Box::new(|| guard::quit_with(&mut guard::UlanziProcs, std::time::Duration::from_secs(5))),
         on_copied: Box::new(|p| *COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)),
+        make_report: Box::new(bug_report),
         logins: Default::default(),
     })
+}
+
+/// Zip on the Desktop, shown in Explorer, issue form opened.
+fn bug_report() -> anyhow::Result<PathBuf> {
+    let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
+    let status = STATUS.get().map(|s| s.lock().expect("status lock").clone()).unwrap_or_default();
+    let profile = profile::load_active(&root).ok();
+    let zip = report::create(&report::desktop()?, &PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd"),
+        &deckd_dir()?.join("deckd.toml"), &status, profile.as_ref(), &report::Identity::current())?;
+    tracing::info!("bug report written");
+    report::show(&zip);
+    Ok(zip)
 }
 
 fn twitch_client_id() -> anyhow::Result<String> {

@@ -229,6 +229,9 @@
       <h2 id="h-help" data-t="help"></h2>
       <label class="switch"><input type="checkbox" id="detailed" role="switch"> <span data-t="detailed"></span></label>
       <p class="hint" data-t="detailedHint"></p>
+      <div class="row"><button class="secondary" id="bugreport" data-t="bugreport"></button></div>
+      <p class="hint" data-t="bugreportHint"></p>
+      <p class="st" id="bugreport-st" role="status"></p>
     </div>
   </section>
 </main>
@@ -260,6 +263,7 @@ const T = {
     twitch: "Twitch clips", twitchOk: "Logged in.", twitchOff: "Not logged in: the clip key only saves the OBS replay.",
     t1: "Open", t2: "Register Your Application: any name, OAuth Redirect URL http://localhost, Category “Application Integration”, Client Type “Public”. Copy the Client ID.",
     clock: "Clock display", clockLabel: "Folder the clock display opens",
+    bugreport: "Create bug report", bugreportHint: "Saves a zip with logs and settings on your Desktop (your user and PC name and folders are replaced) and opens the issue form – attach the zip there.", bugreportOk: "Saved on your Desktop: {0}",
     help: "Problems?", detailed: "Detailed logging (until restart)", detailedHint: "Writes more into the log while you reproduce a problem. Permanent: [log] level = \"debug\" in deckd.toml.",
     done: "Done", doneHint: "Saves everything and restarts deckd.", doneOk: "Saved. deckd restarts – you can close this tab.",
     expired: "This page expired – open “Set up …” from the deckd tray icon again.",
@@ -283,6 +287,7 @@ const T = {
     twitch: "Twitch-Clips", twitchOk: "Angemeldet.", twitchOff: "Nicht angemeldet: Die Clip-Taste speichert nur den OBS-Replay.",
     t1: "Öffne", t2: "Register Your Application: beliebiger Name, OAuth Redirect URL http://localhost, Kategorie „Application Integration“, Client Type „Public“. Client ID kopieren.",
     clock: "Uhr-Display", clockLabel: "Ordner, den das Uhr-Display öffnet",
+    bugreport: "Fehlerbericht erstellen", bugreportHint: "Speichert eine ZIP mit Logs und Einstellungen auf dem Desktop (Benutzer- und PC-Name und Ordner werden ersetzt) und öffnet das Formular für einen Fehlerbericht – dort die ZIP anhängen.", bugreportOk: "Auf dem Desktop gespeichert: {0}",
     help: "Probleme?", detailed: "Ausführliches Log (bis zum Neustart)", detailedHint: "Schreibt mehr ins Log, während du ein Problem nachstellst. Dauerhaft: [log] level = \"debug\" in deckd.toml.",
     done: "Fertig", doneHint: "Speichert alles und startet deckd neu.", doneOk: "Gespeichert. deckd startet neu – du kannst diesen Tab schließen.",
     expired: "Diese Seite ist abgelaufen – über „Einrichten …“ am deckd-Symbol im Infobereich neu öffnen.",
@@ -429,6 +434,17 @@ $("copy-redirect").onclick = async e => {
   setTimeout(() => { e.target.textContent = t("copy"); }, 1500);
 };
 $("quit-ulanzi").onclick = async e => { e.target.disabled = true; await api("POST", "/api/ulanzi/quit", {}).catch(() => {}); e.target.disabled = false; refresh(); };
+$("bugreport").onclick = async e => {
+  e.target.disabled = true;
+  $("bugreport-st").textContent = "";
+  try {
+    const r = await api("POST", "/api/bugreport", {});
+    $("bugreport-st").textContent = r.status === 200 ? t("bugreportOk", r.data.file) : t("problem", r.data.error || r.status);
+  } catch (err) {
+    $("bugreport-st").textContent = t("problem", err.message || err);
+  }
+  e.target.disabled = false;
+};
 $("detailed").onchange = async e => {
   detailedBusy = true; e.target.disabled = true;
   await api("POST", "/api/log", { detailed: e.target.checked }).catch(() => {});

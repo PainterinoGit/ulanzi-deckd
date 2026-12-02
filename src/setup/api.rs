@@ -77,6 +77,8 @@ pub struct Api {
     pub quit_ulanzi: Box<dyn FnMut() -> bool + Send>,
     /// "Start with Windows" copied this exe to the install place: restart from there.
     pub on_copied: Box<dyn FnMut(PathBuf) + Send>,
+    /// Builds the bug report zip and shows it; returns its path.
+    pub make_report: Box<dyn FnMut() -> anyhow::Result<PathBuf> + Send>,
     pub logins: Logins,
 }
 
@@ -97,6 +99,9 @@ impl Api {
                 }
                 None => return bad_json(),
             },
+            // Only the file name goes back: the full path would show the user's folders.
+            ("POST", "/api/bugreport") => (self.make_report)()
+                .map(|p| json!({"file": p.file_name().unwrap_or_default().to_string_lossy()})),
             ("POST", "/api/ulanzi/quit") => Ok(json!({"quit": (self.quit_ulanzi)()})),
             ("POST", "/api/discord/login") => match parsed() {
                 Some(v) => return self.discord_login(&v),
@@ -280,6 +285,7 @@ mod tests {
                 profile: Box::new(move || Some(info.clone())),
                 quit_ulanzi: Box::new(|| true),
                 on_copied: Box::new(|_| {}),
+                make_report: Box::new(|| anyhow::bail!("no report in tests")),
                 logins: Logins::default(),
             }
         }
@@ -331,6 +337,16 @@ mod tests {
         assert_eq!(v["detailed_log"], true);
         assert_eq!(api.handle("POST", "/api/log", br#"{}"#).0, 400);
         api.handle("POST", "/api/log", br#"{"detailed":false}"#);
+    }
+
+    #[test]
+    fn bugreport_route() {
+        let e = Env::new("br");
+        let mut api = e.api();
+        api.make_report = Box::new(|| Ok(PathBuf::from(r"C:\Users\x\Desktop\deckd-bugreport-1.zip")));
+        let (code, v) = json(api.handle("POST", "/api/bugreport", b"{}"));
+        assert_eq!(code, 200);
+        assert_eq!(v["file"], "deckd-bugreport-1.zip", "only the file name goes to the page");
     }
 
     #[test]

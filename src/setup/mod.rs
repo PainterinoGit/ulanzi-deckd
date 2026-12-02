@@ -119,6 +119,12 @@ mod tests {
     }
 
     #[test]
+    fn page_has_bug_report_button() {
+        assert!(PAGE.contains("/api/bugreport"));
+        assert!(PAGE.contains("Create bug report") && PAGE.contains("Fehlerbericht erstellen"));
+    }
+
+    #[test]
     fn page_has_log_switch() {
         assert!(PAGE.contains("/api/log"));
         assert!(PAGE.contains("Detailed logging") && PAGE.contains("Ausführliches Log"));
