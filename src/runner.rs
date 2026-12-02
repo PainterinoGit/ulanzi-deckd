@@ -404,13 +404,20 @@ impl Runner {
         let mut alive_due = self.last_alive.elapsed() >= KEEP_ALIVE;
         let pressed = match deck.read(READ_TIMEOUT)? {
             Some(Incoming::Key(DeckEvent::KeyDown(id))) => {
-                self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned().map(Some)
+                let def = self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned();
+                tracing::debug!("key {id:?} -> {}", def.as_ref().map_or("(empty)", |d| d.action.as_str()));
+                def.map(Some)
             }
             Some(Incoming::Screen) => Some(self.clock_key()),
             // Answer to the handshake: firmware version for the setup page.
             Some(Incoming::DeviceInfo(info)) => {
                 let v: serde_json::Value = serde_json::from_str(&info).unwrap_or_default();
-                self.status.lock().expect("status lock").firmware = v["Dversion"].as_str().map(str::to_string);
+                let fw = v["Dversion"].as_str().map(str::to_string);
+                let mut s = self.status.lock().expect("status lock");
+                if s.firmware != fw {
+                    tracing::info!("deck firmware {}", fw.as_deref().unwrap_or("unknown"));
+                }
+                s.firmware = fw;
                 None
             }
             Some(Incoming::Key(DeckEvent::KeyUp(_))) if self.ptt_held => {
@@ -944,5 +951,36 @@ mod tests {
         feed(&mut r, &mock, &mut os, vec![]);
         feed(&mut r, &mock, &mut os, vec![]);
         assert_eq!(r.status.lock().unwrap().firmware.as_deref(), Some("5.3.6"));
+    }
+
+    #[derive(Clone, Default)]
+    struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn connect_logs_firmware() {
+        let buf = Buf::default();
+        let b2 = buf.clone();
+        let sub = tracing_subscriber::fmt().with_writer(move || b2.clone()).with_ansi(false).finish();
+        tracing::subscriber::with_default(sub, || {
+            let (mut r, mock, _) = setup();
+            let mut os = ObsOs::default();
+            for _ in 0..2 {
+                mock.borrow_mut().input.push_back(Incoming::DeviceInfo(r#"{"SerialNumber":"0","Dversion":"5.3.6","DeviceType":"D200"}"#.into()));
+            }
+            for _ in 0..3 {
+                feed(&mut r, &mock, &mut os, vec![]);
+            }
+        });
+        let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(log.matches("firmware 5.3.6").count(), 1, "the device answers twice; one line is enough: {log}");
     }
 }

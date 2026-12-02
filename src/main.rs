@@ -9,10 +9,12 @@ mod guard;
 mod install;
 mod key;
 mod live;
+mod log;
 mod nav;
 mod obs;
 mod profile;
 mod render;
+mod report;
 mod runner;
 mod service;
 mod setup;
@@ -33,10 +35,8 @@ fn local_hms() -> String {
 
 fn main() -> anyhow::Result<()> {
     let log_dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd");
-    std::fs::create_dir_all(&log_dir)?;
-    let _ = service::rotate_log(&log_dir.join("deckd.log"), 1_000_000);
-    let log = std::fs::OpenOptions::new().create(true).append(true).open(log_dir.join("deckd.log"))?;
-    tracing_subscriber::fmt().with_writer(std::sync::Mutex::new(log)).with_ansi(false).init();
+    log::init(&log_dir, false)?;
+    tracing::info!("deckd {} on {}", env!("CARGO_PKG_VERSION"), log::windows_version());
     // No console in release: without this a panic ends deckd with nothing in the log.
     std::panic::set_hook(Box::new(|info| tracing::error!("panic: {info}")));
     // ShellExecute may load shell extensions (.lnk, protocol handlers) that need an STA.
@@ -81,6 +81,10 @@ fn main() -> anyhow::Result<()> {
     let tray = tray::start(status.clone(), || install::is_installed(install::RUN_KEY));
     if setup::opens_setup(&deckd_dir()?, &args) {
         let _ = on_tray(tray::TrayCmd::OpenSetup);
+    }
+    // Once per process: the tray switch then holds until deckd really restarts.
+    if config::load(&deckd_dir()?.join("deckd.toml")).log.level.eq_ignore_ascii_case("debug") {
+        log::set_detailed(true);
     }
     loop {
         // Without a console, stderr is lost: put fatal errors into deckd.log too.
@@ -140,6 +144,20 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
         }
         OpenLog => std::env::var("LOCALAPPDATA").map_err(anyhow::Error::from)
             .and_then(|d| actions::WinOs::default().shell_open(&format!(r"{d}\deckd\deckd.log"))),
+        ToggleDetailedLog => {
+            log::set_detailed(!log::detailed());
+            Ok(())
+        }
+        // Reading and packing up to 5 MB of logs must not pause the keys.
+        BugReport => {
+            std::thread::spawn(|| {
+                if let Err(e) = bug_report() {
+                    tracing::warn!("bug report: {e:#}");
+                    tray::notify("deckd", &format!("Bug report failed: {e:#}"));
+                }
+            });
+            Ok(())
+        }
         ToggleAutostart if install::is_installed(install::RUN_KEY) => {
             deckd_dir().and_then(|d| install::uninstall(install::RUN_KEY, &d.join("ulanzi-run.txt")))
         }
@@ -209,8 +227,22 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         profile: Box::new(move || profile::load_active(&root).ok().map(|p| setup::api::ProfileInfo::of(&p))),
         quit_ulanzi: Box::new(|| guard::quit_with(&mut guard::UlanziProcs, std::time::Duration::from_secs(5))),
         on_copied: Box::new(|p| *COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)),
+        make_report: Box::new(bug_report),
         logins: Default::default(),
     })
+}
+
+/// Zip on the Desktop, shown in Explorer, issue form opened.
+fn bug_report() -> anyhow::Result<PathBuf> {
+    let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
+    let status = STATUS.get().map(|s| s.lock().expect("status lock").clone()).unwrap_or_default();
+    let profile = profile::load_active(&root).ok();
+    let zip = report::create(&report::desktop()?, &PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd"),
+        &deckd_dir()?.join("deckd.toml"), &status, profile.as_ref(),
+        &report::Identity { profile: status.profile.clone().unwrap_or_default(), ..report::Identity::current() })?;
+    tracing::info!("bug report written");
+    report::show(&zip);
+    Ok(zip)
 }
 
 fn twitch_client_id() -> anyhow::Result<String> {
@@ -293,6 +325,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         Err(exit) => return Ok(exit),
     };
     tracing::info!("profile {:?}, {} pages", profile.name, profile.pages.len());
+    tracing::debug!("profile source: Ulanzi Studio ({} keys)", profile.pages.values().map(|p| p.keys.len()).sum::<usize>());
     let (brightness, font) = (profile.brightness, profile.font.clone());
     let mut open = move || -> anyhow::Result<Box<dyn device::Deck>> { Ok(Box::new(device::hid::open(brightness, &font)?)) };
 

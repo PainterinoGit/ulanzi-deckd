@@ -25,6 +25,30 @@ Keys deckd does not know are ignored (and logged).
 
 Optional: the OBS **replay buffer** key can also create a Twitch clip and stream marker while you are live.
 
+## Reporting a bug
+
+1. If the problem comes and goes, switch on **Detailed logging** first (tray icon → *Detailed logging (until restart)*,
+   or the switch at the end of the setup page) and make it happen again.
+2. Tray icon → **Create bug report …** (or the button on the setup page). deckd saves
+   `deckd-bugreport-<date>-<time>.zip` on your Desktop, shows it in Explorer and opens the issue form.
+3. Describe what happened and attach the zip.
+
+The zip holds the log files, a short status (deckd and Windows version, deck and firmware, which services are
+connected), a profile summary (page and key counts and action names – no titles or icons) and `deckd.toml`
+(with the Twitch client ID replaced by `<set>`).
+Your Windows user name, PC name, folders and profile name are replaced by `<user>`, `<pc>`, `<home>`, `<appdata>`,
+`<profile>`; tokens,
+secrets and IDs are never written to the log. Nothing is sent anywhere by deckd. Look into the zip before you
+attach it if you want to be sure.
+
+Logs: `%LOCALAPPDATA%\deckd\deckd.log` (plus `deckd.1.log` … `deckd.4.log`, 1 MB each). For detailed logging on
+every start put this into `%APPDATA%\deckd\deckd.toml`:
+
+```toml
+[log]
+level = "debug"
+```
+
 ## Supported devices
 
 | Device | Status |

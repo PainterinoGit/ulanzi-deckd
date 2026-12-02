@@ -8,6 +8,20 @@ pub struct Config {
     pub discord: DiscordCfg,
     pub clock: ClockCfg,
     pub twitch: TwitchCfg,
+    pub log: LogCfg,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct LogCfg {
+    /// "info" (default) or "debug" (detailed logging from the start).
+    pub level: String,
+}
+
+impl Default for LogCfg {
+    fn default() -> Self {
+        LogCfg { level: "info".into() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -40,7 +54,7 @@ impl Default for ClockCfg {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { discord: DiscordCfg::default(), clock: ClockCfg::default(), twitch: TwitchCfg::default() }
+        Config { discord: DiscordCfg::default(), clock: ClockCfg::default(), twitch: TwitchCfg::default(), log: LogCfg::default() }
     }
 }
 
@@ -71,7 +85,7 @@ pub fn load_checked(path: &std::path::Path) -> Result<Config, String> {
 
 /// Keys in the file that deckd does not know ("section.key"), for a warning in the log.
 pub fn unknown_keys(text: &str) -> Vec<String> {
-    const KNOWN: [&str; 3] = ["discord.output_devices", "clock.folder", "twitch.client_id"];
+    const KNOWN: [&str; 4] = ["discord.output_devices", "clock.folder", "twitch.client_id", "log.level"];
     let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
     let mut out = Vec::new();
     for (section, v) in &table {
@@ -100,9 +114,13 @@ impl Config {
              folder = {}\n\n\
              [twitch]\n\
              # Client ID of your own Twitch app (client type Public), for clips; not a secret.\n\
-             client_id = {}\n",
+             client_id = {}\n\n\
+             [log]\n\
+             # \"info\" or \"debug\" (detailed logging from the start; the tray can switch it until restart).\n\
+             level = {}\n",
             toml::Value::String(self.clock.folder.clone()),
             toml::Value::String(self.twitch.client_id.clone()),
+            toml::Value::String(self.log.level.clone()),
         );
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -159,6 +177,7 @@ mod tests {
             discord: DiscordCfg { output_devices: vec!["Kopfhörer (Realtek".into(), "a \"quoted\" name".into()] },
             clock: ClockCfg { folder: "Dash".into() },
             twitch: TwitchCfg { client_id: "abc123".into() },
+            log: LogCfg::default(),
         };
         c.save(&p).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
@@ -167,6 +186,24 @@ mod tests {
             assert!(text.lines().nth(line - 1).unwrap().starts_with('#'), "comment above {key}");
         }
         assert_eq!(load(&p), c);
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn log_level_from_file() {
+        let c: Config = toml::from_str("[log]\nlevel = \"debug\"\n").unwrap();
+        assert_eq!(c.log.level, "debug");
+        assert_eq!(Config::default().log.level, "info");
+        assert!(unknown_keys("[log]\nlevel = \"debug\"\n").is_empty());
+    }
+
+    #[test]
+    fn save_keeps_log_level() {
+        let p = std::env::temp_dir().join(format!("deckd-cfg-log-{}.toml", std::process::id()));
+        let mut c = Config::default();
+        c.log.level = "debug".into();
+        c.save(&p).unwrap();
+        assert_eq!(load(&p).log.level, "debug");
         std::fs::remove_file(p).unwrap();
     }
 

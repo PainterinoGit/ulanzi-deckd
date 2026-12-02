@@ -61,6 +61,7 @@ fn strip_report_id(report: &[u8]) -> &[u8] {
 /// Opens interface MI_00 (the data channel) and runs Ulanzi's start sequence.
 pub fn open(brightness: u8, font: &serde_json::Value) -> anyhow::Result<HidDeck> {
     let path = find_path().ok_or_else(|| anyhow::anyhow!("D200 not found"))?;
+    tracing::debug!("D200 found, opening");
     let mut deck = HidDeck { dev: crate::winio::OverlappedFile::open(&path)?, screen_font: font.clone() };
     // Same order as Ulanzi Studio (capture): handshake first, else the device ignores everything.
     deck.send(&packet(CMD_HANDSHAKE, b""))?;
