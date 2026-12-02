@@ -12,18 +12,20 @@ pub enum TrayCmd {
     OpenSetup,
     OpenUlanzi,
     OpenLog,
+    ToggleDetailedLog,
     ToggleAutostart,
     Quit,
 }
 
 /// Menu rows: (command, text, checked). No command = disabled status line; text "-" = separator.
-pub fn menu_items(s: &Status, autostart_on: bool) -> Vec<(Option<TrayCmd>, String, bool)> {
+pub fn menu_items(s: &Status, autostart_on: bool, detailed: bool) -> Vec<(Option<TrayCmd>, String, bool)> {
     vec![
         (None, s.summary(), false),
         (None, "-".into(), false),
         (Some(TrayCmd::OpenSetup), "Set up …".into(), false),
         (Some(TrayCmd::OpenUlanzi), "Open Ulanzi Studio (edit keys)".into(), false),
         (Some(TrayCmd::OpenLog), "Open log".into(), false),
+        (Some(TrayCmd::ToggleDetailedLog), "Detailed logging (until restart)".into(), detailed),
         (Some(TrayCmd::ToggleAutostart), "Start with Windows".into(), autostart_on),
         (None, "-".into(), false),
         (Some(TrayCmd::Quit), "Quit".into(), false),
@@ -126,7 +128,7 @@ fn show_menu(hwnd: HWND) {
         let c = c.borrow();
         let c = c.as_ref().expect("tray context");
         let s = c.status.lock().expect("status lock").clone();
-        (menu_items(&s, (c.autostart)()), c.tx.clone())
+        (menu_items(&s, (c.autostart)(), crate::log::detailed()), c.tx.clone())
     });
     unsafe {
         let menu = CreatePopupMenu();
@@ -277,16 +279,24 @@ mod tests {
     #[test]
     fn menu_has_status_line_first() {
         let s = Status::default();
-        let m = menu_items(&s, false);
+        let m = menu_items(&s, false, false);
         assert_eq!(m[0], (None, s.summary(), false));
         assert!(m.iter().any(|(c, _, _)| *c == Some(TrayCmd::Quit)));
         assert!(m.iter().any(|(c, t, _)| c.is_none() && t == "-"));
     }
 
     #[test]
+    fn detailed_log_item_has_checkmark() {
+        let m = menu_items(&Status::default(), false, true);
+        let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::OpenLog)).unwrap();
+        assert_eq!(m[i + 1], (Some(TrayCmd::ToggleDetailedLog), "Detailed logging (until restart)".to_string(), true));
+        assert!(!menu_items(&Status::default(), false, false)[i + 1].2);
+    }
+
+    #[test]
     fn menu_checks_autostart() {
         let s = Status { deck: Part::Ok, ..Default::default() };
-        let row = |on| menu_items(&s, on).into_iter().find(|(c, _, _)| *c == Some(TrayCmd::ToggleAutostart)).unwrap().2;
+        let row = |on| menu_items(&s, on, false).into_iter().find(|(c, _, _)| *c == Some(TrayCmd::ToggleAutostart)).unwrap().2;
         assert!(row(true));
         assert!(!row(false));
     }

@@ -119,6 +119,12 @@ mod tests {
     }
 
     #[test]
+    fn page_has_log_switch() {
+        assert!(PAGE.contains("/api/log"));
+        assert!(PAGE.contains("Detailed logging") && PAGE.contains("Ausführliches Log"));
+    }
+
+    #[test]
     fn open_twice_same_url() {
         let mut s = Setup::default();
         let opened = std::cell::RefCell::new(Vec::new());

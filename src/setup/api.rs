@@ -90,6 +90,13 @@ impl Api {
                 Some(v) => self.autostart(v["on"].as_bool().unwrap_or(false)),
                 None => return bad_json(),
             },
+            ("POST", "/api/log") => match parsed().and_then(|v| v["detailed"].as_bool()) {
+                Some(on) => {
+                    crate::log::set_detailed(on);
+                    Ok(json!({"detailed": on}))
+                }
+                None => return bad_json(),
+            },
             ("POST", "/api/ulanzi/quit") => Ok(json!({"quit": (self.quit_ulanzi)()})),
             ("POST", "/api/discord/login") => match parsed() {
                 Some(v) => return self.discord_login(&v),
@@ -183,6 +190,7 @@ impl Api {
             "status": status,
             "profile": (self.profile)(),
             "autostart": crate::install::is_installed(&self.paths.run_key),
+            "detailed_log": crate::log::detailed(),
             "config": {
                 "clock_folder": c.clock.folder,
                 "discord_output_devices": c.discord.output_devices,
@@ -311,6 +319,28 @@ mod tests {
         let (code, v) = json(e.api().handle("POST", "/api/done", b"{}"));
         assert_eq!(code, 299);
         assert_eq!(v["removed"], serde_json::json!(["extra.x"]));
+    }
+
+    #[test]
+    fn log_switch() {
+        let e = Env::new("lg");
+        let mut api = e.api();
+        let (code, v) = json(api.handle("POST", "/api/log", br#"{"detailed":true}"#));
+        assert_eq!((code, &v["detailed"]), (200, &json!(true)));
+        let (_, v) = json(api.handle("GET", "/api/status", b""));
+        assert_eq!(v["detailed_log"], true);
+        assert_eq!(api.handle("POST", "/api/log", br#"{}"#).0, 400);
+        api.handle("POST", "/api/log", br#"{"detailed":false}"#);
+    }
+
+    #[test]
+    fn done_keeps_log_level() {
+        let e = Env::new("ll");
+        let p = e.dir.join("cfg").join("deckd.toml");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "[log]\nlevel = \"debug\"\n").unwrap();
+        assert_eq!(e.api().handle("POST", "/api/done", b"{}").0, 299);
+        assert_eq!(crate::config::load(&p).log.level, "debug");
     }
 
     #[test]

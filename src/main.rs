@@ -139,6 +139,10 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
         }
         OpenLog => std::env::var("LOCALAPPDATA").map_err(anyhow::Error::from)
             .and_then(|d| actions::WinOs::default().shell_open(&format!(r"{d}\deckd\deckd.log"))),
+        ToggleDetailedLog => {
+            log::set_detailed(!log::detailed());
+            Ok(())
+        }
         ToggleAutostart if install::is_installed(install::RUN_KEY) => {
             deckd_dir().and_then(|d| install::uninstall(install::RUN_KEY, &d.join("ulanzi-run.txt")))
         }
@@ -285,7 +289,11 @@ fn wait_for_profile(root: &std::path::Path, status: &status::Shared, tray: &std:
 }
 
 fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) -> anyhow::Result<Exit> {
-    config::set(config::load(&deckd_dir()?.join("deckd.toml")));
+    let cfg = config::load(&deckd_dir()?.join("deckd.toml"));
+    if cfg.log.level.eq_ignore_ascii_case("debug") {
+        log::set_detailed(true);
+    }
+    config::set(cfg);
     let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
     let profile = match wait_for_profile(&root, &status, tray) {
         Ok(p) => p,
