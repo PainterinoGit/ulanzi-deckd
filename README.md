@@ -34,8 +34,10 @@ Optional: the OBS **replay buffer** key can also create a Twitch clip and stream
 3. Describe what happened and attach the zip.
 
 The zip holds the log files, a short status (deckd and Windows version, deck and firmware, which services are
-connected), a profile summary (page and key counts and action names – no titles or icons) and `deckd.toml`.
-Your Windows user name, PC name and folders are replaced by `<user>`, `<pc>`, `<home>`, `<appdata>`; tokens,
+connected), a profile summary (page and key counts and action names – no titles or icons) and `deckd.toml`
+(with the Twitch client ID replaced by `<set>`).
+Your Windows user name, PC name, folders and profile name are replaced by `<user>`, `<pc>`, `<home>`, `<appdata>`,
+`<profile>`; tokens,
 secrets and IDs are never written to the log. Nothing is sent anywhere by deckd. Look into the zip before you
 attach it if you want to be sure.
 

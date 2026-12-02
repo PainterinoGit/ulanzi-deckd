@@ -13,12 +13,14 @@ pub struct Identity {
     pub localappdata: String,
     pub user: String,
     pub pc: String,
+    /// Name of the deck profile (the user's own text, may hold their name).
+    pub profile: String,
 }
 
 impl Identity {
     pub fn current() -> Identity {
         let v = |k: &str| std::env::var(k).unwrap_or_default();
-        Identity { home: v("USERPROFILE"), appdata: v("APPDATA"), localappdata: v("LOCALAPPDATA"), user: v("USERNAME"), pc: v("COMPUTERNAME") }
+        Identity { home: v("USERPROFILE"), appdata: v("APPDATA"), localappdata: v("LOCALAPPDATA"), user: v("USERNAME"), pc: v("COMPUTERNAME"), profile: String::new() }
     }
 }
 
@@ -52,17 +54,38 @@ fn replace_ci(text: &str, needle: &str, with: &str) -> String {
 }
 
 pub fn redact(text: &str, id: &Identity) -> String {
+    let mut pairs: Vec<(String, &str)> = Vec::new();
+    for (path, with) in [(&id.localappdata, "<localappdata>"), (&id.appdata, "<appdata>"), (&id.home, "<home>")] {
+        // Also as written with / and as Debug-escaped \\.
+        for form in [path.clone(), path.replace('\\', "/"), path.replace('\\', "\\\\")] {
+            pairs.push((form, with));
+        }
+    }
+    // The profile folder may be named differently from USERNAME (renamed or Microsoft account).
+    let folder = std::path::Path::new(&id.home).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    pairs.push((folder, "<user>"));
+    pairs.push((id.profile.clone(), "<profile>"));
+    pairs.push((id.pc.clone(), "<pc>"));
+    // shortcut: a user name under 3 characters would hit ordinary words everywhere; the paths above still cover it.
+    if id.user.chars().count() >= 3 {
+        pairs.push((id.user.clone(), "<user>"));
+    }
     // Longest first: the AppData paths contain the home path, which contains the user name.
-    let mut pairs = vec![
-        (id.localappdata.as_str(), "<localappdata>"),
-        (id.appdata.as_str(), "<appdata>"),
-        (id.home.as_str(), "<home>"),
-        (id.pc.as_str(), "<pc>"),
-        (id.user.as_str(), "<user>"),
-    ];
+    pairs.retain(|(n, _)| !n.is_empty());
     pairs.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
-    // shortcut: names under 3 characters would hit ordinary words everywhere; paths above still cover them.
-    pairs.into_iter().filter(|(n, _)| n.chars().count() >= 3).fold(text.to_string(), |t, (n, w)| replace_ci(&t, n, w))
+    pairs.into_iter().fold(text.to_string(), |t, (n, w)| replace_ci(&t, &n, w))
+}
+
+/// deckd.toml without the Twitch client ID (an ID, so it never leaves the PC).
+fn config_text(text: &str) -> String {
+    text.lines()
+        .map(|l| match l.trim_start().strip_prefix("client_id") {
+            Some(rest) if rest.trim_start().starts_with('=') && rest.trim_start()[1..].trim() != "\"\"" => "client_id = \"<set>\"".to_string(),
+            _ => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
 }
 
 fn part(p: &Part) -> String {
@@ -135,7 +158,7 @@ pub fn create(out_dir: &Path, log_dir: &Path, config: &Path, status: &Status, pr
     }
     entries.push(("status.txt".into(), status_text(status)));
     entries.push(("profile.txt".into(), profile_text(profile)));
-    entries.push(("deckd.toml".into(), read_shared(config).unwrap_or_else(|_| "(none)\n".into())));
+    entries.push(("deckd.toml".into(), read_shared(config).map(|t| config_text(&t)).unwrap_or_else(|_| "(none)\n".into())));
     let path = out_dir.join(format!("deckd-bugreport-{}.zip", stamp()));
     let mut w = zip::ZipWriter::new(std::fs::File::create(&path)?);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -180,7 +203,32 @@ mod tests {
             localappdata: r"C:\Users\Jane\AppData\Local".into(),
             user: "Jane".into(),
             pc: "DESKTOP-AB12".into(),
+            profile: "Jane Deck".into(),
         }
+    }
+
+    #[test]
+    fn redacts_profile_folder_and_profile_name() {
+        // Account renamed: the folder name differs from USERNAME; paths printed with / or escaped \\.
+        let id = Identity { home: r"C:\Users\JaneD".into(), user: "Jane".into(), ..fake() };
+        let t = redact(r#"C:/Users/JaneD/x and "C:\\Users\\JaneD\\y" profile "Jane Deck""#, &id);
+        assert!(!t.contains("JaneD") && !t.contains("Jane Deck"), "{t}");
+        assert!(t.contains("<profile>"), "{t}");
+    }
+
+    #[test]
+    fn zip_hides_twitch_client_id() {
+        let dir = std::env::temp_dir().join(format!("deckd-report-tw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("deckd.toml");
+        std::fs::write(&cfg, "[twitch]\nclient_id = \"abc123clientid\"\n[clock]\nfolder = \"Dashboard\"\n").unwrap();
+        let zip = create(&dir, &dir, &cfg, &crate::status::Status::default(), None, &fake()).unwrap();
+        let mut a = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
+        let mut s = String::new();
+        a.by_name("deckd.toml").unwrap().read_to_string(&mut s).unwrap();
+        assert!(!s.contains("abc123clientid") && s.contains("<set>") && s.contains("Dashboard"), "{s}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

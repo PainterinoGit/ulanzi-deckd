@@ -225,7 +225,8 @@ fn bug_report() -> anyhow::Result<PathBuf> {
     let status = STATUS.get().map(|s| s.lock().expect("status lock").clone()).unwrap_or_default();
     let profile = profile::load_active(&root).ok();
     let zip = report::create(&report::desktop()?, &PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd"),
-        &deckd_dir()?.join("deckd.toml"), &status, profile.as_ref(), &report::Identity::current())?;
+        &deckd_dir()?.join("deckd.toml"), &status, profile.as_ref(),
+        &report::Identity { profile: status.profile.clone().unwrap_or_default(), ..report::Identity::current() })?;
     tracing::info!("bug report written");
     report::show(&zip);
     Ok(zip)

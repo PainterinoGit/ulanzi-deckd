@@ -46,7 +46,10 @@ impl RotatingWriter {
         for i in (1..self.keep.saturating_sub(1)).rev() {
             let _ = std::fs::rename(self.path(i), self.path(i + 1));
         }
-        let moved = std::fs::rename(self.path(0), self.path(1)).is_ok();
+        let moved = std::fs::rename(self.path(0), self.path(1)).is_ok()
+            // Held open by a log viewer without delete sharing: copy aside, then empty it.
+            || (std::fs::copy(self.path(0), self.path(1)).is_ok()
+                && OpenOptions::new().write(true).open(self.path(0)).and_then(|f| f.set_len(0)).is_ok());
         let _ = self.reopen();
         if !moved {
             self.len = 0; // try again after another max_bytes instead of on every line
@@ -215,6 +218,21 @@ mod tests {
             w.write_all(&line(i)).unwrap();
         }
         assert!(std::fs::read_to_string(d.join("deckd.log")).unwrap().contains("line 00079"));
+    }
+
+    #[test]
+    fn rotation_cap_holds_when_current_file_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = tmp("curlocked");
+        let mut w = RotatingWriter::open(&d, "deckd", 1000, 5).unwrap();
+        // A log viewer holding deckd.log without FILE_SHARE_DELETE: it can never be renamed.
+        let _held = std::fs::OpenOptions::new().read(true).share_mode(1 | 2).open(d.join("deckd.log")).unwrap();
+        for i in 0..60 {
+            w.write_all(&line(i)).unwrap();
+        }
+        assert!(std::fs::metadata(d.join("deckd.log")).unwrap().len() <= 1100);
+        assert!(std::fs::read_to_string(d.join("deckd.log")).unwrap().contains("line 00059"));
+        assert!(d.join("deckd.1.log").exists(), "older lines copied aside");
     }
 
     #[test]
