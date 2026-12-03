@@ -36,6 +36,7 @@ of continuation data without a header, padded with `00`. Incoming reports always
 | Display data | `0x0006` | ASCII `"<mode>\|<cpu>\|<mem>\|HH:MM:SS\|<gpu>\|24H\|"`, modes: `0` load, `1` clock, `2` background picture only, `200` clock with date (`201`–`203`: other date lines); the date, e.g. `03.12.2026 Do`, follows `24H\|` |
 | Brightness | `0x000a` | ASCII number, e.g. `"85"` |
 | Label style | `0x000b` | JSON `{"Align","Color"(int),"FontName","ShowTitle","Size","Weight"}` |
+| Sleep now | `0x0004` | empty, sent four times when the PC is locked; the standby picture shows; the next key page wakes the deck |
 | Standby after | `0x001a` | ASCII minutes without a key press, `"0"` = never (unit as in Ulanzi's `SleepTime`) |
 | Standby picture | `0x0009` | ZIP with one file `unnamed.jpg`, 1220 × 708; the deck keeps it |
 | Unknown | `0x000e` | empty; sent when Ulanzi Studio quits |

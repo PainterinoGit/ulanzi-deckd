@@ -18,6 +18,7 @@
   <div class="field"><label for="standby">{t("standby")}</label>
     <select id="standby" value={String(standby)} onchange={(e) => set({ standby_minutes: Number(e.currentTarget.value) })}>
       {#each minutes as m}<option value={String(m)}>{m ? t("minutes", m) : t("never")}</option>{/each}
-    </select></div>
+    </select>
+    <p class="hint">{t("standbyHint")}</p></div>
   <Picture {store} kind="standby" />
 </section>

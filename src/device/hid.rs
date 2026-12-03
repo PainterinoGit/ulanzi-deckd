@@ -107,6 +107,14 @@ impl Deck for HidDeck {
         self.send(&packet(CMD_BRIGHTNESS, percent.to_string().as_bytes()))
     }
 
+    fn sleep(&mut self) -> anyhow::Result<()> {
+        // Four times, as in the capture of Ulanzi Studio at Win+L.
+        for _ in 0..4 {
+            self.send(&packet(CMD_SLEEP, b""))?;
+        }
+        Ok(())
+    }
+
     fn set_standby(&mut self, minutes: u16) -> anyhow::Result<()> {
         self.send(&packet(CMD_STANDBY_AFTER, minutes.to_string().as_bytes()))
     }

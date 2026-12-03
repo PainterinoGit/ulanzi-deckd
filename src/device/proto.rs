@@ -12,6 +12,7 @@ pub const CMD_LABEL_STYLE: u16 = 0x000b;
 /// Minutes without a key press until the standby picture shows, "0" = never.
 pub const CMD_STANDBY_AFTER: u16 = 0x001a;
 pub const CMD_STANDBY_PICTURE: u16 = 0x0009;
+pub const CMD_SLEEP: u16 = 0x0004;
 pub const CMD_UPDATE_BUTTONS: u16 = 0x000d;
 
 /// One key as the device draws it: title + font from the profile, icon file as-is (device scales PNG/SVG).
