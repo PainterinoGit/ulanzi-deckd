@@ -168,7 +168,8 @@ fn read_shared(path: &Path) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
-fn stamp() -> String {
+/// Local time as YYYYMMDD-HHMMSS, for file names.
+pub(crate) fn stamp() -> String {
     let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
     unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)

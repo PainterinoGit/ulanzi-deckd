@@ -75,6 +75,145 @@ pub fn save(dir: &Path, p: &Profile, source: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Name of the profile folder below `%APPDATA%\deckd`.
+pub const DIR: &str = "profile";
+const BACKUP: &str = "profile-backup-";
+const BACKUPS_KEPT: usize = 5;
+
+pub struct ImportReport {
+    pub pages: usize,
+    pub keys: usize,
+    pub icons: usize,
+    /// "page name/slot" of keys that lost an icon (file gone, not a file).
+    pub missing: Vec<String>,
+    /// Where the previous deckd profile went.
+    pub backup: Option<PathBuf>,
+}
+
+/// Takes the active Ulanzi profile over into `deckd_dir/profile`; an existing one is backed up first.
+/// Ulanzi's files are only read. Built aside and swapped in by renames, so no half profile can remain.
+pub fn import(ulanzi_root: &Path, deckd_dir: &Path) -> anyhow::Result<ImportReport> {
+    // Tray and setup page run in the same process and would share the temp folder.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let profile = super::ulanzi::load_active(ulanzi_root)?;
+    std::fs::create_dir_all(deckd_dir)?;
+    let tmp = deckd_dir.join(format!("{DIR}.tmp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let done = build(&tmp, profile).and_then(|mut report| {
+        report.backup = swap_in(&tmp, deckd_dir)?;
+        Ok(report)
+    });
+    if done.is_err() {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    let report = done?;
+    prune_backups(deckd_dir);
+    tracing::info!("profile taken over: {} pages, {} keys, {} icons", report.pages, report.keys, report.icons);
+    if !report.missing.is_empty() {
+        tracing::warn!("profile taken over without some icons: {}", report.missing.join(", "));
+    }
+    Ok(report)
+}
+
+fn build(dir: &Path, mut p: Profile) -> anyhow::Result<ImportReport> {
+    let icon_dir = dir.join("icons");
+    std::fs::create_dir_all(&icon_dir)?;
+    let mut stored = std::collections::HashSet::new();
+    let mut missing = Vec::new();
+    for page in p.pages.values_mut() {
+        for (slot, key) in &mut page.keys {
+            let mut lost = false;
+            for icon in &mut key.icons {
+                // The device needs the extension to know the picture type.
+                let ext = icon.extension().map(|e| e.to_string_lossy().to_lowercase());
+                let (Some(ext), Ok(bytes)) = (ext, std::fs::read(&icon)) else {
+                    *icon = PathBuf::new();
+                    lost = true;
+                    continue;
+                };
+                let name = format!("{}.{ext}", hash16(&bytes));
+                *icon = icon_dir.join(&name);
+                if stored.insert(name) {
+                    std::fs::write(&icon, bytes)?;
+                }
+            }
+            if lost {
+                missing.push(format!("{}/{slot}", page.name));
+            }
+        }
+    }
+    missing.sort();
+    let date = &crate::report::stamp()[..8];
+    save(dir, &p, &format!("Ulanzi Studio profile {:?}, taken over {}-{}-{}", p.name, &date[..4], &date[4..6], &date[6..]))?;
+    // Never swap in something deckd itself cannot read.
+    let keys = load(dir)?.pages.values().map(|pg| pg.keys.len()).sum();
+    Ok(ImportReport { pages: p.pages.len(), keys, icons: stored.len(), missing, backup: None })
+}
+
+fn hash16(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+fn swap_in(tmp: &Path, deckd_dir: &Path) -> anyhow::Result<Option<PathBuf>> {
+    let target = deckd_dir.join(DIR);
+    let backup = target.exists().then(|| {
+        let stamp = format!("{BACKUP}{}", crate::report::stamp());
+        // Same second again: one number above the highest, so the order by name stays the order in time.
+        let taken = backup_dirs(deckd_dir).into_iter().filter(|(k, _)| format!("{BACKUP}{}", k.0) == stamp).map(|(k, _)| k.1).max();
+        deckd_dir.join(match taken {
+            Some(n) => format!("{stamp}-{}", n + 1),
+            None => stamp,
+        })
+    });
+    if let Some(b) = &backup {
+        std::fs::rename(&target, b).map_err(|e| anyhow::anyhow!("old profile not moved away ({e}); close programs that show {}", target.display()))?;
+    }
+    if let Err(e) = std::fs::rename(tmp, &target) {
+        if let Some(b) = &backup {
+            let _ = std::fs::rename(b, &target);
+        }
+        anyhow::bail!("new profile not moved into place: {e}");
+    }
+    Ok(backup)
+}
+
+/// (date-time, number) of a backup folder name deckd made; None for anything else.
+fn backup_key(name: &str) -> Option<(String, u32)> {
+    let rest = name.strip_prefix(BACKUP)?;
+    let (stamp, tail) = rest.split_at_checked(15)?;
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let (date, time) = stamp.split_once('-')?;
+    if date.len() != 8 || !digits(date) || !digits(time) {
+        return None;
+    }
+    let n = match tail {
+        "" => 1,
+        t => t.strip_prefix('-').filter(|n| digits(n))?.parse().ok()?,
+    };
+    Some((stamp.to_string(), n))
+}
+
+fn backup_dirs(deckd_dir: &Path) -> Vec<((String, u32), PathBuf)> {
+    let mut v: Vec<_> = std::fs::read_dir(deckd_dir).into_iter().flatten().flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| Some((backup_key(&e.file_name().to_string_lossy())?, e.path())))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Keeps the newest backups; only folders named like deckd names them are ever deleted.
+fn prune_backups(deckd_dir: &Path) {
+    let all = backup_dirs(deckd_dir);
+    for (_, dir) in &all[..all.len().saturating_sub(BACKUPS_KEPT)] {
+        if let Err(e) = std::fs::remove_dir_all(dir) {
+            tracing::warn!("old profile backup {} not deleted: {e}", dir.display());
+        }
+    }
+}
+
 pub fn load(dir: &Path) -> anyhow::Result<Profile> {
     load_file(dir, &dir.join(FILE)).map(|(p, _)| p)
 }
@@ -265,5 +404,135 @@ mod tests {
         let dir = write("own-version", &JSON.replace("\"version\": 1", "\"version\": 2"));
         assert!(load(&dir).unwrap_err().to_string().contains("version"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn setup(tag: &str) -> (PathBuf, PathBuf) {
+        (crate::profile::testutil::ulanzi_copy(&format!("{tag}-u")), temp(&format!("{tag}-d")))
+    }
+
+    fn clean(dirs: [PathBuf; 2]) {
+        for d in dirs {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    fn backups(deckd: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(deckd).unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with("profile-backup-")).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn import_copies_and_dedups_icons() {
+        let (u, d) = setup("imp-copy");
+        // The same picture under two names, used by two keys: stored once.
+        let page = u.join("ProfilesV2/x.ulanziProfile/Profiles/dup");
+        std::fs::create_dir_all(&page).unwrap();
+        for f in ["a.PNG", "b.png"] {
+            std::fs::write(page.join(f), b"same picture").unwrap();
+        }
+        std::fs::write(page.join("manifest.json"), r#"{"Controllers":[{"Type":"Keypad","Actions":{
+            "0_0":{"Action":"x","ViewParam":[{"IconRel":"a.PNG"}]},
+            "1_0":{"Action":"x","ViewParam":[{"IconRel":"b.png"}]}}}]}"#).unwrap();
+        let r = import(&u, &d).unwrap();
+        assert_eq!((r.pages, r.backup.is_none()), (8, true));
+        let p = load(&d.join(DIR)).unwrap();
+        assert_eq!(r.keys, p.pages.values().map(|pg| pg.keys.len()).sum::<usize>());
+        let files = crate::profile::testutil::walk(&d.join(DIR).join("icons"));
+        let contents: std::collections::HashSet<Vec<u8>> = files.iter().map(|f| std::fs::read(f).unwrap()).collect();
+        assert_eq!((r.icons, files.len()), (contents.len(), contents.len()));
+        for f in &files {
+            let (stem, ext) = (f.file_stem().unwrap().to_str().unwrap(), f.extension().unwrap().to_str().unwrap());
+            assert!(stem.len() == 16 && stem.chars().all(|c| c.is_ascii_hexdigit()) && ext == ext.to_lowercase(), "{f:?}");
+        }
+        let dup = &p.pages["dup"];
+        let icons: Vec<_> = dup.keys.values().map(|k| k.icons[0].clone()).collect();
+        assert_eq!(icons[0], icons[1]);
+        assert_eq!(std::fs::read(&icons[0]).unwrap(), b"same picture");
+        assert!(std::fs::read_to_string(d.join(DIR).join(FILE)).unwrap().contains("taken over"));
+        clean([u, d]);
+    }
+
+    #[test]
+    fn missing_icon_is_reported() {
+        let (u, d) = setup("imp-missing");
+        let page = u.join("ProfilesV2/x.ulanziProfile/Profiles/gap");
+        std::fs::create_dir_all(&page).unwrap();
+        std::fs::write(page.join("on.png"), b"on").unwrap();
+        std::fs::write(page.join("manifest.json"), r#"{"Controllers":[{"Type":"Keypad","Actions":{
+            "2_1":{"Action":"x","ViewParam":[{"IconRel":"gone.png"},{"IconRel":"on.png"}]}}}]}"#).unwrap();
+        let r = import(&u, &d).unwrap();
+        assert!(r.missing.iter().any(|m| m.starts_with("Page ") && m.ends_with("/2_1")), "{:?}", r.missing);
+        let p = load(&d.join(DIR)).unwrap();
+        let k = p.pages["gap"].keys.values().next().unwrap();
+        assert_eq!(k.icons.len(), 2, "state positions kept");
+        assert_eq!(k.icons[0], PathBuf::new());
+        assert_eq!(std::fs::read(&k.icons[1]).unwrap(), b"on");
+        clean([u, d]);
+    }
+
+    #[test]
+    fn retake_backs_up() {
+        let (u, d) = setup("imp-retake");
+        import(&u, &d).unwrap();
+        std::fs::write(d.join(DIR).join("mine.txt"), "first").unwrap();
+        std::fs::create_dir_all(d.join("profile-backup-mine")).unwrap();
+        let b = import(&u, &d).unwrap().backup.expect("backup");
+        assert!(b.join(FILE).is_file());
+        assert_eq!(std::fs::read_to_string(b.join("mine.txt")).unwrap(), "first");
+        let mut last = b;
+        for _ in 0..8 {
+            std::fs::write(d.join(DIR).join("mine.txt"), "newer").unwrap();
+            last = import(&u, &d).unwrap().backup.unwrap();
+        }
+        let left = backups(&d);
+        assert_eq!(left.len(), 6, "5 newest plus the folder deckd did not make: {left:?}");
+        assert!(left.contains(&"profile-backup-mine".to_string()));
+        assert!(last.is_dir(), "the newest backup survives: {last:?} {left:?}");
+        assert!(!std::fs::read_dir(&d).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".tmp-")));
+        clean([u, d]);
+    }
+
+    #[test]
+    fn backup_order_is_by_time_then_number() {
+        let k = |n| backup_key(n);
+        assert!(k("profile-backup-20261203-101010") < k("profile-backup-20261203-101010-2"));
+        assert!(k("profile-backup-20261203-101010-2") < k("profile-backup-20261203-101010-10"));
+        assert!(k("profile-backup-20261203-101010-10") < k("profile-backup-20261203-101011"));
+        assert_eq!(k("profile-backup-mine"), None);
+    }
+
+    #[test]
+    fn retake_while_profile_loaded() {
+        let (u, d) = setup("imp-loaded");
+        import(&u, &d).unwrap();
+        let held = load(&d.join(DIR)).unwrap();
+        import(&u, &d).unwrap();
+        assert!(!held.pages.is_empty());
+        clean([u, d]);
+    }
+
+    #[test]
+    fn failed_import_keeps_the_old_profile() {
+        let (u, d) = setup("imp-fail");
+        import(&u, &d).unwrap();
+        std::fs::remove_dir_all(u.join("ProfilesV2")).unwrap();
+        assert!(import(&u, &d).is_err());
+        assert!(load(&d.join(DIR)).is_ok());
+        assert!(backups(&d).is_empty());
+        clean([u, d]);
+    }
+
+    #[test]
+    fn ulanzi_files_untouched() {
+        let (u, d) = setup("imp-readonly");
+        let snapshot = || crate::profile::testutil::walk(&u).into_iter().map(|f| (f.clone(), std::fs::read(f).unwrap())).collect::<Vec<_>>();
+        let before = snapshot();
+        import(&u, &d).unwrap();
+        import(&u, &d).unwrap();
+        assert!(before == snapshot(), "files under the Ulanzi folder changed");
+        clean([u, d]);
     }
 }
