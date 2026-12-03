@@ -2,6 +2,7 @@
 pub mod api;
 pub mod login;
 pub mod server;
+pub mod window;
 
 use std::time::Duration;
 
@@ -51,22 +52,77 @@ pub const PAGE: &str = include_str!("page.html");
 /// The page stays reachable while it polls; 10 minutes without any request closes it.
 pub const IDLE: Duration = Duration::from_secs(600);
 
-/// Opens the setup page (tray "Set up …", first start); without a browser: notification + clipboard.
+/// Server and window of the setup page. Lock order: SETUP before WINDOW.
+static SETUP: std::sync::Mutex<Setup> = std::sync::Mutex::new(Setup::new());
+static WINDOW: std::sync::Mutex<window::Window> = std::sync::Mutex::new(window::Window::new());
+
+/// How long the window may take to appear before the browser is used.
+const WINDOW_WAIT: Duration = Duration::from_secs(10);
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Opens the setup page (tray "Set up …", first start) in deckd's window, else in the browser, else as a
+/// notification with the address on the clipboard. Returns at once: a starting window must not pause the keys.
 /// `after_done` runs once "Done" was answered (deckd restarts there).
-pub fn open_page(make_api: impl FnOnce() -> server::ApiFn, after_done: impl FnOnce() + Send + 'static) {
-    static SETUP: std::sync::Mutex<Setup> = std::sync::Mutex::new(Setup::new());
-    let mut s = SETUP.lock().unwrap_or_else(|e| e.into_inner());
-    match s.open(make_api, PAGE, IDLE, &browser, after_done) {
-        Ok(Opened::Browser(_)) => {}
-        Ok(Opened::Notice(text)) => {
-            if let Some(url) = text.split_whitespace().last() {
-                to_clipboard(url);
-            }
-            crate::tray::notify("deckd setup", &text);
+pub fn open_page(make_api: impl FnOnce() -> server::ApiFn + Send + 'static, after_done: impl FnOnce() + Send + 'static) {
+    open_page_with(in_window_or_browser, make_api, move || {
+        lock(&WINDOW).close();
+        after_done();
+    });
+}
+
+fn open_page_with(opener: impl Fn(&str) -> bool + Send + 'static, make_api: impl FnOnce() -> server::ApiFn + Send + 'static,
+                  after_done: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        // ShellExecute (browser fallback) may need an STA on this thread.
+        unsafe {
+            use windows_sys::Win32::System::Com::*;
+            CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
         }
-        Err(e) => {
-            tracing::warn!("setup page: {e:#}");
-            crate::tray::notify("deckd setup", &format!("{e:#}"));
+        match lock(&SETUP).open(make_api, PAGE, IDLE, &opener, after_done) {
+            Ok(Opened::Browser(_)) => {}
+            Ok(Opened::Notice(text)) => {
+                if let Some(url) = text.split_whitespace().last() {
+                    to_clipboard(url);
+                }
+                crate::tray::notify("deckd setup", &text);
+            }
+            Err(e) => {
+                tracing::warn!("setup page: {e:#}");
+                crate::tray::notify("deckd setup", &format!("{e:#}"));
+            }
+        }
+    });
+}
+
+fn in_window_or_browser(url: &str) -> bool {
+    let (shown, started) = {
+        let mut w = lock(&WINDOW);
+        let before = w.generation();
+        let shown = w.show(url, &window::spawn, WINDOW_WAIT);
+        (shown, (w.generation() != before).then(|| w.generation()))
+    };
+    if let Some(generation) = started {
+        std::thread::spawn(move || watch(generation));
+    }
+    shown || browser(url)
+}
+
+/// Lives as long as one window: when its process ends, the server goes too.
+fn watch(generation: u32) {
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let mut setup = lock(&SETUP);
+        let mut w = lock(&WINDOW);
+        if w.generation() != generation || !w.is_open() {
+            return;
+        }
+        if w.gone() {
+            tracing::info!("setup window closed");
+            setup.close();
+            return;
         }
     }
 }
@@ -229,6 +285,25 @@ mod tests {
         s.close();
         s.open(api, "x", Duration::from_secs(60), &opener, || {}).unwrap();
         assert_ne!(urls.borrow()[0], urls.borrow()[1], "new server, new token");
+    }
+
+    #[test]
+    fn open_page_does_not_block() {
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = seen.clone();
+        let t = std::time::Instant::now();
+        open_page_with(
+            move |_| {
+                std::thread::sleep(Duration::from_secs(2));
+                s2.store(true, std::sync::atomic::Ordering::SeqCst);
+                true
+            },
+            api,
+            || {},
+        );
+        assert!(t.elapsed() < Duration::from_millis(200), "the deck loop waits for the window: {:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(2300));
+        assert!(seen.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[test]
