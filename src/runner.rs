@@ -970,6 +970,8 @@ mod tests {
         let buf = Buf::default();
         let b2 = buf.clone();
         let sub = tracing_subscriber::fmt().with_writer(move || b2.clone()).with_ansi(false).finish();
+        // With only one dispatcher alive, a parallel test without one can cache "never" for this log line.
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         tracing::subscriber::with_default(sub, || {
             let (mut r, mock, _) = setup();
             let mut os = ObsOs::default();
