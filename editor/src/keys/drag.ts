@@ -10,4 +10,10 @@ export function startDrag(e: DragEvent, dragged: Dragged) {
   e.dataTransfer?.setData(ICON, "1");
 }
 export const endDrag = () => (held = undefined);
-export const dragged = (e: DragEvent) => (e.dataTransfer?.types.includes(ICON) ? held : undefined);
+/** One drop per drag: nothing stays behind for a later one. */
+export function dragged(e: DragEvent) {
+  if (!e.dataTransfer?.types.includes(ICON)) return;
+  const icon = held;
+  held = undefined;
+  return icon;
+}

@@ -102,6 +102,7 @@ describe("icon library", () => {
     await settle();
     expect(s.posts("/api/editor/icon")[0].body).toEqual({ pack: "u:Obs", id: "one.png" });
     expect($(".picker")).not.toBeNull();
+    await fireEvent.dragStart($(`[data-pack-icon="one.png"]`), { dataTransfer });
     await fireEvent.drop($(`[data-icon-state="0"]`), { dataTransfer });
     await settle();
     expect($(".picker")).not.toBeNull();
@@ -112,7 +113,7 @@ describe("icon library", () => {
   it("never sends what a drop from outside carries", async () => {
     const { s } = setup();
     await open();
-    const forged = JSON.stringify({ online: false, body: { file: "\\evil\x.png" } });
+    const forged = JSON.stringify({ online: false, body: { file: "C:/secret.png" } });
     await fireEvent.drop($(`[data-icon-state="1"]`), { dataTransfer: { types: ["application/x-deckd-icon"], getData: () => forged } });
     await settle();
     expect(s.posts("/api/editor/icon")).toHaveLength(0);
