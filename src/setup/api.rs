@@ -105,6 +105,7 @@ impl Api {
             // Only the file name goes back: the full path would show the user's folders.
             ("POST", "/api/bugreport") => (self.make_report)()
                 .map(|p| json!({"file": p.file_name().unwrap_or_default().to_string_lossy()})),
+            ("GET", "/api/editor/catalog") => Ok(json!(crate::catalog::catalog())),
             ("GET", "/api/editor/profile") => {
                 let ulanzi = self.status.lock().expect("status lock").profile_source == Some(crate::profile::Source::Ulanzi);
                 return self.editor.get(ulanzi);
@@ -346,6 +347,14 @@ mod tests {
         let (code, v) = json(e.api().handle("POST", "/api/done", b"{}"));
         assert_eq!(code, 299);
         assert_eq!(v["removed"], serde_json::json!(["extra.x"]));
+    }
+
+    #[test]
+    fn catalog_route() {
+        let e = Env::new("cat");
+        let (code, v) = json(e.api().handle("GET", "/api/editor/catalog", b""));
+        assert_eq!(code, 200);
+        assert!(v.as_array().unwrap().iter().any(|a| a["id"] == "com.ulanzi.ulanzideck.page.folder"));
     }
 
     #[test]
