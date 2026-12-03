@@ -1,6 +1,11 @@
 // Texts of the interface (English and German), the setup texts unchanged from the former page.
 export const T: Record<"en" | "de", Record<string, string>> = {
   en: {
+    tabKeys: "Keys", pages: "Pages", addPage: "+ Page", newPage: "New page", backKey: "Back", pageName: "Page name",
+    deletePage: "Delete page …", deletePageAsk: "Delete this page and the folder keys that open it?", delete: "Delete",
+    undo: "Undo", redo: "Redo", saving: "Saving …", saved: "Saved ✓", emptyKey: "Empty key",
+    changedElsewhere: "profile.json was changed elsewhere – the new content is shown.",
+    gridHint: "Drag to move or swap (Ctrl: copy). Double-click opens a folder. Del removes, Ctrl+C / V copies, Ctrl+Z undoes.",
     title: "setup", intro: "Everything deckd needs, top to bottom. OBS, Discord and Twitch only appear when your Ulanzi profile has such keys.",
     progress: "Ready", progressOf: "{0} of {1}", again: "Log in again", recommended: "recommended", optional: "optional", copy: "Copy", copied: "Copied",
     ulanzi: "Ulanzi Studio", ulanziHelp: "Install Ulanzi Studio, set up your keys there, then quit it (also from the tray).",
@@ -31,6 +36,11 @@ export const T: Record<"en" | "de", Record<string, string>> = {
     problem: "Problem: {0}",
   },
   de: {
+    tabKeys: "Tasten", pages: "Seiten", addPage: "+ Seite", newPage: "Neue Seite", backKey: "Zurück", pageName: "Seitenname",
+    deletePage: "Seite löschen …", deletePageAsk: "Diese Seite und die Ordnertasten, die sie öffnen, löschen?", delete: "Löschen",
+    undo: "Rückgängig", redo: "Wiederholen", saving: "Speichert …", saved: "Gespeichert ✓", emptyKey: "Leere Taste",
+    changedElsewhere: "profile.json wurde anderswo geändert – der neue Inhalt wird angezeigt.",
+    gridHint: "Ziehen verschiebt oder tauscht (Strg: kopieren). Doppelklick öffnet einen Ordner. Entf löscht, Strg+C / V kopiert, Strg+Z macht rückgängig.",
     title: "Einrichtung", intro: "Alles, was deckd braucht, von oben nach unten. OBS, Discord und Twitch erscheinen nur, wenn dein Ulanzi-Profil solche Tasten hat.",
     progress: "Bereit", progressOf: "{0} von {1}", again: "Erneut anmelden", recommended: "empfohlen", optional: "optional", copy: "Kopieren", copied: "Kopiert",
     ulanzi: "Ulanzi Studio", ulanziHelp: "Ulanzi Studio installieren, Tasten dort einrichten, dann beenden (auch im Infobereich).",

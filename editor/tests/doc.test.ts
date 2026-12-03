@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { addFolder, addKey, copyKey, deleteKey, deletePage, moveKey, pageTree, renamePage, SLOTS } from "../src/lib/doc";
+import { action, sample } from "./sample";
+
+describe("document operations", () => {
+  it("offers the 13 keys, never the display", () => {
+    expect(SLOTS).toHaveLength(13);
+    expect(SLOTS).not.toContain("3_2");
+    expect(SLOTS).not.toContain("4_2");
+  });
+
+  it("moves a key and swaps when the target is used", () => {
+    const d = sample();
+    const m = moveKey(d, "main", "1_0", "2_2");
+    expect(Object.keys(m.pages.main.keys).sort()).toEqual(["0_0", "2_2"]);
+    const s = moveKey(d, "main", "0_0", "1_0");
+    expect(s.pages.main.keys["1_0"].title).toBe("Sub");
+    expect(s.pages.main.keys["0_0"].title).toBe("Pad");
+    expect(d.pages.main.keys["1_0"].title).toBe("Pad");
+    expect(moveKey(d, "main", "2_2", "0_0")).toBe(d);
+    expect(moveKey(d, "main", "0_0", "3_2")).toBe(d);
+  });
+
+  it("copies and deletes keys, keeping unknown fields", () => {
+    const d = sample();
+    const c = copyKey(d, { page: "main", slot: "1_0" }, { page: "sub", slot: "2_0" });
+    expect(c.pages.sub.keys["2_0"]).toEqual(d.pages.main.keys["1_0"]);
+    c.pages.sub.keys["2_0"].param.Path = "other";
+    expect(d.pages.main.keys["1_0"].param.Path).toBe("notepad");
+    expect(c.pages.sub.keys["2_0"].colour).toBe(7);
+    const x = deleteKey(d, "main", "1_0");
+    expect(x.pages.main.keys["1_0"]).toBeUndefined();
+    expect(x.later).toEqual({ keep: true });
+  });
+
+  it("makes a new key from the catalogue", () => {
+    const d = addKey(sample(), "main", "2_2", action("com.ulanzi.ulanzideck.system.open", { Path: "" }, 1), "de");
+    const k = d.pages.main.keys["2_2"];
+    expect(k).toMatchObject({ action: "com.ulanzi.ulanzideck.system.open", param: { Path: "" }, title: "Name de", icons: [] });
+    expect(k.font).toEqual(d.font);
+    expect(k.font).not.toBe(d.font);
+  });
+
+  it("makes a folder with its page and a Back key", () => {
+    const { doc, page } = addFolder(sample(), "main", "2_2", "Games");
+    expect(page).toMatch(/^[0-9a-f-]{36}$/);
+    expect(doc.pages.main.keys["2_2"]).toMatchObject({ action: "com.ulanzi.ulanzideck.page.folder", title: "Games", param: { ProfileUUID: page } });
+    expect(doc.pages[page].name).toBe("Games");
+    expect(doc.pages[page].keys["0_0"].action).toBe("com.ulanzi.ulanzideck.page.back");
+  });
+
+  it("renames and deletes pages, never the start page", () => {
+    const d = sample();
+    expect(renamePage(d, "sub", "Neu").pages.sub.name).toBe("Neu");
+    const x = deletePage(d, "sub");
+    expect(x.pages.sub).toBeUndefined();
+    expect(x.pages.main.keys["0_0"]).toBeUndefined();
+    expect(x.pages.main.keys["1_0"]).toBeDefined();
+    expect(() => deletePage(d, "main")).toThrow();
+  });
+
+  it("lists pages as a tree, loose pages last", () => {
+    const d = sample();
+    d.pages.loose = { name: "Loose", keys: {} };
+    d.pages.sub.keys["1_0"] = { ...d.pages.main.keys["0_0"], param: { ProfileUUID: "main" } };
+    expect(pageTree(d).map((p) => [p.id, p.depth])).toEqual([["main", 0], ["sub", 1], ["loose", 0]]);
+  });
+});

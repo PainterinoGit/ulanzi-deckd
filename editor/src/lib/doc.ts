@@ -1,0 +1,120 @@
+// The profile document and every change the editor makes to it. Each function returns a new document and leaves
+// the old one alone (undo keeps the old ones); fields the editor does not know travel along untouched.
+
+export type Key = {
+  action: string;
+  title: string;
+  param: Record<string, any>;
+  font: Record<string, any>;
+  icons: string[];
+  [other: string]: any;
+};
+export type Page = { name: string; keys: Record<string, Key>; [other: string]: any };
+export type Doc = { version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
+
+export type Text = { en: string; de: string };
+export type Field = {
+  key: string;
+  label: Text;
+  type: "text" | "url" | "program" | "sound" | "hotkey" | "choice" | "list" | "number";
+  options?: { value: string; label: Text }[];
+  list?: string;
+  also?: Record<string, string>;
+};
+export type Action = { id: string; group: string; name: Text; states: number; fields: Field[]; defaults: Record<string, any>; example: Record<string, any>; display: boolean };
+
+export const FOLDER = "com.ulanzi.ulanzideck.page.folder";
+export const BACK = "com.ulanzi.ulanzideck.page.back";
+
+/** The 13 keys as "column_row"; the wide display takes the two places after 2_2. */
+export const SLOTS = ["0_0", "1_0", "2_0", "3_0", "4_0", "0_1", "1_1", "2_1", "3_1", "4_1", "0_2", "1_2", "2_2"];
+
+function edit(doc: Doc, change: (copy: Doc) => void): Doc {
+  const copy = structuredClone(doc);
+  change(copy);
+  return copy;
+}
+
+export function pasteKey(doc: Doc, page: string, slot: string, key: Key): Doc {
+  if (!SLOTS.includes(slot)) return doc;
+  return edit(doc, (d) => void (d.pages[page].keys[slot] = structuredClone(key)));
+}
+
+export function copyKey(doc: Doc, from: { page: string; slot: string }, to: { page: string; slot: string }): Doc {
+  const key = doc.pages[from.page]?.keys[from.slot];
+  return key ? pasteKey(doc, to.page, to.slot, key) : doc;
+}
+
+/** Moves a key on its page; a key already there takes the old place. */
+export function moveKey(doc: Doc, page: string, from: string, to: string): Doc {
+  if (from === to || !SLOTS.includes(to) || !doc.pages[page]?.keys[from]) return doc;
+  return edit(doc, (d) => {
+    const keys = d.pages[page].keys;
+    const [moved, other] = [keys[from], keys[to]];
+    keys[to] = moved;
+    if (other) keys[from] = other;
+    else delete keys[from];
+  });
+}
+
+export function deleteKey(doc: Doc, page: string, slot: string): Doc {
+  if (!doc.pages[page]?.keys[slot]) return doc;
+  return edit(doc, (d) => void delete d.pages[page].keys[slot]);
+}
+
+function newKey(doc: Doc, action: string, title: string, param: Record<string, any>): Key {
+  return { action, title, param: structuredClone(param), font: structuredClone(doc.font), icons: [] };
+}
+
+export function addKey(doc: Doc, page: string, slot: string, action: Action, lang: "en" | "de"): Doc {
+  return pasteKey(doc, page, slot, newKey(doc, action.id, action.name[lang], action.defaults));
+}
+
+/** A folder key and the page it opens, with a Back key on the first place. */
+export function addFolder(doc: Doc, page: string, slot: string, name: string, back = "Back"): { doc: Doc; page: string } {
+  const id = crypto.randomUUID();
+  const next = edit(doc, (d) => {
+    d.pages[id] = { name, keys: { "0_0": newKey(doc, BACK, back, {}) } };
+    d.pages[page].keys[slot] = newKey(doc, FOLDER, name, { ProfileUUID: id });
+  });
+  return { doc: next, page: id };
+}
+
+export function renamePage(doc: Doc, id: string, name: string): Doc {
+  return edit(doc, (d) => void (d.pages[id].name = name));
+}
+
+/** Removes a page and the folder keys that open it. */
+export function deletePage(doc: Doc, id: string): Doc {
+  if (id === doc.start_page) throw new Error("the start page stays");
+  return edit(doc, (d) => {
+    delete d.pages[id];
+    for (const page of Object.values(d.pages)) {
+      for (const [slot, key] of Object.entries(page.keys)) {
+        if (key.action === FOLDER && key.param?.ProfileUUID === id) delete page.keys[slot];
+      }
+    }
+  });
+}
+
+const targets = (page: Page) => SLOTS.map((s) => page.keys[s]).filter((k) => k?.action === FOLDER).map((k) => String(k.param?.ProfileUUID));
+
+/** Pages as folders open them, start page first; pages nothing opens come last. */
+export function pageTree(doc: Doc): { id: string; depth: number }[] {
+  const seen = new Set<string>();
+  const out: { id: string; depth: number }[] = [];
+  const visit = (id: string, depth: number) => {
+    if (seen.has(id) || !doc.pages[id]) return;
+    seen.add(id);
+    out.push({ id, depth });
+    targets(doc.pages[id]).forEach((t) => visit(t, depth + 1));
+  };
+  visit(doc.start_page, 0);
+  Object.keys(doc.pages).sort().forEach((id) => visit(id, 0));
+  return out;
+}
+
+/** The page whose folder opens `id`, else the start page. */
+export function parentOf(doc: Doc, id: string): string {
+  return pageTree(doc).map((p) => p.id).find((p) => targets(doc.pages[p]).includes(id)) ?? doc.start_page;
+}
