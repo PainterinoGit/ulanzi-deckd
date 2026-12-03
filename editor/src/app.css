@@ -177,7 +177,7 @@
   .iconslot img, .icons img { width: 100%; height: 100%; object-fit: contain; }
   .picker { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s3); display: grid; gap: var(--s3); }
   .picker .row, .picker .field { margin: 0; }
-  .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: var(--s2); max-height: 280px; overflow: auto; }
+  .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); grid-auto-rows: max-content; gap: var(--s2); max-height: 280px; overflow: auto; }
   .tabs2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s1); }
   .tabs2 button { min-height: 36px; }
   .tabs2 button[aria-selected="true"] { border-color: var(--accent); }
