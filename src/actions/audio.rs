@@ -88,6 +88,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "toggles the real Windows mute: cargo test mute_roundtrip -- --ignored"]
     fn mute_roundtrip_restores_state() {
         let before = get_mute().unwrap();
         set_mute(!before).unwrap();
