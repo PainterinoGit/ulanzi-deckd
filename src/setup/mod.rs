@@ -2,6 +2,7 @@
 pub mod api;
 pub mod editor;
 pub mod icons;
+pub mod library;
 pub mod lists;
 pub mod login;
 pub mod online;

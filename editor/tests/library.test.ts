@@ -1,0 +1,119 @@
+import { cleanup, fireEvent, render } from "@testing-library/svelte";
+import { tick } from "svelte";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "../src/App.svelte";
+import { resetSession } from "../src/lib/api.svelte";
+import { resetIcons } from "../src/lib/icons.svelte";
+import { service, status } from "./fake";
+import { action, profileFile, sample } from "./sample";
+
+const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as T;
+async function settle() {
+  for (let i = 0; i < 8; i++) {
+    await vi.advanceTimersByTimeAsync(0);
+    await tick();
+  }
+}
+async function click(sel: string) {
+  await fireEvent.click($(sel));
+  await settle();
+}
+async function choose(value: string) {
+  await fireEvent.change($("#pack"), { target: { value } });
+  await settle();
+}
+const pack = (id: string, name: string, kind: string, hidden = false) => ({ id, name, kind, hidden, icons: [{ id: "one.png", name: "one" }] });
+const options = () => [...document.querySelectorAll("#pack option")].map((o) => (o as HTMLOptionElement).value);
+
+function setup(packs = [pack("u:Obs", "OBS Pack", "ulanzi")], extra: Record<string, unknown> = {}) {
+  const doc = sample();
+  doc.pages.main.keys["2_0"] = { ...structuredClone(doc.pages.main.keys["1_0"]), action: "test.two", icons: [] };
+  const p = profileFile(doc);
+  const s = service({
+    "GET /api/status": status(), "GET /api/editor/catalog": [action("test.two", {}, 2)],
+    "GET /api/editor/packs": packs, "GET /api/editor/online": [],
+    "POST /api/editor/icon": { icon: "icons/0123456789abcdef.png" },
+    ...p.routes, ...extra,
+  });
+  return { p, s };
+}
+async function open() {
+  location.hash = "#keys";
+  render(App);
+  await settle();
+  await click(`[data-slot="2_0"]`);
+  await click(`[data-icon-state="0"] .choose`);
+}
+const ops = (s: ReturnType<typeof setup>["s"]) => s.posts("/api/editor/library").map((c) => c.body);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetSession();
+  resetIcons();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("icon library", () => {
+  it("links a folder and selects it", async () => {
+    const { s } = setup(undefined, { "POST /api/editor/library": { added: "f:1", packs: [pack("u:Obs", "OBS Pack", "ulanzi"), pack("f:1", "mine", "folder")] } });
+    await open();
+    await click("#add-folder");
+    expect(ops(s)).toEqual([{ op: "add-folder" }]);
+    expect($<HTMLSelectElement>("#pack").value).toBe("f:1");
+    expect($("#pack-delete").textContent).toContain("Ordner entfernen");
+  });
+
+  it("copies or hides a Ulanzi pack and shows it again", async () => {
+    const { s } = setup(undefined, { "POST /api/editor/library": { packs: [pack("u:Obs", "OBS Pack", "ulanzi", true)] } });
+    await open();
+    expect($("#pack-delete")).toBeNull();
+    expect($("#pack-take")).not.toBeNull();
+    await click("#pack-hide");
+    expect(ops(s)).toEqual([{ op: "hide", pack: "u:Obs" }]);
+    expect(options()).toEqual(["all"]);
+    expect(document.querySelectorAll("[data-pack-icon]")).toHaveLength(0);
+    s.routes["POST /api/editor/library"] = { packs: [pack("u:Obs", "OBS Pack", "ulanzi")] };
+    await click(`[data-hidden="u:Obs"] button`);
+    expect(ops(s)[1]).toEqual({ op: "show", pack: "u:Obs" });
+    expect(options()).toContain("u:Obs");
+  });
+
+  it("deletes an own pack only after asking", async () => {
+    const { s } = setup([pack("o:Obs", "OBS Pack", "own")], { "POST /api/editor/library": { packs: [] } });
+    await open();
+    await click("#pack-delete");
+    expect(ops(s)).toEqual([]);
+    await click("#pack-delete-yes");
+    expect(ops(s)).toEqual([{ op: "remove", pack: "o:Obs" }]);
+    expect($<HTMLSelectElement>("#pack").value).toBe("all");
+  });
+
+  it("takes an icon dragged onto either state and stays open", async () => {
+    const { s, p } = setup();
+    await open();
+    const held: Record<string, string> = {};
+    const dataTransfer = { setData: (k: string, v: string) => (held[k] = v), getData: (k: string) => held[k] ?? "", get types() { return Object.keys(held); } };
+    await fireEvent.dragStart($(`[data-pack-icon="one.png"]`), { dataTransfer });
+    await fireEvent.drop($(`[data-icon-state="1"]`), { dataTransfer });
+    await settle();
+    expect(s.posts("/api/editor/icon")[0].body).toEqual({ pack: "u:Obs", id: "one.png" });
+    expect($(".picker")).not.toBeNull();
+    await fireEvent.drop($(`[data-icon-state="0"]`), { dataTransfer });
+    await settle();
+    expect($(".picker")).not.toBeNull();
+    await click("#save");
+    expect(p.file.doc.pages.main.keys["2_0"].icons).toEqual(["icons/0123456789abcdef.png", "icons/0123456789abcdef.png"]);
+  });
+
+  it("ignores anything else dropped on a state", async () => {
+    const { s } = setup();
+    await open();
+    await fireEvent.drop($(`[data-icon-state="1"]`), { dataTransfer: { types: ["text/plain"], getData: () => "" } });
+    await settle();
+    expect(s.posts("/api/editor/icon")).toHaveLength(0);
+  });
+});

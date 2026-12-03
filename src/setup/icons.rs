@@ -204,6 +204,10 @@ pub(super) fn tag(s: &str) -> Option<(String, Vec<(String, String)>, bool, usize
     }
 }
 
+pub(super) fn is_picture(path: &Path) -> bool {
+    matches!(extension(path).as_str(), "png" | "jpg" | "jpeg" | "gif" | "svg")
+}
+
 fn extension(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
@@ -229,7 +233,7 @@ pub fn add_bytes(profile_dir: &Path, bytes: &[u8], ext: &str) -> anyhow::Result<
     Ok(format!("icons/{name}"))
 }
 
-fn data_url(path: &Path) -> Option<String> {
+pub(super) fn data_url(path: &Path) -> Option<String> {
     use base64::Engine;
     let mime = match extension(path).as_str() {
         "png" => "image/png",
@@ -257,7 +261,7 @@ pub fn data(profile_dir: &Path, refs: &[String]) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn single(name: &str) -> bool {
+pub(super) fn single(name: &str) -> bool {
     let mut parts = Path::new(name).components();
     matches!((parts.next(), parts.next()), (Some(Component::Normal(n)), None) if n == name)
 }
@@ -266,10 +270,6 @@ fn single(name: &str) -> bool {
 pub fn pack_file(root: &Path, pack: &str, icon: &str) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(single(pack) && single(icon), "no such icon");
     Ok(root.join(pack).join(icon))
-}
-
-pub fn pack_data(root: &Path, pack: &str, ids: &[String]) -> BTreeMap<String, String> {
-    ids.iter().filter_map(|id| Some((id.clone(), data_url(&pack_file(root, pack, id).ok()?)?))).collect()
 }
 
 /// The icon packs Ulanzi Studio downloaded: `[{id, name, icons: [{id, name}]}]`, read only.
@@ -282,7 +282,7 @@ pub fn packs(root: &Path) -> Value {
     let file_name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let list: Vec<Value> = entries(root).into_iter().filter(|p| p.is_dir()).filter_map(|dir| {
         let icons: Vec<Value> = entries(&dir).into_iter()
-            .filter(|f| f.is_file() && matches!(extension(f).as_str(), "png" | "jpg" | "jpeg" | "gif" | "svg"))
+            .filter(|f| f.is_file() && is_picture(f))
             .map(|f| json!({"id": file_name(&f), "name": f.file_stem().unwrap_or_default().to_string_lossy()}))
             .collect();
         let manifest = std::fs::read_to_string(dir.join("manifest.json")).unwrap_or_default();
