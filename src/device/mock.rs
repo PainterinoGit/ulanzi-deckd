@@ -12,6 +12,7 @@ pub struct MockDeck {
     pub brightness: Option<u8>,
     pub display: Vec<String>,
     pub standby: Option<u16>,
+    pub slept: usize,
     pub pictures: Vec<Vec<u8>>,
     pub screen: super::ScreenView,
     /// Next read() fails once, like an unplugged deck.
@@ -35,6 +36,10 @@ impl Deck for MockDeck {
     }
     fn set_brightness(&mut self, percent: u8) -> anyhow::Result<()> {
         self.brightness = Some(percent);
+        Ok(())
+    }
+    fn sleep(&mut self) -> anyhow::Result<()> {
+        self.slept += 1;
         Ok(())
     }
     fn set_standby(&mut self, minutes: u16) -> anyhow::Result<()> {

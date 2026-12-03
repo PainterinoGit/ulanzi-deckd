@@ -1,5 +1,9 @@
 /// Everything an action does to the PC; faked in tests.
 pub trait Os {
+    /// The Windows session is locked.
+    fn locked(&mut self) -> bool {
+        false
+    }
     /// ShellExecute "open": exe, .lnk, file, URL or protocol (steam://, discord://).
     fn shell_open(&mut self, target: &str) -> anyhow::Result<()>;
     /// Press all keys in order, release in reverse.
@@ -65,6 +69,7 @@ mod tests {
 
 #[derive(Default)]
 pub struct WinOs {
+    lock_asked: Option<(std::time::Instant, bool)>,
     sound: super::sound::SoundBoard,
     pub obs: Option<crate::obs::client::ObsClient>,
     pub twitch: Option<crate::twitch::api::TwitchWorker>,
@@ -72,7 +77,29 @@ pub struct WinOs {
     sysmon: crate::sysmon::sample::Sampler,
 }
 
+/// False when Windows does not say: better a lit deck than a dead one.
+fn session_locked() -> bool {
+    use windows_sys::Win32::System::RemoteDesktop::*;
+    let (mut data, mut len) = (std::ptr::null_mut(), 0u32);
+    let ok = unsafe { WTSQuerySessionInformationW(std::ptr::null_mut(), WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut data, &mut len) };
+    if ok == 0 || data.is_null() {
+        return false;
+    }
+    let info = data as *const WTSINFOEXW;
+    let locked = len as usize >= std::mem::size_of::<WTSINFOEXW>()
+        && unsafe { (*info).Level == 1 && (*info).Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32 };
+    unsafe { WTSFreeMemory(data as _) };
+    locked
+}
+
 impl Os for WinOs {
+    fn locked(&mut self) -> bool {
+        // Asked at most once a second: the deck loop turns far more often.
+        if self.lock_asked.is_none_or(|(at, _)| at.elapsed() >= std::time::Duration::from_secs(1)) {
+            self.lock_asked = Some((std::time::Instant::now(), session_locked()));
+        }
+        self.lock_asked.is_some_and(|(_, l)| l)
+    }
     fn obs(&mut self, kind: &str, data: serde_json::Value) -> anyhow::Result<()> {
         self.obs.as_ref().ok_or_else(|| anyhow::anyhow!("OBS client not started"))?.send(kind, data);
         Ok(())
@@ -140,5 +167,14 @@ impl Os for WinOs {
         let sent = unsafe { SendInput(all.len() as u32, all.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
         anyhow::ensure!(sent as usize == all.len(), "SendInput sent {sent}/{}", all.len());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    #[test]
+    #[ignore = "needs an unlocked desktop session: cargo test session_is_unlocked -- --ignored"]
+    fn session_is_unlocked() {
+        assert!(!super::session_locked());
     }
 }

@@ -26,6 +26,9 @@ export type Action = { id: string; group: string; name: string; states: number; 
 export const FOLDER = "com.ulanzi.ulanzideck.page.folder";
 export const BACK = "com.ulanzi.ulanzideck.page.back";
 
+/** The wide display, picked in the grid like a key. */
+export const SCREEN = "3_2";
+
 /** The 13 keys as "column_row"; the wide display takes the two places after 2_2. */
 export const SLOTS = ["0_0", "1_0", "2_0", "3_0", "4_0", "0_1", "1_1", "2_1", "3_1", "4_1", "0_2", "1_2", "2_2"];
 

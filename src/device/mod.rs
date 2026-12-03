@@ -16,6 +16,8 @@ pub trait Deck {
     /// Changes only these keys (live state); the rest of the page stays.
     fn update_keys(&mut self, keys: &[(KeyId, KeyView)]) -> anyhow::Result<()>;
     fn set_brightness(&mut self, percent: u8) -> anyhow::Result<()>;
+    /// Shows the standby picture now; the next page wakes the deck.
+    fn sleep(&mut self) -> anyhow::Result<()>;
     fn set_standby(&mut self, minutes: u16) -> anyhow::Result<()>;
     /// 1220 x 708 JPEG; the deck keeps it.
     fn set_standby_picture(&mut self, jpg: &[u8]) -> anyhow::Result<()>;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BACK, copyKey, FOLDER, moveKey, parentOf, SLOTS, type Action } from "../lib/doc";
+  import { BACK, copyKey, FOLDER, moveKey, parentOf, SCREEN, SLOTS, type Action } from "../lib/doc";
   import { t } from "../lib/i18n";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
@@ -8,7 +8,8 @@
 
   const keys = $derived(store.doc?.pages[store.page]?.keys ?? {});
   const drawnBy = (id?: string) => catalog.find((a) => a.id === id)?.drawn;
-  $effect(() => void want(Object.values(keys).map((k) => k.icons?.[0] ?? "")));
+  const background = $derived(store.doc?.clock_background ?? "");
+  $effect(() => void want([...Object.values(keys).map((k) => k.icons?.[0] ?? ""), background]));
 
   const name = (id: string) => catalog.find((a) => a.id === id)?.name ?? id.split(".").pop();
   const colour = (n: unknown) => "#" + Number(n ?? 0xffffff).toString(16).padStart(6, "0");
@@ -53,5 +54,8 @@
       {/if}
     </button>
   {/each}
-  <div class="display" aria-hidden="true">{t("clock")}</div>
+  <button type="button" class="display" class:selected={selected === SCREEN} data-screen aria-pressed={selected === SCREEN} onclick={() => (selected = SCREEN)}>
+    {#if background && icons[background]}<img src={icons[background]} alt="" />{/if}
+    <span>{t("clock")}</span>
+  </button>
 </div>

@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, session } from "../lib/api.svelte";
-  import { addFolder, addKey, deleteKey, FOLDER, pasteKey, type Action, type Key } from "../lib/doc";
+  import { addFolder, addKey, deleteKey, FOLDER, pasteKey, SCREEN, type Action, type Key } from "../lib/doc";
   import { t } from "../lib/i18n";
   import Icon from "../lib/Icon.svelte";
   import Status from "../lib/Status.svelte";
   import type { Store } from "../lib/store.svelte";
   import ActionList from "./ActionList.svelte";
+  import ClockPanel from "./ClockPanel.svelte";
+  import DeviceBar from "./DeviceBar.svelte";
   import Grid from "./Grid.svelte";
   import Pages from "./Pages.svelte";
   import Settings from "./Settings.svelte";
@@ -102,9 +104,12 @@
         <Grid {store} {catalog} bind:selected onadd={add} />
         <p class="hint refused" role="status">{note}</p>
         <p class="hint">{t("gridHint")}</p>
+        <DeviceBar {store} />
       </div>
       <aside class="inspector">
-        {#if store.doc.pages[store.page]?.keys[selected]}
+        {#if selected === SCREEN}
+          <ClockPanel {store} />
+        {:else if store.doc.pages[store.page]?.keys[selected]}
           <Settings {store} {catalog} {selected} />
         {:else}
           <ActionList {catalog} onadd={(a) => add(selected, a)} />

@@ -50,6 +50,8 @@ pub struct Runner {
     /// Remembers across restarts which standby picture the deck has.
     pub standby_marker: Option<std::path::PathBuf>,
     standby_sent: Option<String>,
+    /// The PC is locked and the deck has been told.
+    asleep: bool,
     history: std::collections::HashMap<String, Vec<f64>>,
 }
 
@@ -192,7 +194,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None }
+                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -338,7 +340,8 @@ impl Runner {
             self.discord.apply(e);
         }
         let changed: Vec<_> = self.page_views().into_iter().filter(|v| !before.contains(v)).collect();
-        if !changed.is_empty() {
+        // Asleep: the whole page is sent again on unlock.
+        if !changed.is_empty() && !self.asleep {
             self.deck.as_mut().expect("connected").update_keys(&changed)?;
         }
         Ok(())
@@ -484,7 +487,25 @@ impl Runner {
             d.show_page(&self.page_views())?;
             self.deck = Some(d);
             self.redraw = false;
+            self.asleep = false;
             tracing::info!("deck connected after {:?}, page {}", t.elapsed(), self.nav.current());
+        }
+        // Locked PC: the standby picture at once and silence, as Ulanzi Studio does; keys do nothing meanwhile.
+        if os.locked() {
+            if !self.asleep {
+                if std::mem::take(&mut self.ptt_held) {
+                    os.discord(crate::discord::client::Cmd::Ptt(false));
+                }
+                self.deck.as_mut().expect("connected").sleep()?;
+                self.asleep = true;
+                tracing::debug!("PC locked: deck in standby");
+            }
+            self.deck.as_mut().expect("connected").read(READ_TIMEOUT)?;
+            let (obs, discord) = (os.obs_events(), os.discord_events());
+            return self.apply_events(obs, discord);
+        }
+        if std::mem::take(&mut self.asleep) {
+            self.redraw = true;
         }
         let redraw = std::mem::take(&mut self.redraw);
         if redraw {
@@ -584,6 +605,7 @@ mod tests {
         fn set_standby(&mut self, m: u16) -> anyhow::Result<()> { self.0.borrow_mut().set_standby(m) }
         fn set_standby_picture(&mut self, j: &[u8]) -> anyhow::Result<()> { self.0.borrow_mut().set_standby_picture(j) }
         fn set_screen(&mut self, s: crate::device::ScreenView) { self.0.borrow_mut().set_screen(s) }
+        fn sleep(&mut self) -> anyhow::Result<()> { self.0.borrow_mut().sleep() }
     }
 
     struct NoOs;
@@ -972,6 +994,37 @@ mod tests {
     #[test]
     fn date_line_looks_like_ulanzis() {
         assert_eq!(date_line(2026, 12, 3, 4), "03.12.2026 Do");
+    }
+
+    #[derive(Default)]
+    struct LockOs { locked: bool, opened: usize }
+    impl Os for LockOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
+        fn locked(&mut self) -> bool { self.locked }
+    }
+
+    #[test]
+    fn locked_pc_puts_the_deck_to_sleep_until_unlocked() {
+        let (mut r, mock, _) = setup();
+        let mut os = LockOs::default();
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        let time = || "12:00:00".to_string();
+        r.step(&mut open, false, &mut os, &time);
+        os.locked = true;
+        mock.borrow_mut().input.push_back(key("0_0"));
+        r.last_alive = Instant::now() - KEEP_ALIVE;
+        r.step(&mut open, false, &mut os, &time);
+        r.step(&mut open, false, &mut os, &time);
+        {
+            let m = mock.borrow();
+            assert_eq!((m.slept, m.shown.len(), m.display.len(), os.opened), (1, 1, 0, 0), "told once, then silent; keys do nothing");
+        }
+        os.locked = false;
+        r.step(&mut open, false, &mut os, &time);
+        let m = mock.borrow();
+        assert_eq!((m.slept, m.shown.len(), m.display.len()), (1, 2, 1), "the page and the clock come back at once");
     }
 
     #[test]
