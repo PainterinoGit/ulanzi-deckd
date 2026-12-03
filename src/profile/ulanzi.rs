@@ -93,6 +93,7 @@ pub fn load_active(ulanzi_root: &Path) -> anyhow::Result<Profile> {
         start_page,
         pages,
         brightness: setting["Brightness"].as_u64().unwrap_or(80).min(100) as u8,
+        clock: Default::default(),
         font: setting["Font"].clone(),
     })
 }

@@ -107,8 +107,8 @@ impl Deck for HidDeck {
         self.send(&packet(CMD_BRIGHTNESS, percent.to_string().as_bytes()))
     }
 
-    fn keep_alive(&mut self, time_hms: &str) -> anyhow::Result<()> {
-        self.send(&packet(CMD_SMALL_WINDOW, &small_window(time_hms)))
+    fn keep_alive(&mut self, data: &[u8]) -> anyhow::Result<()> {
+        self.send(&packet(CMD_SMALL_WINDOW, data))
     }
 }
 

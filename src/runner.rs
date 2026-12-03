@@ -249,11 +249,12 @@ impl Runner {
         Ok(())
     }
 
-    /// Samples while a dashboard key is on screen and redraws the keys whose look changed.
+    /// Samples while a dashboard key or the load display is on screen and redraws the keys whose look changed.
     fn tick_dashboard(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
         let on_page = self.profile.pages.get(self.nav.current())
             .is_some_and(|p| p.keys.values().any(|k| k.action.starts_with(SYSMON) && k.action != MUTE_ACTION));
-        if !on_page || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
+        let on_display = self.profile.clock.view == crate::profile::ClockView::Stats;
+        if !(on_page || on_display) || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
             return Ok(());
         }
         let Some(m) = os.sample_metrics() else { return Ok(()) };
@@ -437,14 +438,16 @@ impl Runner {
             self.redraw = false;
             tracing::info!("deck connected after {:?}, page {}", t.elapsed(), self.nav.current());
         }
-        if std::mem::take(&mut self.redraw) {
+        let redraw = std::mem::take(&mut self.redraw);
+        if redraw {
             self.deck.as_mut().expect("connected").set_brightness(self.profile.brightness)?;
             self.poll_mute(os);
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
         }
         let deck = self.deck.as_mut().expect("connected");
-        let mut alive_due = self.last_alive.elapsed() >= KEEP_ALIVE;
+        // A new profile may have changed what the display shows.
+        let mut alive_due = redraw || self.last_alive.elapsed() >= KEEP_ALIVE;
         let pressed = match deck.read(READ_TIMEOUT)? {
             Some(Incoming::Key(DeckEvent::KeyDown(id))) => {
                 let def = self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned();
@@ -503,7 +506,10 @@ impl Runner {
         self.tick_timers()?;
         self.tick_dashboard(os)?;
         if alive_due {
-            self.deck.as_mut().expect("connected").keep_alive(&time_hms())?;
+            let load = |m: Option<f64>| m.unwrap_or_default().clamp(0.0, 100.0).round() as u8;
+            let load = [load(self.metrics.cpu), load(self.metrics.ram), load(self.metrics.gpu)];
+            let data = crate::device::proto::small_window(self.profile.clock, load, &time_hms());
+            self.deck.as_mut().expect("connected").keep_alive(&data)?;
             self.last_alive = Instant::now();
         }
         Ok(())
@@ -523,7 +529,7 @@ mod tests {
         fn show_page(&mut self, k: &[(KeyId, KeyView)]) -> anyhow::Result<()> { self.0.borrow_mut().show_page(k) }
         fn update_keys(&mut self, k: &[(KeyId, KeyView)]) -> anyhow::Result<()> { self.0.borrow_mut().update_keys(k) }
         fn set_brightness(&mut self, p: u8) -> anyhow::Result<()> { self.0.borrow_mut().set_brightness(p) }
-        fn keep_alive(&mut self, t: &str) -> anyhow::Result<()> { self.0.borrow_mut().keep_alive(t) }
+        fn keep_alive(&mut self, d: &[u8]) -> anyhow::Result<()> { self.0.borrow_mut().keep_alive(d) }
     }
 
     struct NoOs;
@@ -866,6 +872,19 @@ mod tests {
         std::thread::sleep(MUTE_POLL + Duration::from_millis(50));
         run_os(&mut r, &mock, &mut os, 2);
         assert_eq!(os.polls.get(), before);
+    }
+
+    #[test]
+    fn display_follows_the_clock_settings_at_once() {
+        let (mut r, mock, _) = setup();
+        let mut os = DashOs::default();
+        step_dash(&mut r, &mock, &mut os, None);
+        assert!(mock.borrow().display.is_empty());
+        let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        p.clock = crate::profile::ClockCfg { view: crate::profile::ClockView::Stats, hours12: false };
+        r.reload(p);
+        step_dash(&mut r, &mock, &mut os, None);
+        assert_eq!(mock.borrow().display, ["0|10|0|12:00:00|0|24H|"], "sampled and sent without waiting");
     }
 
     #[test]

@@ -101,12 +101,15 @@ impl Broken {
     }
 }
 
+pub use crate::device::proto::{ClockCfg, ClockView};
+
 #[derive(Debug)]
 pub struct Profile {
     pub name: String,
     pub start_page: String,
     pub pages: HashMap<String, Page>,
     pub brightness: u8,
+    pub clock: ClockCfg,
     /// Global font from setting.json (label style + screen entry).
     pub font: serde_json::Value,
 }

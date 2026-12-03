@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
             None => {}
         }
         if alive.elapsed() > Duration::from_secs(5) {
-            deck.keep_alive("12:00:00")?;
+            deck.keep_alive(&device::proto::small_window(Default::default(), [0; 3], "12:00:00"))?;
             alive = Instant::now();
         }
     }

@@ -16,6 +16,6 @@ pub trait Deck {
     /// Changes only these keys (live state); the rest of the page stays.
     fn update_keys(&mut self, keys: &[(KeyId, KeyView)]) -> anyhow::Result<()>;
     fn set_brightness(&mut self, percent: u8) -> anyhow::Result<()>;
-    /// Display data with the current time; Ulanzi sends this every ~5 s and after key presses.
-    fn keep_alive(&mut self, time_hms: &str) -> anyhow::Result<()>;
+    /// Display data (`proto::small_window`); Ulanzi sends this every ~5 s and after key presses.
+    fn keep_alive(&mut self, data: &[u8]) -> anyhow::Result<()>;
 }

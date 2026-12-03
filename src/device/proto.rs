@@ -76,9 +76,34 @@ pub fn parse(report: &[u8]) -> Option<Incoming> {
     }
 }
 
-/// Display data as Ulanzi sends it every few seconds: clock mode, 24 h.
-pub fn small_window(time_hms: &str) -> Vec<u8> {
-    format!("1|0|0|{time_hms}|0|24H|").into_bytes()
+/// What the wide display shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClockView {
+    #[default]
+    Clock,
+    /// Processor, memory and graphics load beside the time.
+    Stats,
+    Background,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ClockCfg {
+    pub view: ClockView,
+    pub hours12: bool,
+}
+
+/// Display data as Ulanzi sends it every few seconds: `mode|cpu|mem|time|gpu|24H|`. The capture has the clock in
+/// 24 h; the other modes (as strmdck names them) and "12H" are not in it.
+pub fn small_window(cfg: ClockCfg, [cpu, mem, gpu]: [u8; 3], time_hms: &str) -> Vec<u8> {
+    let mode = match cfg.view {
+        ClockView::Stats => 0,
+        ClockView::Clock => 1,
+        ClockView::Background => 2,
+    };
+    let hours = if cfg.hours12 { "12H" } else { "24H" };
+    format!("{mode}|{cpu}|{mem}|{time_hms}|{gpu}|{hours}|").into_bytes()
 }
 
 /// Icon file name from its bytes: the device caches icons by name (Ulanzi uses unique names too).
@@ -192,9 +217,13 @@ mod tests {
     #[test]
     fn small_window_matches_capture_shape() {
         let cap = &fixture("out_small_window")[0];
-        let ours = packet(CMD_SMALL_WINDOW, &small_window("12:01:15"));
+        let ours = packet(CMD_SMALL_WINDOW, &small_window(Default::default(), [0; 3], "12:01:15"));
         assert_eq!(&ours[..4], &cap[..4]);
-        assert_eq!(String::from_utf8(small_window("12:01:15")).unwrap(), "1|0|0|12:01:15|0|24H|");
+        assert_eq!(String::from_utf8(small_window(Default::default(), [0; 3], "12:01:15")).unwrap(), "1|0|0|12:01:15|0|24H|");
+        let stats = ClockCfg { view: ClockView::Stats, hours12: true };
+        assert_eq!(String::from_utf8(small_window(stats, [9, 64, 3], "16:23:04")).unwrap(), "0|9|64|16:23:04|3|12H|");
+        let bare = ClockCfg { view: ClockView::Background, hours12: false };
+        assert!(small_window(bare, [0; 3], "t").starts_with(b"2|"));
     }
 
     /// Layout checked against a capture of Ulanzi Studio (not kept: it held personal key images):
