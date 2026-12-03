@@ -62,7 +62,7 @@
     <div class="field"><label for="icon-search">{t("search")}</label><input type="text" id="icon-search" bind:value={search} /></div>
     <div class="icons">
       {#each found as i (i.id)}
-        <button type="button" class="secondary icon" data-pack-icon={i.id} title={i.name} aria-label={i.name} onclick={() => add({ pack: chosen, id: i.id })}>
+        <button type="button" class="secondary" data-pack-icon={i.id} title={i.name} aria-label={i.name} onclick={() => add({ pack: chosen, id: i.id })}>
           {#if pictures[`${chosen}/${i.id}`]}<img src={pictures[`${chosen}/${i.id}`]} alt="" />{:else}{i.name}{/if}
         </button>
       {/each}

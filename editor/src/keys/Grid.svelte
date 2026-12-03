@@ -1,15 +1,16 @@
 <script lang="ts">
   import { BACK, copyKey, FOLDER, moveKey, parentOf, SLOTS, type Action } from "../lib/doc";
-  import { lang, t } from "../lib/i18n";
+  import { t } from "../lib/i18n";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
 
   let { store, catalog, selected = $bindable(), onadd }: { store: Store; catalog: Action[]; selected: string; onadd: (slot: string, a: Action) => void } = $props();
 
   const keys = $derived(store.doc?.pages[store.page]?.keys ?? {});
+  const drawnBy = (id?: string) => catalog.find((a) => a.id === id)?.drawn;
   $effect(() => void want(Object.values(keys).map((k) => k.icons?.[0] ?? "")));
 
-  const name = (id: string) => catalog.find((a) => a.id === id)?.name[lang] ?? id.split(".").pop();
+  const name = (id: string) => catalog.find((a) => a.id === id)?.name ?? id.split(".").pop();
   const colour = (n: unknown) => "#" + Number(n ?? 0xffffff).toString(16).padStart(6, "0");
 
   function follow(slot: string) {
@@ -36,15 +37,18 @@
   {#each SLOTS as slot (slot)}
     {@const k = keys[slot]}
     {@const look = { ...store.doc?.font, ...k?.font }}
+    {@const drawn = drawnBy(k?.action)}
+    {@const picture = drawn?.icon ?? icons[k?.icons?.[0] ?? ""]}
+    {@const title = drawn?.title ?? k?.title}
     <button type="button" class="key" class:selected={selected === slot} class:empty={!k} data-slot={slot}
-      aria-pressed={selected === slot} aria-label={k ? k.title || name(k.action) : t("emptyKey")}
+      aria-pressed={selected === slot} aria-label={k ? title || name(k.action) : t("emptyKey")}
       draggable={k ? "true" : "false"} ondragstart={(e) => e.dataTransfer?.setData("text/plain", `key:${slot}`)}
       ondragover={(e) => e.preventDefault()} ondrop={(e) => drop(e, slot)}
       onclick={() => (selected = slot)} ondblclick={() => follow(slot)}>
       {#if k}
-        {#if icons[k.icons?.[0]]}<img src={icons[k.icons[0]]} alt="" />{:else}<span class="kind">{name(k.action)}</span>{/if}
-        {#if look.ShowTitle !== false && k.title}
-          <span class="title" data-align={look.Align ?? "bottom"} style:color={colour(look.Color)}>{k.title}</span>
+        {#if picture}<img src={picture} alt="" />{:else}<span class="kind">{name(k.action)}</span>{/if}
+        {#if look.ShowTitle !== false && title}
+          <span class="title" data-align={look.Align ?? "bottom"} style:color={colour(look.Color)}>{title}</span>
         {/if}
       {/if}
     </button>

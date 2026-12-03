@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "../lib/api.svelte";
   import type { Field } from "../lib/doc";
-  import { lang, t } from "../lib/i18n";
+  import { t } from "../lib/i18n";
   import Hotkey from "./Hotkey.svelte";
 
   // `at` names the key; an answer that arrives late still belongs to the key it was asked for.
@@ -39,12 +39,12 @@
 </script>
 
 <div class="field">
-  <label for={id}>{field.label[lang]}</label>
+  <label for={id}>{field.label}</label>
   {#if field.type === "choice"}
     <select {id} value={String(value)} onchange={(e) => set(e.currentTarget.value)}>
       {#if value === ""}<option value="">{t("notSet")}</option>{/if}
       {#if value !== "" && !field.options?.some((o) => o.value === String(value))}<option value={String(value)}>{value}</option>{/if}
-      {#each field.options ?? [] as o}<option value={o.value}>{o.label[lang]}</option>{/each}
+      {#each field.options ?? [] as o}<option value={o.value}>{o.label}</option>{/each}
     </select>
   {:else if field.type === "list" && items}
     <select {id} value={String(value)} onchange={(e) => pick(e.currentTarget.value)}>

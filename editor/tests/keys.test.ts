@@ -11,6 +11,10 @@ async function settle(ms = 0) {
   await vi.advanceTimersByTimeAsync(ms);
   await tick();
 }
+async function save() {
+  await fireEvent.click($("#save"));
+  await settle();
+}
 const key = (slot: string) => $<HTMLButtonElement>(`[data-slot="${slot}"]`);
 
 export function routes(p = profileFile()) {
@@ -55,12 +59,15 @@ describe("keys view", () => {
     await fireEvent.click(key("2_2"));
     await fireEvent.keyDown(key("2_2"), { key: "v", ctrlKey: true });
     await settle();
+    expect(p.file.doc.pages.main.keys["2_2"], "nothing is written before saving").toBeUndefined();
+    await save();
     expect(p.file.doc.pages.main.keys["2_2"].title).toBe("Pad");
     await fireEvent.keyDown(key("2_2"), { key: "Delete" });
+    await fireEvent.keyDown(key("2_2"), { key: "s", ctrlKey: true });
     await settle();
     expect(p.file.doc.pages.main.keys["2_2"]).toBeUndefined();
     await fireEvent.keyDown(key("2_2"), { key: "z", ctrlKey: true });
-    await settle();
+    await save();
     expect(p.file.doc.pages.main.keys["2_2"].title).toBe("Pad");
   });
 
@@ -81,15 +88,53 @@ describe("keys view", () => {
     expect(p.file.doc.pages.sub).toBeDefined();
     await fireEvent.click($("#page-delete-yes"));
     await settle();
+    await save();
     expect(p.file.doc.pages.sub).toBeUndefined();
     expect(key("1_0").textContent).toContain("Pad");
   });
 
   it("names the action groups in one language", async () => {
     await open(routes());
-    const names = [...document.querySelectorAll(".actions summary")].map((e) => e.textContent);
+    await fireEvent.click(key("2_2"));
+    await settle();
+    const names = [...document.querySelectorAll(".actions h3")].map((e) => e.textContent);
     expect(names).toContain("System");
     expect(names.join()).not.toContain("/");
+  });
+
+  it("asks inside the window before it closes with unsaved changes", async () => {
+    const p = profileFile();
+    const sent: string[] = [];
+    vi.stubGlobal("ipc", { postMessage: (m: string) => sent.push(m) });
+    await open(routes(p));
+    expect((window as any).__deckdClose()).toBe("close");
+    await fireEvent.click(key("1_0"));
+    await fireEvent.keyDown(key("1_0"), { key: "Delete" });
+    expect((window as any).__deckdClose()).toBe("ask");
+    await settle();
+    await fireEvent.click($("#close-cancel"));
+    await settle();
+    expect([sent, $("#close-ask")]).toEqual([[], null]);
+    (window as any).__deckdClose();
+    await settle();
+    await fireEvent.click($("#close-save"));
+    await settle();
+    expect(sent).toEqual(["close"]);
+    expect(p.file.doc.pages.main.keys["1_0"]).toBeUndefined();
+  });
+
+  it("shows keys deckd draws itself as the deck shows them", async () => {
+    const p = profileFile();
+    p.file.doc.pages.main.keys["1_0"].action = "test.drawn";
+    p.file.doc.pages.main.keys["1_0"].icons = ["icons/stale.svg"];
+    const drawn = { ...action("test.drawn", {}, 1), drawn: { icon: "data:image/svg+xml;base64,AAAA", title: "AN" } };
+    await open({ ...routes(p), "GET /api/editor/catalog": [drawn] });
+    expect(key("1_0").querySelector("img")!.getAttribute("src")).toBe("data:image/svg+xml;base64,AAAA");
+    expect(key("1_0").textContent).toContain("AN");
+    await fireEvent.click(key("1_0"));
+    await settle();
+    expect($(".settings").textContent).toContain("zeichnet deckd selbst");
+    expect($("[data-icon-state]")).toBeNull();
   });
 
   it("offers the take-over while there is only the Ulanzi profile", async () => {

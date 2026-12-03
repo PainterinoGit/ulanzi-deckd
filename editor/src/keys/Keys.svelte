@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { api, session } from "../lib/api.svelte";
   import { addFolder, addKey, deleteKey, FOLDER, pasteKey, type Action, type Key } from "../lib/doc";
-  import { lang, t } from "../lib/i18n";
+  import { t } from "../lib/i18n";
+  import Icon from "../lib/Icon.svelte";
   import Status from "../lib/Status.svelte";
   import type { Store } from "../lib/store.svelte";
   import ActionList from "./ActionList.svelte";
@@ -48,10 +49,17 @@
       return;
     }
     refused = "";
-    store.change(a.id === FOLDER ? addFolder(doc, store.page, slot, a.name[lang], t("backKey")).doc : addKey(doc, store.page, slot, a, lang));
+    store.change(a.id === FOLDER ? addFolder(doc, store.page, slot, a.name, t("backKey")).doc : addKey(doc, store.page, slot, a));
   }
 
   function keyboard(e: KeyboardEvent) {
+    if (store.doc && e.ctrlKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      // What is still being typed belongs to the save.
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      store.save();
+      return;
+    }
     // Text fields keep their own copy, paste and undo.
     if (!store.doc || (e.target as Element)?.closest?.("input, textarea, select")) return;
     const letter = e.ctrlKey ? e.key.toLowerCase() : "";
@@ -68,7 +76,7 @@
 
 <svelte:window onkeydown={keyboard} />
 
-<fieldset class="plain" disabled={session.expired}>
+<fieldset class="plain main" disabled={session.expired}>
   {#if store.source === "ulanzi"}
     <div class="offer">
       <p>{t("importHint")}</p>
@@ -76,23 +84,32 @@
       <Status cls="bad" text={takeError} />
     </div>
   {:else if store.doc}
-    {#if store.conflict}<p class="note" role="alert">{t("changedElsewhere")}</p>{/if}
-    <div class="editor">
-      <div class="side">
-        <Pages {store} />
-        <ActionList {catalog} onadd={(a) => add(selected, a)} />
+    {#if store.external}
+      <div class="note" role="alert">
+        <span>{t("externalEdit")}</span>
+        <button type="button" class="secondary" id="external-reload" onclick={() => store.discard()}>{t("reload")}</button>
+        <button type="button" class="secondary" id="external-overwrite" onclick={() => store.overwrite()}>{t("overwrite")}</button>
       </div>
+    {:else if store.conflict}<p class="note" role="alert">{t("changedElsewhere")}</p>{/if}
+    <div class="editor">
+      <Pages {store} />
       <div class="deck">
-        <Grid {store} {catalog} bind:selected onadd={add} />
-        <div class="row">
-          <button type="button" class="secondary" id="undo" disabled={!store.canUndo} onclick={() => store.undo()}>↶ {t("undo")}</button>
-          <button type="button" class="secondary" id="redo" disabled={!store.canRedo} onclick={() => store.redo()}>↷ {t("redo")}</button>
-          <span class="saved" role="status">{store.error ? t("problem", store.error) : store.saving ? t("saving") : t("saved")}</span>
+        <div class="toolbar">
+          <h2>{store.doc.pages[store.page]?.name}</h2>
+          <button type="button" class="secondary icon" id="undo" disabled={!store.canUndo} aria-label={t("undo")} title="{t('undo')} (Strg+Z)" onclick={() => store.undo()}><Icon name="undo" /></button>
+          <button type="button" class="secondary icon" id="redo" disabled={!store.canRedo} aria-label={t("redo")} title="{t('redo')} (Strg+Y)" onclick={() => store.redo()}><Icon name="redo" /></button>
         </div>
-        <p class="hint" role="status">{note}</p>
+        <Grid {store} {catalog} bind:selected onadd={add} />
+        <p class="hint refused" role="status">{note}</p>
         <p class="hint">{t("gridHint")}</p>
       </div>
-      <Settings {store} {catalog} {selected} />
+      <aside class="inspector">
+        {#if store.doc.pages[store.page]?.keys[selected]}
+          <Settings {store} {catalog} {selected} />
+        {:else}
+          <ActionList {catalog} onadd={(a) => add(selected, a)} />
+        {/if}
+      </aside>
     </div>
   {:else if store.source !== undefined}
     <p class="offer">{store.error ? t("ownBroken") + " " + store.error : t("profileNone")}</p>

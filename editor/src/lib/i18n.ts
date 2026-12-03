@@ -1,50 +1,12 @@
-// Texts of the interface (English and German), the setup texts unchanged from the former page.
-export const T: Record<"en" | "de", Record<string, string>> = {
-  en: {
-    actions: "Actions", actionsHint: "Click an empty key, then an action – or drag it onto a key.", keyTitle: "Key {0}", action: "Action",
-    unknownAction: "deckd cannot run this action. Title and icon can be changed; its settings are kept as they are.",
-    title2: "Title", showTitle: "Show title", align: "Position", alignTop: "top", alignMiddle: "middle", alignBottom: "bottom", size: "Size", colour: "Colour",
-    icon: "Icon", iconState: "State {0}", choose: "Choose …", remove: "Remove", openFolder: "Open folder", targetPage: "Opens page",
-    browse: "Browse …", record: "Record", recording: "Press the keys …", recordHint: "Windows keeps some combinations to itself: type those.", notSet: "(not set)",
-    listError_obs: "OBS is not reachable: type the value or start OBS.", listError_discord: "Discord is not connected: type the ID or start Discord.", listError_audio: "The audio devices cannot be read.",
-    group_pages: "Pages", group_system: "System", group_sound: "Sound", group_audio: "Audio", group_obs: "OBS", group_discord: "Discord", group_monitor: "Monitor",
-    keyUsed: "Only onto an empty key – delete this one first (Del).", testKey: "Test: press key", ownFile: "Own file …", packs: "Icon packs from Ulanzi Studio", noPacks: "No icon packs found.", search: "Search", close: "Close",
-    tabKeys: "Keys", pages: "Pages", addPage: "+ Page", newPage: "New page", backKey: "Back", pageName: "Page name",
-    deletePage: "Delete page …", deletePageAsk: "Delete this page and the folder keys that open it?", delete: "Delete",
-    undo: "Undo", redo: "Redo", saving: "Saving …", saved: "Saved ✓", emptyKey: "Empty key",
-    changedElsewhere: "profile.json was changed elsewhere – the new content is shown.",
-    gridHint: "Drag to move or swap (Ctrl: copy). Double-click opens a folder. Del removes, Ctrl+C / V copies, Ctrl+Z undoes.",
-    title: "setup", intro: "Everything deckd needs, top to bottom. OBS, Discord and Twitch only appear when your Ulanzi profile has such keys.",
-    progress: "Ready", progressOf: "{0} of {1}", again: "Log in again", recommended: "recommended", optional: "optional", copy: "Copy", copied: "Copied",
-    ulanzi: "Ulanzi Studio", ulanziHelp: "Install Ulanzi Studio, set up your keys there, then quit it (also from the tray).",
-    profileOk: "Profile “{0}” found ({1} pages).", profileNone: "No Ulanzi Studio profile found yet.",
-    ulanziRunning: "Ulanzi Studio is running – deckd waits until it is closed.", quitUlanzi: "Quit Ulanzi Studio",
-    ownOk: "Using deckd's own profile “{0}” ({1} pages).", ownBroken: "profile.json has an error – see the log (tray icon → Open log).", profileGone: "The profile file is gone. The deck keeps “{0}” until deckd restarts.",
-    importGo: "Take over profile", importAgain: "Take over again …",
-    importHint: "Copies the active Ulanzi profile with its icons into deckd. After that deckd no longer needs Ulanzi Studio for your keys.",
-    importAgainHint: "Later changes made in Ulanzi Studio only arrive when you take the profile over again.",
-    importConfirm: "Replace the deckd profile? The current one is backed up first.", importYes: "Replace", importNo: "Cancel",
-    importRun: "Taking over …", importOk: "Taken over: {0} pages, {1} keys, {2} icons.", importMissing: "Without some icons: {0}",
-    deck: "Deck", deckOk: "D200 connected.", deckOff: "No D200 found – plug it in.", deckWait: "Waiting for Ulanzi Studio to close.",
-    autostart: "Start with Windows", autostartBox: "Start deckd with Windows", autostartHint: "Replaces Ulanzi Studio's autostart; switching it off restores it.",
-    obsOk: "OBS connected.", obsOff: "OBS not reachable: start OBS and enable Tools → WebSocket Server Settings → Enable WebSocket server.",
-    discordOk: "Discord connected.", discordOff: "Not connected yet.",
-    discordWhy: "Discord only lets apps you own control it locally, so you create your own small Discord app once (about 5 minutes):",
-    d1: "Open", d2: "“New Application”, any name (e.g. deckd), create.", d3: "OAuth2 → Redirects → Add Redirect:",
-    d4: "Save changes, then copy the Client ID.", d5: "Reset Secret, copy the Client Secret and paste both here.",
-    login: "Log in", loginWait: "Waiting …", loggedIn: "Logged in as {0}. Applied after “Done”.",
-    devices: "Outputs the Discord audio device key switches between:",
-    twitch: "Twitch clips", twitchOk: "Logged in.", twitchOff: "Not logged in: the clip key only saves the OBS replay.",
-    t1: "Open", t2: "Register Your Application: any name, OAuth Redirect URL http://localhost, Category “Application Integration”, Client Type “Public”. Copy the Client ID.",
-    clock: "Clock display", clockLabel: "Folder the clock display opens",
-    bugreport: "Create bug report", bugreportHint: "Saves a zip with logs and settings on your Desktop (your user and PC name and folders are replaced) and opens the issue form – attach the zip there.", bugreportOk: "Saved on your Desktop: {0}",
-    help: "Problems?", detailed: "Detailed logging (until restart)", detailedHint: "Writes more into the log while you reproduce a problem. Permanent: [log] level = \"debug\" in deckd.toml.",
-    done: "Done", doneHint: "Saves everything and restarts deckd.", doneOk: "Saved. deckd restarts.",
-    expired: "This page expired – open “Set up …” from the deckd tray icon again.",
-    problem: "Problem: {0}",
-  },
-  de: {
-    actions: "Aktionen", actionsHint: "Erst eine leere Taste anklicken, dann eine Aktion – oder sie auf eine Taste ziehen.", keyTitle: "Taste {0}", action: "Aktion",
+// Texts of the window (German).
+const T: Record<string, string> = {
+    pageFull: "Auf dieser Seite ist keine Taste frei.", save: "Speichern", discard: "Verwerfen", unsaved: "Ungespeicherte Änderungen",
+    reload: "Neu laden (meine Änderungen verwerfen)", overwrite: "Meine speichern (überschreiben)",
+    externalEdit: "profile.json wurde anderswo geändert, während du ungespeicherte Änderungen hast.",
+    closeAsk: "Es gibt ungespeicherte Änderungen.", closeSave: "Speichern und schließen", closeDiscard: "Ohne Speichern schließen",
+    saveFirstTest: "Erst speichern: Der Test drückt die gespeicherte Taste.", saveFirstDone: "Erst die Änderungen an den Tasten speichern oder verwerfen.",
+    drawnHint: "Icon und Titel dieser Taste zeichnet deckd selbst, mit dem aktuellen Wert.", addAction: "Aktion hinzufügen", findAction: "Aktion suchen …", noAction: "Keine Aktion gefunden.",
+    actions: "Aktionen", actionsHint: "Aktion anklicken oder auf eine leere Taste ziehen.", keyTitle: "Taste {0}", action: "Aktion",
     unknownAction: "deckd kann diese Aktion nicht ausführen. Titel und Icon lassen sich ändern; ihre Einstellungen bleiben, wie sie sind.",
     title2: "Titel", showTitle: "Titel anzeigen", align: "Position", alignTop: "oben", alignMiddle: "Mitte", alignBottom: "unten", size: "Größe", colour: "Farbe",
     icon: "Icon", iconState: "Zustand {0}", choose: "Wählen …", remove: "Entfernen", openFolder: "Ordner öffnen", targetPage: "Öffnet Seite",
@@ -56,7 +18,7 @@ export const T: Record<"en" | "de", Record<string, string>> = {
     deletePage: "Seite löschen …", deletePageAsk: "Diese Seite und die Ordnertasten, die sie öffnen, löschen?", delete: "Löschen",
     undo: "Rückgängig", redo: "Wiederholen", saving: "Speichert …", saved: "Gespeichert ✓", emptyKey: "Leere Taste",
     changedElsewhere: "profile.json wurde anderswo geändert – der neue Inhalt wird angezeigt.",
-    gridHint: "Ziehen verschiebt oder tauscht (Strg: kopieren). Doppelklick öffnet einen Ordner. Entf löscht, Strg+C / V kopiert, Strg+Z macht rückgängig.",
+    gridHint: "Ziehen verschiebt (Strg: kopiert) · Doppelklick öffnet Ordner · Entf löscht · Strg+C, V, Z, S",
     title: "Einrichtung", intro: "Alles, was deckd braucht, von oben nach unten. OBS, Discord und Twitch erscheinen nur, wenn dein Ulanzi-Profil solche Tasten hat.",
     progress: "Bereit", progressOf: "{0} von {1}", again: "Erneut anmelden", recommended: "empfohlen", optional: "optional", copy: "Kopieren", copied: "Kopiert",
     ulanzi: "Ulanzi Studio", ulanziHelp: "Ulanzi Studio installieren, Tasten dort einrichten, dann beenden (auch im Infobereich).",
@@ -85,12 +47,9 @@ export const T: Record<"en" | "de", Record<string, string>> = {
     done: "Fertig", doneHint: "Speichert alles und startet deckd neu.", doneOk: "Gespeichert. deckd startet neu.",
     expired: "Diese Seite ist abgelaufen – über „Einrichten …“ am deckd-Symbol im Infobereich neu öffnen.",
     problem: "Problem: {0}",
-  },
 };
-const L = (navigator.language || "en").toLowerCase().startsWith("de") ? T.de : T.en;
-export const lang: "en" | "de" = L === T.de ? "de" : "en";
 
 /** The text for `key`, with {0}, {1} ... replaced. */
 export function t(key: string, ...args: unknown[]): string {
-  return (L[key] || key).replace(/\{(\d)\}/g, (_, i) => String(args[+i]));
+  return (T[key] || key).replace(/\{(\d)\}/g, (_, i) => String(args[+i]));
 }

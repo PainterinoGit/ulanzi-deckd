@@ -12,7 +12,7 @@ async function settle() {
   await vi.advanceTimersByTimeAsync(0);
   await tick();
 }
-const label = (en: string) => ({ en, de: en });
+const label = (text: string) => text;
 const field = (key: string, type: string, extra = {}) => ({ key, label: label(key), type, ...extra });
 
 const catalog = [
@@ -49,9 +49,14 @@ async function open(slot: string) {
   await settle();
 }
 const main = (p: ReturnType<typeof profileFile>, slot: string) => p.file.doc.pages.main.keys[slot];
+async function save() {
+  await fireEvent.click($("#save"));
+  await settle();
+}
 async function put(sel: string, value: string) {
   await fireEvent.change($(sel), { target: { value } });
   await settle();
+  await save();
 }
 
 beforeEach(() => {
@@ -100,11 +105,13 @@ describe("key settings", () => {
     expect(main(p, "2_0").param.step).toBe(-5);
     await fireEvent.click($("#browse-Path"));
     await settle();
+    await save();
     expect(main(p, "2_0").param.Path).toBe("C:\\tool.exe");
     await put("#f-Hotkey", "Win+Shift+S");
     await fireEvent.click($("#record-Hotkey"));
     await fireEvent.keyDown($("#record-Hotkey"), { code: "F5", ctrlKey: true });
     await settle();
+    await save();
     expect(main(p, "2_0").param.Hotkey).toBe("Ctrl+F5");
   });
 
@@ -141,6 +148,7 @@ describe("key settings", () => {
     await fireEvent.click($(`[data-pack-icon="one.png"]`));
     await settle();
     expect(s.posts("/api/editor/icon")[0].body).toEqual({ pack: "Pack", id: "one.png" });
+    await save();
     expect(main(p, "2_0").icons).toEqual(["", "icons/0123456789abcdef.png"]);
   });
 
@@ -149,6 +157,7 @@ describe("key settings", () => {
     await open("2_2");
     await fireEvent.click($(`[data-action="com.ulanzi.ulanzideck.system.open"]`));
     await settle();
+    await save();
     expect(main(p, "2_2").action).toBe("com.ulanzi.ulanzideck.system.open");
   });
 });
@@ -177,6 +186,7 @@ describe("answers that arrive late", () => {
     await settle();
     release();
     await settle();
+    await save();
     expect(main(p, "1_0").param.Path).toBe("C:\late.exe");
     expect(main(p, "2_0").param.Path).toBeUndefined();
 
@@ -187,6 +197,7 @@ describe("answers that arrive late", () => {
     await settle();
     release();
     await settle();
+    await save();
     expect(main(p, "2_0").icons).toEqual(["", "icons/0123456789abcdef.png"]);
     expect(main(p, "1_0").icons).toEqual([]);
   });
@@ -204,35 +215,37 @@ describe("small things", () => {
     expect($<HTMLInputElement>("#s-size").value).toBe("12");
     await fireEvent.click($("#s-show"));
     await settle();
+    await save();
     expect(main(p, "1_0").font).toEqual({ Align: "top", Size: 12, ShowTitle: false, Color: 255 });
   });
 
-  it("runs the test press even right after typing, once the change is saved", async () => {
-    let release = () => {};
-    const { p, s } = setup(undefined, { "POST /api/editor/press": { ok: true } });
-    const put = p.routes["PUT /api/editor/profile"];
-    s.routes["PUT /api/editor/profile"] = (c: any) => new Promise((r) => (release = () => r(put(c))));
+  it("asks to save before a test press, which runs the saved key", async () => {
+    const { s } = setup(undefined, { "POST /api/editor/press": { ok: true } });
     await open("1_0");
-    await put_title("new");
-    expect($<HTMLButtonElement>("#s-test").disabled).toBe(false);
-    await fireEvent.click($("#s-test"));
+    await fireEvent.change($("#s-title"), { target: { value: "new" } });
     await settle();
-    expect(s.posts("/api/editor/press")).toHaveLength(0);
-    release();
+    expect($<HTMLButtonElement>("#s-test").disabled).toBe(true);
+    expect($(".settings").textContent).toContain("Erst speichern");
+    await save();
+    await fireEvent.click($("#s-test"));
     await settle();
     expect(s.posts("/api/editor/press")).toHaveLength(1);
   });
 
-  it("says why an action does not go onto a used key, by click and by drop", async () => {
+  it("offers actions on an empty key only, and refuses a drop onto a used one", async () => {
     const { p } = setup();
     await open("1_0");
-    await fireEvent.click($(`[data-action="com.ulanzi.ulanzideck.page.folder"]`));
-    await settle();
-    expect($(".deck .hint[role=status]").textContent).toContain("empty key");
+    expect(document.querySelector(".actions")).toBeNull();
     await fireEvent.drop($(`[data-slot="2_0"]`), { dataTransfer: { getData: () => "action:com.ulanzi.ulanzideck.system.open" } });
     await settle();
-    expect(main(p, "2_0").action).toBe("test.all");
-    expect(main(p, "1_0").title).toBe("Pad");
+    expect($(".deck .refused").textContent).toContain("leere Taste");
+    expect($<HTMLButtonElement>("#save").disabled).toBe(true);
+    await fireEvent.click($(`[data-slot="2_2"]`));
+    await settle();
+    await fireEvent.input($("#action-search"), { target: { value: "gibtsnicht" } });
+    await settle();
+    expect($(".actions").textContent).toContain("Keine Aktion");
+    expect(p.file.doc.pages.main.keys["2_2"]).toBeUndefined();
   });
 
   it("fetches a big pack in small pieces", async () => {
@@ -246,4 +259,3 @@ describe("small things", () => {
     expect(Math.max(...asked.map((c) => c.body.ids.length))).toBeLessThanOrEqual(24);
   });
 });
-const put_title = (v: string) => put("#s-title", v);

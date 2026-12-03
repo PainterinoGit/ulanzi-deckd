@@ -34,9 +34,9 @@ describe("document operations", () => {
   });
 
   it("makes a new key from the catalogue", () => {
-    const d = addKey(sample(), "main", "2_2", action("com.ulanzi.ulanzideck.system.open", { Path: "" }, 1), "de");
+    const d = addKey(sample(), "main", "2_2", action("com.ulanzi.ulanzideck.system.open", { Path: "" }, 1));
     const k = d.pages.main.keys["2_2"];
-    expect(k).toMatchObject({ action: "com.ulanzi.ulanzideck.system.open", param: { Path: "" }, title: "Name de", icons: [] });
+    expect(k).toMatchObject({ action: "com.ulanzi.ulanzideck.system.open", param: { Path: "" }, title: "Name", icons: [] });
     expect(k.font).toEqual(d.font);
     expect(k.font).not.toBe(d.font);
   });

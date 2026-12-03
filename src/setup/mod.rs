@@ -197,13 +197,13 @@ mod tests {
     #[test]
     fn page_has_bug_report_button() {
         assert!(PAGE.contains("/api/bugreport"));
-        assert!(PAGE.contains("Create bug report") && PAGE.contains("Fehlerbericht erstellen"));
+        assert!(PAGE.contains("Fehlerbericht erstellen"));
     }
 
     #[test]
     fn page_has_log_switch() {
         assert!(PAGE.contains("/api/log"));
-        assert!(PAGE.contains("Detailed logging") && PAGE.contains("Ausführliches Log"));
+        assert!(PAGE.contains("Ausführliches Log"));
     }
 
     #[test]
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn page_has_import() {
-        for s in ["/api/profile/import", "Take over profile", "Profil übernehmen", "profile_source", "profileGone"] {
+        for s in ["/api/profile/import", "Profil übernehmen", "profile_source", "profileGone"] {
             assert!(PAGE.contains(s), "missing {s}");
         }
         assert!(!PAGE.contains("confirm("), "no blocking browser dialog");
@@ -308,9 +308,12 @@ mod tests {
     }
 
     #[test]
-    fn page_has_both_languages() {
-        for s in ["Log in", "Anmelden", "Start with Windows", "Mit Windows starten", "Done", "Fertig"] {
-            assert!(PAGE.contains(s), "missing {s}");
+    fn page_is_german_only() {
+        for text in ["Anmelden", "Mit Windows starten", "Fertig", "Speichern", "Verwerfen"] {
+            assert!(PAGE.contains(text), "missing {text}");
+        }
+        for english in ["Start with Windows", "Take over profile", "Log in again"] {
+            assert!(!PAGE.contains(english), "{english} left over");
         }
     }
 

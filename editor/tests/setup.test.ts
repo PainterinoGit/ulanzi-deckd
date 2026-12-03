@@ -75,7 +75,7 @@ describe("setup", () => {
     await settle(2000);
     expect($("#banner")).toBeNull();
     await settle(2000);
-    expect($("#banner").textContent).toContain("expired");
+    expect($("#banner").textContent).toContain("abgelaufen");
     expect($<HTMLButtonElement>("#done").disabled).toBe(true);
   });
 
@@ -85,14 +85,14 @@ describe("setup", () => {
       "POST /api/profile/import": { pages: 7, keys: 40, icons: 12, missing: [], backup: true },
     });
     await open();
-    expect($("#import-go").textContent).toContain("Take over again");
+    expect($("#import-go").textContent).toContain("Erneut übernehmen");
     await fireEvent.click($("#import-go"));
     await settle();
     expect(s.posts("/api/profile/import")).toHaveLength(0);
     await fireEvent.click($("#import-yes"));
     await settle();
     expect(s.posts("/api/profile/import")[0].body).toEqual({ replace: true });
-    expect($("#import-st").textContent).toContain("Taken over: 7 pages, 40 keys, 12 icons.");
+    expect($("#import-st").textContent).toContain("Übernommen: 7 Seiten, 40 Tasten, 12 Icons.");
   });
 
   it("sends clock folder, chosen devices and Twitch ID with Done", async () => {
@@ -111,7 +111,7 @@ describe("setup", () => {
     await fireEvent.click($("#done"));
     await settle();
     expect(s.posts("/api/done")[0].body).toEqual({ clock_folder: "System", discord_output_devices: ["Headphones"], twitch_client_id: "abc" });
-    expect($("#done-st").textContent).toContain("Saved.");
+    expect($("#done-st").textContent).toContain("Gespeichert.");
   });
 });
 

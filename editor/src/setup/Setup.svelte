@@ -14,7 +14,8 @@
   let s = $state<any>(null);
   let autostart = $state(false), autostartBusy = false;
   let detailed = $state(false), detailedBusy = false;
-  let { drafts }: { drafts: Drafts } = $props();
+  // `unsaved`: changes in the keys view would be lost by the restart that "Done" brings.
+  let { drafts, unsaved = false }: { drafts: Drafts; unsaved?: boolean } = $props();
   let clocks = $state<string[]>([]);
   let secret = $state("");
   // Already connected: the instructions fold away behind "Log in again" (opened stays open).
@@ -169,6 +170,10 @@
     refresh();
   }
   async function done() {
+    if (unsaved) {
+      doneSt = line("bad", t("saveFirstDone"));
+      return;
+    }
     busy.done = true;
     const body: Record<string, unknown> = { clock_folder: drafts.clock };
     if (drafts.devices.length) body.discord_output_devices = drafts.devices.filter((d) => d.selected).map((d) => d.name);

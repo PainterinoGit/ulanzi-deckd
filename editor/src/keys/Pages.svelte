@@ -1,6 +1,7 @@
 <script lang="ts">
   import { addFolder, deletePage, pageTree, renamePage, SLOTS } from "../lib/doc";
   import { t } from "../lib/i18n";
+  import Icon from "../lib/Icon.svelte";
   import type { Store } from "../lib/store.svelte";
 
   let { store }: { store: Store } = $props();
@@ -25,27 +26,31 @@
   }
 </script>
 
-<nav class="pages" aria-label={t("pages")}>
-  <h2>{t("pages")}</h2>
+<nav class="pages panel" aria-label={t("pages")}>
+  <div class="head">
+    <h2>{t("pages")}</h2>
+    <button type="button" class="secondary icon" id="page-add" disabled={!free} aria-label={t("addPage")} title={free ? t("addPage") : t("pageFull")} onclick={add}><Icon name="plus" /></button>
+  </div>
   <ul>
     {#each tree as p (p.id)}
       <li style:padding-left="{p.depth * 14}px">
-        <button type="button" class="page" class:selected={p.id === store.page} aria-current={p.id === store.page} data-page={p.id}
+        <button type="button" class="item" class:selected={p.id === store.page} aria-current={p.id === store.page} data-page={p.id}
           onclick={() => store.open(p.id)}>{doc.pages[p.id].name || p.id.slice(0, 8)}</button>
       </li>
     {/each}
   </ul>
-  <button type="button" class="secondary" id="page-add" disabled={!free} onclick={add}>{t("addPage")}</button>
-  <div class="field">
-    <label for="page-name">{t("pageName")}</label>
-    <input type="text" id="page-name" value={doc.pages[store.page]?.name ?? ""} onchange={(e) => store.change(renamePage(doc, store.page, e.currentTarget.value))} />
-  </div>
-  {#if store.page !== doc.start_page}
-    {#if asking}
-      <p class="hint">{t("deletePageAsk")}</p>
-      <div class="row"><button type="button" id="page-delete-yes" onclick={remove}>{t("delete")}</button><button type="button" class="secondary" onclick={() => (asking = false)}>{t("importNo")}</button></div>
-    {:else}
-      <button type="button" class="secondary" id="page-delete" onclick={() => (asking = true)}>{t("deletePage")}</button>
+  <div class="foot">
+    <div class="field">
+      <label for="page-name">{t("pageName")}</label>
+      <input type="text" id="page-name" value={doc.pages[store.page]?.name ?? ""} onchange={(e) => store.change(renamePage(doc, store.page, e.currentTarget.value))} />
+    </div>
+    {#if store.page !== doc.start_page}
+      {#if asking}
+        <p class="hint">{t("deletePageAsk")}</p>
+        <div class="row"><button type="button" class="danger" id="page-delete-yes" onclick={remove}>{t("delete")}</button><button type="button" class="secondary" onclick={() => (asking = false)}>{t("importNo")}</button></div>
+      {:else}
+        <button type="button" class="secondary wide" id="page-delete" onclick={() => (asking = true)}><Icon name="trash" />{t("deletePage")}</button>
+      {/if}
     {/if}
-  {/if}
+  </div>
 </nav>

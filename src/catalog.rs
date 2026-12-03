@@ -1,27 +1,21 @@
 //! Every action deckd can run, described as data: the editor draws its settings form from this.
-//! Plugins (later) add entries of the same shape.
+//! Plugins (later) add entries of the same shape. Texts are German, like the whole window.
 
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, Copy, Serialize)]
-pub struct Text {
-    pub en: &'static str,
-    pub de: &'static str,
-}
-
 #[derive(Debug, Serialize)]
 pub struct Opt {
     pub value: &'static str,
-    pub label: Text,
+    pub label: &'static str,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Field {
     /// Name in the key's `param`.
     pub key: &'static str,
-    pub label: Text,
+    pub label: &'static str,
     /// text, url, program, sound, hotkey, choice, list or number: how the editor asks for it.
     #[serde(rename = "type")]
     pub kind: &'static str,
@@ -36,10 +30,16 @@ pub struct Field {
 }
 
 #[derive(Debug, Serialize)]
+pub struct Drawn {
+    pub icon: String,
+    pub title: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Action {
     pub id: &'static str,
     pub group: &'static str,
-    pub name: Text,
+    pub name: &'static str,
     /// Icons per key: one per state (mute off/on ...).
     pub states: u8,
     pub fields: Vec<Field>,
@@ -49,27 +49,26 @@ pub struct Action {
     pub example: Value,
     /// Shows a live value and does nothing on press.
     pub display: bool,
+    /// For keys deckd draws itself (their stored icon is never shown): what the deck shows, for the editor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<Drawn>,
 }
 
-fn t(en: &'static str, de: &'static str) -> Text {
-    Text { en, de }
+fn field(key: &'static str, label: &'static str, kind: &'static str) -> Field {
+    Field { key, label, kind, options: vec![], list: None, also: Value::Null }
 }
 
-fn field(key: &'static str, en: &'static str, de: &'static str, kind: &'static str) -> Field {
-    Field { key, label: t(en, de), kind, options: vec![], list: None, also: Value::Null }
+fn choice(key: &'static str, label: &'static str, options: &[(&'static str, &'static str)]) -> Field {
+    let options = options.iter().map(|&(value, label)| Opt { value, label }).collect();
+    Field { options, ..field(key, label, "choice") }
 }
 
-fn choice(key: &'static str, en: &'static str, de: &'static str, options: &[(&'static str, &'static str, &'static str)]) -> Field {
-    let options = options.iter().map(|&(value, en, de)| Opt { value, label: t(en, de) }).collect();
-    Field { options, ..field(key, en, de, "choice") }
+fn list(key: &'static str, label: &'static str, list: &'static str, also: Value) -> Field {
+    Field { list: Some(list), also, ..field(key, label, "list") }
 }
 
-fn list(key: &'static str, en: &'static str, de: &'static str, list: &'static str, also: Value) -> Field {
-    Field { list: Some(list), also, ..field(key, en, de, "list") }
-}
-
-fn action(id: &'static str, group: &'static str, en: &'static str, de: &'static str) -> Action {
-    Action { id, group, name: t(en, de), states: 1, fields: vec![], defaults: json!({}), example: json!({}), display: false }
+fn action(id: &'static str, group: &'static str, name: &'static str) -> Action {
+    Action { id, group, name, states: 1, fields: vec![], defaults: json!({}), example: json!({}), display: false, drawn: None }
 }
 
 impl Action {
@@ -88,106 +87,124 @@ pub fn catalog() -> &'static [Action] {
     ALL.get_or_init(build)
 }
 
+/// The key as the deck draws it, with sample values (sound on, 42 %).
+fn drawn(id: &str) -> Option<Drawn> {
+    use base64::Engine;
+    let font = Value::Null;
+    let view = if id.ends_with("sysmon.mute") {
+        crate::live::mute_view(false, &font)
+    } else if id.ends_with("obsstudio.audiomixer") {
+        crate::live::mic_view(false, &font)
+    } else {
+        let metric = id.strip_prefix("com.ulanzi.ulanzistudio.sysmon.")?;
+        crate::sysmon::view::metric_info(metric)?;
+        crate::sysmon::view::metric_view(metric, Some(42.0), &[18.0, 25.0, 31.0, 22.0, 42.0], Some(16.0), &font)
+    };
+    let (_, svg) = view.icon?;
+    Some(Drawn { icon: format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)), title: view.text })
+}
+
 fn build() -> Vec<Action> {
-    let path = |kind, en, de, example: &str| (vec![field("Path", en, de, kind)], json!({"Path": ""}), json!({"Path": example}));
+    let path = |kind, label, example: &str| (vec![field("Path", label, kind)], json!({"Path": ""}), json!({"Path": example}));
     let with = |a: Action, (f, d, e): (Vec<Field>, Value, Value)| a.with(f, d, e);
     let mut v = vec![
-        action("com.ulanzi.ulanzideck.page.folder", "pages", "Folder", "Ordner")
-            .with(vec![], json!({}), json!({"ProfileUUID": "p"})),
-        action("com.ulanzi.ulanzideck.page.back", "pages", "Back", "Zurück"),
-        with(action("com.ulanzi.ulanzideck.system.open", "system", "Open program or file", "Programm oder Datei öffnen"),
-            path("program", "Program or file", "Programm oder Datei", "notepad")),
-        action("com.ulanzi.ulanzideck.system.website", "system", "Open website", "Webseite öffnen")
-            .with(vec![field("Url", "Address", "Adresse", "url")], json!({"Url": ""}), json!({"Url": "https://example.org"})),
-        action("com.ulanzi.ulanzideck.system.hotkey", "system", "Hotkey", "Tastenkombination")
-            .with(vec![field("Hotkey", "Keys", "Tasten", "hotkey")], json!({"Hotkey": ""}), json!({"Hotkey": "Win+Shift+S"})),
-        action("com.ulanzi.ulanzideck.system.multimedia", "system", "Media key", "Medientaste").with(
-            vec![choice("Hotkey", "Function", "Funktion", &[
-                ("Play_Pause", "Play / pause", "Wiedergabe / Pause"),
-                ("Next_Track", "Next track", "Nächster Titel"),
-                ("Prev_Track", "Previous track", "Voriger Titel"),
-                ("Volumn_Up", "Louder", "Lauter"),
-                ("Volumn_Down", "Quieter", "Leiser"),
-                ("Volumn_Mute", "Mute", "Stumm"),
+        action("com.ulanzi.ulanzideck.page.folder", "pages", "Ordner").with(vec![], json!({}), json!({"ProfileUUID": "p"})),
+        action("com.ulanzi.ulanzideck.page.back", "pages", "Zurück"),
+        with(action("com.ulanzi.ulanzideck.system.open", "system", "Programm oder Datei öffnen"),
+            path("program", "Programm oder Datei", "notepad")),
+        action("com.ulanzi.ulanzideck.system.website", "system", "Webseite öffnen")
+            .with(vec![field("Url", "Adresse", "url")], json!({"Url": ""}), json!({"Url": "https://example.org"})),
+        action("com.ulanzi.ulanzideck.system.hotkey", "system", "Tastenkombination")
+            .with(vec![field("Hotkey", "Tasten", "hotkey")], json!({"Hotkey": ""}), json!({"Hotkey": "Win+Shift+S"})),
+        action("com.ulanzi.ulanzideck.system.multimedia", "system", "Medientaste").with(
+            vec![choice("Hotkey", "Funktion", &[
+                ("Play_Pause", "Wiedergabe / Pause"),
+                ("Next_Track", "Nächster Titel"),
+                ("Prev_Track", "Voriger Titel"),
+                ("Volumn_Up", "Lauter"),
+                ("Volumn_Down", "Leiser"),
+                ("Volumn_Mute", "Stumm"),
             ])],
             json!({"Hotkey": "Play_Pause"}),
             json!({"Hotkey": "Play_Pause"}),
         ),
-        with(action("com.ulanzi.ulanzideck.sound.play", "sound", "Play sound", "Sound abspielen"),
-            path("sound", "Sound file", "Sounddatei", "x.mp3")),
-        action("com.ulanzi.ulanzideck.sound.stop", "sound", "Stop sounds", "Sounds stoppen"),
-        action("com.ulanzi.ulanzistudio.audioswitcher.switchaudio", "audio", "Switch audio output", "Audioausgang wechseln").with(
-            vec![list("primaryDeviceId", "Output", "Ausgang", "audio.outputs", json!({"primaryDeviceName": "label"}))],
+        with(action("com.ulanzi.ulanzideck.sound.play", "sound", "Sound abspielen"), path("sound", "Sounddatei", "x.mp3")),
+        action("com.ulanzi.ulanzideck.sound.stop", "sound", "Sounds stoppen"),
+        action("com.ulanzi.ulanzistudio.audioswitcher.switchaudio", "audio", "Audioausgang wechseln").with(
+            vec![list("primaryDeviceId", "Ausgang", "audio.outputs", json!({"primaryDeviceName": "label"}))],
             json!({"deviceAType": "", "deviceBType": "", "deviceType": "headphones", "flow": "render", "mode": "set",
                    "primaryDeviceId": "", "primaryDeviceName": ""}),
             json!({"primaryDeviceId": "{0.0.0.00000000}.{x}"}),
         ),
-        action("com.ulanzi.ulanzistudio.sysmon.mute", "audio", "Mute sound", "Ton stumm"),
-        action("com.ulanzi.ulanzideck.obsstudio.scene", "obs", "Scene", "Szene").with(
+        action("com.ulanzi.ulanzistudio.sysmon.mute", "audio", "Ton stumm"),
+        action("com.ulanzi.ulanzideck.obsstudio.scene", "obs", "Szene").with(
             vec![
-                list("name", "Scene", "Szene", "obs.scenes", Value::Null),
-                choice("target", "In studio mode", "Im Studiomodus", &[("program", "Program", "Programm"), ("preview", "Preview", "Vorschau")]),
+                list("name", "Szene", "obs.scenes", Value::Null),
+                choice("target", "Im Studiomodus", &[("program", "Programm"), ("preview", "Vorschau")]),
             ],
             json!({"name": "", "target": "preview"}),
             json!({"name": "Intro", "target": "preview"}),
         ),
-        action("com.ulanzi.ulanzideck.obsstudio.stream", "obs", "Start / stop stream", "Stream starten / stoppen").states(2),
-        action("com.ulanzi.ulanzideck.obsstudio.record", "obs", "Start / stop recording", "Aufnahme starten / stoppen").states(2),
-        action("com.ulanzi.ulanzideck.obsstudio.recordpause", "obs", "Pause recording", "Aufnahme pausieren").states(2),
-        action("com.ulanzi.ulanzideck.obsstudio.replaybuffersave", "obs", "Save replay (clip)", "Replay speichern (Clip)").states(2),
-        action("com.ulanzi.ulanzideck.obsstudio.addchapter", "obs", "Add chapter", "Kapitel setzen"),
-        action("com.ulanzi.ulanzideck.obsstudio.audiomixer", "obs", "Mute source", "Quelle stumm").with(
-            vec![list("sourceuuid", "Source", "Quelle", "obs.inputs", json!({"sourcename": "label"}))],
+        action("com.ulanzi.ulanzideck.obsstudio.stream", "obs", "Stream starten / stoppen").states(2),
+        action("com.ulanzi.ulanzideck.obsstudio.record", "obs", "Aufnahme starten / stoppen").states(2),
+        action("com.ulanzi.ulanzideck.obsstudio.recordpause", "obs", "Aufnahme pausieren").states(2),
+        action("com.ulanzi.ulanzideck.obsstudio.replaybuffersave", "obs", "Replay speichern (Clip)").states(2),
+        action("com.ulanzi.ulanzideck.obsstudio.addchapter", "obs", "Kapitel setzen"),
+        action("com.ulanzi.ulanzideck.obsstudio.audiomixer", "obs", "Quelle stumm").with(
+            vec![list("sourceuuid", "Quelle", "obs.inputs", json!({"sourcename": "label"}))],
             json!({"mode": 0, "type": 2, "step": 2, "volume": 0, "sourcename": "", "sourceuuid": ""}),
             json!({"type": 2, "sourcename": "Mic", "sourceuuid": "u"}),
         ),
     ];
-    for (id, en, de, states) in [
-        ("com.buzs.ulanzideck.discord.mute", "Mute microphone", "Mikrofon stumm", 2),
-        ("com.buzs.ulanzideck.discord.deafen", "Deafen", "Taub schalten", 2),
-        ("com.buzs.ulanzideck.discord.pushtotalk", "Push to talk", "Push-to-Talk", 2),
-        ("com.buzs.ulanzideck.discord.togglepushtotalk", "Voice activity / push to talk", "Sprachaktivierung / Push-to-Talk", 2),
-        ("com.buzs.ulanzideck.discord.togglevideo", "Camera", "Kamera", 2),
-        ("com.buzs.ulanzideck.discord.togglescreenshare", "Screen share", "Bildschirm teilen", 2),
-        ("com.buzs.ulanzideck.discord.notification", "Open last mention", "Letzte Erwähnung öffnen", 2),
+    for (id, name, states) in [
+        ("com.buzs.ulanzideck.discord.mute", "Mikrofon stumm", 2),
+        ("com.buzs.ulanzideck.discord.deafen", "Taub schalten", 2),
+        ("com.buzs.ulanzideck.discord.pushtotalk", "Push-to-Talk", 2),
+        ("com.buzs.ulanzideck.discord.togglepushtotalk", "Sprachaktivierung / Push-to-Talk", 2),
+        ("com.buzs.ulanzideck.discord.togglevideo", "Kamera", 2),
+        ("com.buzs.ulanzideck.discord.togglescreenshare", "Bildschirm teilen", 2),
+        ("com.buzs.ulanzideck.discord.notification", "Letzte Erwähnung öffnen", 2),
     ] {
-        v.push(action(id, "discord", en, de).states(states));
+        v.push(action(id, "discord", name).states(states));
     }
-    v.push(action("com.buzs.ulanzideck.discord.volumecontrol", "discord", "Volume", "Lautstärke").with(
+    v.push(action("com.buzs.ulanzideck.discord.volumecontrol", "discord", "Lautstärke").with(
         vec![
-            choice("device", "Which", "Was", &[("output", "Output", "Ausgabe"), ("input", "Input", "Eingabe")]),
-            choice("mode", "Mode", "Art", &[("adjust", "Change by a step", "Schrittweise ändern"), ("set", "Set to a value", "Festen Wert setzen")]),
-            field("volumeRangeAdjust", "Step (negative = quieter)", "Schritt (negativ = leiser)", "number"),
-            field("volumeRangeSet", "Value", "Wert", "number"),
+            choice("device", "Was", &[("output", "Ausgabe"), ("input", "Eingabe")]),
+            choice("mode", "Art", &[("adjust", "Schrittweise ändern"), ("set", "Festen Wert setzen")]),
+            field("volumeRangeAdjust", "Schritt (negativ = leiser)", "number"),
+            field("volumeRangeSet", "Wert", "number"),
         ],
         // Without "mode" the key steps through fixed values, as an Ulanzi key that was never set up.
         json!({"device": "output"}),
         json!({"device": "output", "mode": "adjust", "volumeRangeAdjust": 5, "volumeRangeSet": 100}),
     ));
-    v.push(action("com.buzs.ulanzideck.discord.setaudiodevice", "discord", "Audio device", "Audiogerät").with(
+    v.push(action("com.buzs.ulanzideck.discord.setaudiodevice", "discord", "Audiogerät").with(
         vec![
-            choice("mode", "Change", "Wechseln", &[("both", "Input and output", "Eingabe und Ausgabe"), ("output", "Output", "Ausgabe"), ("input", "Input", "Eingabe")]),
-            list("outputDeviceId", "Output", "Ausgabe", "discord.outputs", Value::Null),
-            list("inputDeviceId", "Input", "Eingabe", "discord.inputs", Value::Null),
+            choice("mode", "Wechseln", &[("both", "Eingabe und Ausgabe"), ("output", "Ausgabe"), ("input", "Eingabe")]),
+            list("outputDeviceId", "Ausgabe", "discord.outputs", Value::Null),
+            list("inputDeviceId", "Eingabe", "discord.inputs", Value::Null),
         ],
         json!({"mode": "output", "outputDeviceId": "", "inputDeviceId": ""}),
         json!({"mode": "both", "outputDeviceId": "o", "inputDeviceId": "i"}),
     ));
-    v.push(action("com.buzs.ulanzideck.discord.serverstats", "discord", "Server voice count", "Leute im Sprachkanal").with(
-        vec![field("guildId", "Server ID (empty = your current one)", "Server-ID (leer = aktueller)", "text")],
+    v.push(action("com.buzs.ulanzideck.discord.serverstats", "discord", "Leute im Sprachkanal").with(
+        vec![field("guildId", "Server-ID (leer = aktueller)", "text")],
         json!({"guildId": ""}),
         json!({"guildId": ""}),
     ));
-    for (id, en, de) in [
-        ("com.ulanzi.ulanzistudio.sysmon.cpu", "CPU load", "CPU-Last"),
-        ("com.ulanzi.ulanzistudio.sysmon.ram", "RAM", "Arbeitsspeicher"),
-        ("com.ulanzi.ulanzistudio.sysmon.gpu", "GPU load", "GPU-Last"),
-        ("com.ulanzi.ulanzistudio.sysmon.gputemp", "GPU temperature", "GPU-Temperatur"),
-        ("com.ulanzi.ulanzistudio.sysmon.vram", "Video memory", "Grafikspeicher"),
-        ("com.ulanzi.ulanzistudio.sysmon.netdown", "Download", "Download"),
-        ("com.ulanzi.ulanzistudio.sysmon.netup", "Upload", "Upload"),
+    for (id, name) in [
+        ("com.ulanzi.ulanzistudio.sysmon.cpu", "CPU-Last"),
+        ("com.ulanzi.ulanzistudio.sysmon.ram", "Arbeitsspeicher"),
+        ("com.ulanzi.ulanzistudio.sysmon.gpu", "GPU-Last"),
+        ("com.ulanzi.ulanzistudio.sysmon.gputemp", "GPU-Temperatur"),
+        ("com.ulanzi.ulanzistudio.sysmon.vram", "Grafikspeicher"),
+        ("com.ulanzi.ulanzistudio.sysmon.netdown", "Download"),
+        ("com.ulanzi.ulanzistudio.sysmon.netup", "Upload"),
     ] {
-        v.push(Action { display: true, ..action(id, "monitor", en, de) });
+        v.push(Action { display: true, ..action(id, "monitor", name) });
+    }
+    for a in &mut v {
+        a.drawn = drawn(a.id);
     }
     v
 }
@@ -241,11 +258,22 @@ mod tests {
     }
 
     #[test]
+    fn keys_deckd_draws_itself_have_a_preview() {
+        for a in catalog() {
+            let drawn = a.display || a.id.ends_with("sysmon.mute") || a.id.ends_with("obsstudio.audiomixer");
+            assert_eq!(a.drawn.is_some(), drawn, "{}", a.id);
+        }
+        let mute = catalog().iter().find(|a| a.id.ends_with("sysmon.mute")).unwrap().drawn.as_ref().unwrap();
+        assert_eq!(mute.title, "AN", "as on the deck while the sound is on");
+        assert!(mute.icon.starts_with("data:image/svg+xml;base64,"));
+    }
+
+    #[test]
     fn fields_are_complete() {
         let mut ids = std::collections::HashSet::new();
         for a in catalog() {
             assert!(ids.insert(a.id), "{} twice", a.id);
-            assert!(!a.name.en.is_empty() && !a.name.de.is_empty() && a.states >= 1, "{}", a.id);
+            assert!(!a.name.is_empty() && a.states >= 1, "{}", a.id);
             for f in &a.fields {
                 assert!(a.example.get(f.key).is_some(), "{}: no example for {}", a.id, f.key);
                 assert_eq!(f.kind == "choice", !f.options.is_empty(), "{} {}", a.id, f.key);
