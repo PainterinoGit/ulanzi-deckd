@@ -11,6 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 pub enum TrayCmd {
     OpenSetup,
     OpenUlanzi,
+    TakeOverProfile,
     OpenLog,
     ToggleDetailedLog,
     BugReport,
@@ -25,6 +26,7 @@ pub fn menu_items(s: &Status, autostart_on: bool, detailed: bool) -> Vec<(Option
         (None, "-".into(), false),
         (Some(TrayCmd::OpenSetup), "Set up …".into(), false),
         (Some(TrayCmd::OpenUlanzi), "Open Ulanzi Studio (edit keys)".into(), false),
+        (Some(TrayCmd::TakeOverProfile), "Take over Ulanzi profile …".into(), false),
         (Some(TrayCmd::OpenLog), "Open log".into(), false),
         (Some(TrayCmd::ToggleDetailedLog), "Detailed logging (until restart)".into(), detailed),
         (Some(TrayCmd::BugReport), "Create bug report …".into(), false),
@@ -256,6 +258,26 @@ pub fn hwnd() -> HWND {
     HWND_TRAY.load(Ordering::SeqCst)
 }
 
+/// Held while something runs that must not run twice; released on drop.
+pub struct Claim(&'static std::sync::atomic::AtomicBool);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+pub fn claim(busy: &'static std::sync::atomic::AtomicBool) -> Option<Claim> {
+    (!busy.swap(true, Ordering::SeqCst)).then(|| Claim(busy))
+}
+
+/// Yes/No question; blocks the calling thread, so not for the deck loop.
+pub fn ask(title: &str, text: &str) -> bool {
+    let (title, text) = (wide(title), wide(text));
+    let flags = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST;
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags) == IDYES }
+}
+
 /// Removes the icon (before exit or restart); Windows does not do it for us.
 pub fn remove() {
     let hwnd = HWND_TRAY.load(Ordering::SeqCst);
@@ -300,6 +322,22 @@ mod tests {
         let m = menu_items(&Status::default(), false, false);
         let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::ToggleDetailedLog)).unwrap();
         assert_eq!(m[i + 1], (Some(TrayCmd::BugReport), "Create bug report …".to_string(), false));
+    }
+
+    #[test]
+    fn only_one_claim_at_a_time() {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let first = claim(&BUSY).expect("free");
+        assert!(claim(&BUSY).is_none(), "second click while the question is open");
+        drop(first);
+        assert!(claim(&BUSY).is_some());
+    }
+
+    #[test]
+    fn take_over_item() {
+        let m = menu_items(&Status::default(), false, false);
+        let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::OpenUlanzi)).unwrap();
+        assert_eq!(m[i + 1], (Some(TrayCmd::TakeOverProfile), "Take over Ulanzi profile …".to_string(), false));
     }
 
     #[test]

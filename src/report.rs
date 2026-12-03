@@ -1,5 +1,5 @@
 //! "Create bug report …": one zip with logs, status, a profile summary and deckd.toml, personal data replaced.
-use crate::profile::Profile;
+use crate::profile::{Profile, Source};
 use crate::status::{Part, Status};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -122,7 +122,16 @@ pub fn status_text(s: &Status) -> String {
         s.firmware.as_deref().unwrap_or("unknown"),
         s.ulanzi_running,
         // The profile name is the user's own text: only whether there is one.
-        if s.profile.is_some() { format!("yes, {} pages", s.pages) } else { "none".into() },
+        if s.profile.is_some() {
+            let from = match s.profile_source {
+                Some(Source::Own) => "deckd's own",
+                Some(Source::Ulanzi) => "from Ulanzi Studio",
+                None => "file gone",
+            };
+            format!("yes, {} pages, {from}", s.pages)
+        } else {
+            "none".into()
+        },
         part(&s.obs),
         part(&s.discord),
         part(&s.twitch),
@@ -168,7 +177,8 @@ fn read_shared(path: &Path) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&b).into_owned())
 }
 
-fn stamp() -> String {
+/// Local time as YYYYMMDD-HHMMSS, for file names.
+pub(crate) fn stamp() -> String {
     let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
     unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
@@ -294,8 +304,18 @@ mod tests {
     }
 
     #[test]
+    fn status_names_the_profile_source_in_words() {
+        let mut s = crate::status::Status { profile: Some("P".into()), pages: 3, profile_source: Some(crate::profile::Source::Own), ..Default::default() };
+        assert!(status_text(&s).contains("profile: yes, 3 pages, deckd's own\n"), "{}", status_text(&s));
+        s.profile_source = Some(crate::profile::Source::Ulanzi);
+        assert!(status_text(&s).contains("profile: yes, 3 pages, from Ulanzi Studio\n"), "{}", status_text(&s));
+        s.profile_source = None;
+        assert!(status_text(&s).contains("profile: yes, 3 pages, file gone\n"), "{}", status_text(&s));
+    }
+
+    #[test]
     fn profile_text_has_no_titles() {
-        let p = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        let p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
         let t = profile_text(Some(&p));
         assert!(t.contains("7 pages"), "{t}");
         assert!(t.contains("com.ulanzi.ulanzideck.page.folder"), "{t}");
