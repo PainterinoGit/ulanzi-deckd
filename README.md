@@ -56,7 +56,7 @@ If you own another Ulanzi deck and want to help, open an issue.
    - **Done**: deckd saves the settings and restarts.
 
 The tray icon shows whether the deck is connected; its menu has **Set up …** (the page again), **Open Ulanzi Studio**,
-**Open log**, **Start with Windows** and **Quit**. The log is `%LOCALAPPDATA%\deckd\deckd.log`.
+**Take over Ulanzi profile**, **Take over Ulanzi profile**, **Open log**, **Start with Windows** and **Quit**. The log is `%LOCALAPPDATA%\deckd\deckd.log`.
 
 ### Discord keys
 

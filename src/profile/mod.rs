@@ -30,6 +30,15 @@ pub fn load_current(deckd_dir: &Path, ulanzi_root: &Path) -> anyhow::Result<(Pro
     }
 }
 
+/// Tray notice for a profile that did not load; `running`: the deck still shows an earlier one.
+pub fn error_notice(error: &str, running: bool) -> String {
+    if running {
+        format!("Profile not loaded, deckd keeps the last good one: {error}")
+    } else {
+        format!("Profile not loaded, deckd waits until it is fixed: {error}")
+    }
+}
+
 /// Notices changes of one file by modification time and size; asked now and then, no watcher thread.
 pub struct Watch {
     file: PathBuf,
@@ -58,7 +67,6 @@ impl Watch {
 #[derive(Default)]
 pub struct Broken {
     untold: Option<String>,
-    errors: u32,
 }
 
 impl Broken {
@@ -67,19 +75,18 @@ impl Broken {
     pub fn look(&mut self, load: Option<Option<String>>) -> Option<String> {
         match load {
             Some(None) => {
-                *self = Broken::default();
+                self.untold = None;
                 None
             }
-            Some(Some(e)) => {
-                self.errors += 1;
-                if self.errors >= 2 {
-                    self.untold = None;
-                    return Some(e);
+            // The second error in a row is told; a first one waits for the next look.
+            Some(Some(e)) => match self.untold.take() {
+                Some(_) => Some(e),
+                None => {
+                    self.untold = Some(e);
+                    None
                 }
-                self.untold = Some(e);
-                None
-            }
-            None => self.untold.take().inspect(|_| self.errors += 1),
+            },
+            None => self.untold.take(),
         }
     }
 }
@@ -160,6 +167,16 @@ mod tests {
         assert_eq!(b.look(None), None);
         assert_eq!(b.look(bad()), None);
         assert_eq!(b.look(Some(Some("worse".into()))), Some("worse".into()), "second error in a row");
+        assert_eq!(b.look(Some(Some("next".into()))), None, "after a notice the next save may be halfway again");
+        assert_eq!(b.look(None), Some("next".into()));
+    }
+
+    #[test]
+    fn notice_text_says_what_the_deck_does() {
+        let kept = error_notice("line 3", true);
+        assert!(kept.contains("keeps") && kept.contains("line 3"), "{kept}");
+        let waiting = error_notice("line 3", false);
+        assert!(waiting.contains("waits") && !waiting.contains("keeps") && waiting.contains("line 3"), "{waiting}");
     }
 }
 

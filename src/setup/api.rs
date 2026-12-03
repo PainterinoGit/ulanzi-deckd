@@ -349,7 +349,7 @@ mod tests {
         let seen = calls.clone();
         api.import = Box::new(move |replace| {
             seen.lock().unwrap().push(replace);
-            Ok(crate::profile::own::ImportReport { pages: 7, keys: 40, icons: 2, missing: vec!["Main/0_0".into()], backup: None })
+            Ok(crate::profile::own::ImportReport { pages: 7, keys: 40, icons: 2, missing: vec!["Main/0_0".into()], backup: None, missing_ids: vec![] })
         });
         let (code, v) = json(api.handle("POST", "/api/profile/import", br#"{"replace":false}"#));
         assert_eq!(code, 200);

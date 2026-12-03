@@ -89,6 +89,8 @@ pub struct ImportReport {
     pub missing: Vec<String>,
     /// Where the previous deckd profile went.
     pub backup: Option<PathBuf>,
+    /// The same keys as "page id/slot": for the log, where page names (the user's text) do not belong.
+    pub missing_ids: Vec<String>,
 }
 
 impl ImportReport {
@@ -109,7 +111,7 @@ pub fn import(ulanzi_root: &Path, deckd_dir: &Path) -> anyhow::Result<ImportRepo
     let tmp = deckd_dir.join(format!("{DIR}.tmp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let done = build(&tmp, profile).and_then(|mut report| {
-        report.backup = swap_in(&tmp, deckd_dir)?;
+        report.backup = swap(&tmp, deckd_dir, &rename_patiently)?;
         Ok(report)
     });
     if done.is_err() {
@@ -119,7 +121,7 @@ pub fn import(ulanzi_root: &Path, deckd_dir: &Path) -> anyhow::Result<ImportRepo
     prune_backups(deckd_dir);
     tracing::info!("profile taken over: {} pages, {} keys, {} icons", report.pages, report.keys, report.icons);
     if !report.missing.is_empty() {
-        tracing::warn!("profile taken over without some icons: {}", report.missing.join(", "));
+        tracing::warn!("profile taken over without some icons: {}", report.missing_ids.join(", "));
     }
     Ok(report)
 }
@@ -128,8 +130,8 @@ fn build(dir: &Path, mut p: Profile) -> anyhow::Result<ImportReport> {
     let icon_dir = dir.join("icons");
     std::fs::create_dir_all(&icon_dir)?;
     let mut stored = std::collections::HashSet::new();
-    let mut missing = Vec::new();
-    for page in p.pages.values_mut() {
+    let (mut missing, mut missing_ids) = (Vec::new(), Vec::new());
+    for (id, page) in p.pages.iter_mut() {
         for (slot, key) in &mut page.keys {
             let mut lost = false;
             for icon in &mut key.icons {
@@ -148,15 +150,17 @@ fn build(dir: &Path, mut p: Profile) -> anyhow::Result<ImportReport> {
             }
             if lost {
                 missing.push(format!("{}/{slot}", page.name));
+                missing_ids.push(format!("{id}/{slot}"));
             }
         }
     }
     missing.sort();
+    missing_ids.sort();
     let date = &crate::report::stamp()[..8];
     save(dir, &p, &format!("Ulanzi Studio profile {:?}, taken over {}-{}-{}", p.name, &date[..4], &date[4..6], &date[6..]))?;
     // Never swap in something deckd itself cannot read.
     let keys = load(dir)?.pages.values().map(|pg| pg.keys.len()).sum();
-    Ok(ImportReport { pages: p.pages.len(), keys, icons: stored.len(), missing, backup: None })
+    Ok(ImportReport { pages: p.pages.len(), keys, icons: stored.len(), missing, backup: None, missing_ids })
 }
 
 fn hash16(bytes: &[u8]) -> String {
@@ -164,7 +168,23 @@ fn hash16(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-fn swap_in(tmp: &Path, deckd_dir: &Path) -> anyhow::Result<Option<PathBuf>> {
+/// A rename of a folder fails while anything holds a file in it open for a moment (a key redraw, a virus
+/// scanner on the freshly written icons), so it is tried for a second.
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    for _ in 0..10 {
+        match std::fs::rename(from, to) {
+            // 5 = access denied, 32 = sharing violation.
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            done => return done,
+        }
+    }
+    std::fs::rename(from, to)
+}
+
+type Rename<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+
+/// Moves the old profile to a backup and `tmp` into its place.
+fn swap(tmp: &Path, deckd_dir: &Path, rename: Rename) -> anyhow::Result<Option<PathBuf>> {
     let target = deckd_dir.join(DIR);
     let backup = target.exists().then(|| {
         let stamp = format!("{BACKUP}{}", crate::report::stamp());
@@ -176,11 +196,13 @@ fn swap_in(tmp: &Path, deckd_dir: &Path) -> anyhow::Result<Option<PathBuf>> {
         })
     });
     if let Some(b) = &backup {
-        std::fs::rename(&target, b).map_err(|e| anyhow::anyhow!("old profile not moved away ({e}); close programs that show {}", target.display()))?;
+        rename(&target, b).map_err(|e| anyhow::anyhow!("old profile not moved away ({e}); close programs that show {}", target.display()))?;
     }
-    if let Err(e) = std::fs::rename(tmp, &target) {
+    if let Err(e) = rename(tmp, &target) {
         if let Some(b) = &backup {
-            let _ = std::fs::rename(b, &target);
+            if let Err(back) = rename(b, &target) {
+                anyhow::bail!("new profile not moved into place ({e}) and the old one not moved back ({back}); it is in {} – rename that folder to {DIR}", b.display());
+            }
         }
         anyhow::bail!("new profile not moved into place: {e}");
     }
@@ -268,7 +290,7 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
         let mut keys = BTreeMap::new();
         for (slot, k) in page.keys {
             let Ok(key) = KeyId::parse(&slot) else {
-                tracing::warn!("profile.json: skipping key {slot:?} on page {:?}", page.name);
+                tracing::warn!("profile.json: skipping key {slot:?} on page {id}");
                 continue;
             };
             if key == SCREEN {
@@ -470,7 +492,7 @@ mod tests {
 
     #[test]
     fn report_summary() {
-        let r = ImportReport { pages: 7, keys: 40, icons: 12, missing: vec!["Main/0_0".into()], backup: None };
+        let r = ImportReport { pages: 7, keys: 40, icons: 12, missing: vec!["Main/0_0".into()], backup: None, missing_ids: vec![] };
         assert_eq!(r.summary(), "Taken over: 7 pages, 12 icons (1 missing)");
     }
 
@@ -541,6 +563,79 @@ mod tests {
         assert!(import(&u, &d).is_err());
         assert!(load(&d.join(DIR)).is_ok());
         assert!(backups(&d).is_empty());
+        clean([u, d]);
+    }
+
+    #[test]
+    fn retake_waits_for_a_briefly_open_file() {
+        let (u, d) = setup("imp-open");
+        import(&u, &d).unwrap();
+        // What a key redraw or a virus scanner does: Windows refuses to rename the folder meanwhile.
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(d.join(DIR).join(FILE)).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            drop(held);
+        });
+        assert!(import(&u, &d).unwrap().backup.is_some());
+        release.join().unwrap();
+        clean([u, d]);
+    }
+
+    #[test]
+    fn failed_rollback_names_the_backup() {
+        let d = temp("imp-rollback");
+        std::fs::create_dir_all(d.join(DIR)).unwrap();
+        let calls = std::cell::Cell::new(0);
+        // Moving the old profile away works, everything after that fails.
+        let rename = |from: &Path, to: &Path| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 { std::fs::rename(from, to) } else { Err(std::io::Error::other("locked")) }
+        };
+        let err = swap(&d.join("tmp"), &d, &rename).unwrap_err().to_string();
+        assert!(err.contains("profile-backup-"), "{err}");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn log_has_no_page_names() {
+        #[derive(Clone, Default)]
+        struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (u, d) = setup("imp-names");
+        let pages = u.join("ProfilesV2/x.ulanziProfile/Profiles");
+        for (id, json) in [
+            ("home", r#"{"Controllers":[{"Type":"Keypad","Actions":{"0_0":{"Action":"com.ulanzi.ulanzideck.page.folder","ActionParam":{"ProfileUUID":"gap"},"ViewParam":[{"Text":"SecretServer"}]}}}]}"#),
+            ("gap", r#"{"Controllers":[{"Type":"Keypad","Actions":{"2_1":{"Action":"x","ViewParam":[{"IconRel":"gone.png"}]}}}]}"#),
+        ] {
+            std::fs::create_dir_all(pages.join(id)).unwrap();
+            std::fs::write(pages.join(id).join("manifest.json"), json).unwrap();
+        }
+        let buf = Buf::default();
+        let b2 = buf.clone();
+        let sub = tracing_subscriber::fmt().with_writer(move || b2.clone()).with_ansi(false).finish();
+        // With only one dispatcher alive, a parallel test without one can cache "never" for these lines.
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        let report = tracing::subscriber::with_default(sub, || {
+            let r = import(&u, &d).unwrap();
+            let file = d.join(DIR).join(FILE);
+            let text = std::fs::read_to_string(&file).unwrap().replace(r#""2_1""#, r#""9_9""#);
+            std::fs::write(file, text).unwrap();
+            load(&d.join(DIR)).unwrap();
+            r
+        });
+        assert!(report.missing.contains(&"SecretServer/2_1".to_string()), "the user sees page names: {:?}", report.missing);
+        let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("gap/2_1") && log.contains("9_9"), "{log}");
+        assert!(!log.contains("SecretServer"), "page names are user text: {log}");
         clean([u, d]);
     }
 

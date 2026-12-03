@@ -361,8 +361,8 @@ fn ulanzi_root() -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck"))
 }
 
-fn profile_error_notice(e: &str) {
-    tray::notify("deckd", &format!("Profile not loaded, deckd keeps the last good one: {e}"));
+fn profile_error_notice(e: &str, running: bool) {
+    tray::notify("deckd", &profile::error_notice(e, running));
 }
 
 fn log_profile(p: &profile::Profile, source: profile::Source) {
@@ -381,7 +381,7 @@ fn wait_for_profile(dir: &std::path::Path, root: &std::path::Path, status: &stat
                 log_profile(&p, source);
                 if let Some(e) = error {
                     tracing::warn!("profile.json not loaded, using the last good copy: {e:#}");
-                    profile_error_notice(&e.root_cause().to_string());
+                    profile_error_notice(&e.root_cause().to_string(), true);
                 }
                 return Ok((p, source));
             }
@@ -391,7 +391,7 @@ fn wait_for_profile(dir: &std::path::Path, root: &std::path::Path, status: &stat
                 if why != told {
                     if own {
                         tracing::warn!("profile.json not loaded and no last good copy ({why}); deckd waits");
-                        profile_error_notice(&e.root_cause().to_string());
+                        profile_error_notice(&e.root_cause().to_string(), false);
                     } else {
                         tracing::warn!("no Ulanzi Studio profile found ({why}). Install Ulanzi Studio, set up your keys and quit it; deckd waits");
                     }
@@ -484,7 +484,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
                 }
             });
             if let Some(e) = broken.look(seen) {
-                profile_error_notice(&e);
+                profile_error_notice(&e, true);
             }
         }
         let pause = if runner.step(&mut open, ulanzi, &mut os, &local_hms) == Step::Wait { 2000 } else { 0 };
