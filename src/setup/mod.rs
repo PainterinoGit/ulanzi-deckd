@@ -258,6 +258,11 @@ mod tests {
     }
 
     #[test]
+    fn done_text_fits_window_and_browser() {
+        assert!(!PAGE.contains("close this tab") && !PAGE.contains("Tab schließen"), "in deckd's window there is no tab");
+    }
+
+    #[test]
     fn page_has_both_languages() {
         for s in ["Log in", "Anmelden", "Start with Windows", "Mit Windows starten", "Done", "Fertig"] {
             assert!(PAGE.contains(s), "missing {s}");

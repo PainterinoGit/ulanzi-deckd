@@ -17,13 +17,15 @@ pub trait Proc: Send {
 #[derive(Default)]
 pub struct Window {
     open: Option<(Box<dyn Proc>, String)>,
+    /// Address the window failed to start for: asking again would only wait again.
+    failed: Option<String>,
     /// Counts started processes, so each one gets its own watcher.
     generation: u32,
 }
 
 impl Window {
     pub const fn new() -> Self {
-        Window { open: None, generation: 0 }
+        Window { open: None, failed: None, generation: 0 }
     }
 
     pub fn is_open(&self) -> bool {
@@ -41,18 +43,26 @@ impl Window {
                 return true;
             }
         }
-        // Dead, or showing the address of a server that no longer exists.
-        self.close();
+        // Dead, or showing the address of a server that no longer exists: gone at once, never two windows.
+        if let Some((mut p, _)) = self.open.take() {
+            p.kill();
+            tracing::info!("setup window closed");
+        }
+        if self.failed.as_deref() == Some(url) {
+            return false;
+        }
         let mut p = match spawn() {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!("setup window failed, using the browser: {e}");
+                self.failed = Some(url.to_string());
                 return false;
             }
         };
         if !(p.send(&format!("url {url}")) && p.ready(wait)) {
             p.kill();
             tracing::warn!("setup window failed, using the browser (WebView2 missing or broken?)");
+            self.failed = Some(url.to_string());
             return false;
         }
         tracing::info!("setup window opened");
@@ -193,8 +203,8 @@ mod tests {
         show(&mut w, &s, "http://x");
         show(&mut w, &s, "http://y");
         let s = s.lock().unwrap();
-        assert_eq!(s.spawns, 2);
-        assert_eq!(s.lines, ["url http://x", "close", "url http://y"]);
+        assert_eq!((s.spawns, s.killed), (2, 1), "the stale one goes at once: never two windows");
+        assert_eq!(s.lines, ["url http://x", "url http://y"]);
     }
 
     #[test]
@@ -204,7 +214,11 @@ mod tests {
         assert!(!show(&mut w, &s, "http://x"));
         assert_eq!(s.lock().unwrap().killed, 1);
         assert!(!w.is_open());
-        show(&mut w, &s, "http://x");
+        // A click that waited behind the failed start goes straight to the browser.
+        assert!(!show(&mut w, &s, "http://x"));
+        assert_eq!(s.lock().unwrap().spawns, 1);
+        // A new server (new address) is a new chance.
+        show(&mut w, &s, "http://y");
         assert_eq!(s.lock().unwrap().spawns, 2);
     }
 

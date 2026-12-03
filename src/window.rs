@@ -10,6 +10,15 @@ const CLOSE_DELAY: Duration = Duration::from_millis(1500);
 /// The web view's own folder (cache, cookies) is thrown away when it grows past this.
 const DATA_LIMIT: u64 = 50 * 1024 * 1024;
 
+/// Resource ID of deckd's logo in the exe (see build.rs).
+const ICON: u16 = 1;
+
+/// WebView2 failure kinds after which the window can only show a dead page: the browser (0) or the
+/// page's render process (1) ended. Others recover by themselves.
+fn fatal(kind: i32) -> bool {
+    kind == 0 || kind == 1
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Line {
     Url(String),
@@ -69,6 +78,25 @@ fn stdin_line(input: &mut impl BufRead) -> Option<String> {
     matches!(input.read_line(&mut line), Ok(n) if n > 0).then_some(line)
 }
 
+/// A crashed web view would stay as a blank window: end the process, the next "Set up …" starts a new one.
+fn close_when_page_dies(view: &wry::WebView) -> anyhow::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PROCESS_FAILED_KIND;
+    use wry::WebViewExtWindows;
+    let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(|_, args| {
+        if let Some(args) = args {
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            unsafe { args.ProcessFailedKind(&mut kind)? };
+            if fatal(kind.0) {
+                std::process::exit(2);
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    unsafe { view.webview().add_ProcessFailed(&handler, &mut token)? };
+    Ok(())
+}
+
 /// Runs the window until it is closed. Exit code 2: no window or no WebView2, the service uses the browser.
 pub fn run() -> ! {
     let code = open().map_or_else(|_| 2, |never| match never {});
@@ -91,9 +119,15 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     prune_data_dir(&data, DATA_LIMIT);
 
     let events = EventLoopBuilder::<Line>::with_user_event().build();
+    use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows};
+    let icon = |px| tao::window::Icon::from_resource(ICON, Some(tao::dpi::PhysicalSize::new(px, px))).ok();
+    // Hidden until the web view stands: without WebView2 no empty window flashes before the browser opens.
     let window = tao::window::WindowBuilder::new()
         .with_title("deckd")
         .with_inner_size(tao::dpi::LogicalSize::new(900.0, 800.0))
+        .with_visible(false)
+        .with_window_icon(icon(32))
+        .with_taskbar_icon(icon(256))
         .build(&events)?;
     let mut context = WebContext::new(Some(data));
     let (inside, popup) = (origin.clone(), origin);
@@ -106,6 +140,8 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     };
     let view = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(&url)
+        // InPrivate: neither the page's token nor a growing cache stays on disk.
+        .with_incognito(true)
         .with_navigation_handler(move |u| route(&u, &inside))
         // Links with target=_blank: never a second web view window.
         .with_new_window_req_handler(move |u, _| {
@@ -113,6 +149,8 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
             NewWindowResponse::Deny
         })
         .build(&window)?;
+    close_when_page_dies(&view)?;
+    window.set_visible(true);
 
     let proxy = events.create_proxy();
     std::thread::spawn(move || {
@@ -177,6 +215,20 @@ mod tests {
         for bad in ["file:///c:/x", "javascript:alert(1)", "steam://run/1"] {
             assert_eq!(nav(bad), Nav::Block, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_logo_is_built_into_the_exe() {
+        use tao::platform::windows::IconExtWindows;
+        assert!(tao::window::Icon::from_resource(ICON, None).is_ok(), "no icon resource {ICON}");
+    }
+
+    #[test]
+    fn only_a_dead_page_ends_the_window() {
+        assert!(fatal(0), "browser process exited");
+        assert!(fatal(1), "render process exited");
+        assert!(!fatal(2), "unresponsive: it may come back");
+        assert!(!fatal(6), "GPU process: WebView2 restarts it itself");
     }
 
     #[test]
