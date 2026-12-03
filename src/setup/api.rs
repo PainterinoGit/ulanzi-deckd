@@ -271,7 +271,7 @@ mod tests {
             Env { dir, run_key: format!(r"Software\deckd-test-{}-api{tag}\Run", std::process::id()) }
         }
         fn api(&self) -> Api {
-            let fixture = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+            let fixture = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
             let info = ProfileInfo::of(&fixture);
             std::fs::write(self.dir.join("current.exe"), b"exe").unwrap();
             Api {

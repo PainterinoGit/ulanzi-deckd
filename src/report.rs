@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn profile_text_has_no_titles() {
-        let p = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        let p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
         let t = profile_text(Some(&p));
         assert!(t.contains("7 pages"), "{t}");
         assert!(t.contains("com.ulanzi.ulanzideck.page.folder"), "{t}");

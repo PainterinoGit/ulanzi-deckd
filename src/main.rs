@@ -224,7 +224,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
             current_exe: std::env::current_exe()?,
             installed_exe: PathBuf::from(std::env::var("LOCALAPPDATA")?).join(r"deckd\deckd.exe"),
         },
-        profile: Box::new(move || profile::load_active(&root).ok().map(|p| setup::api::ProfileInfo::of(&p))),
+        profile: Box::new(move || profile::ulanzi::load_active(&root).ok().map(|p| setup::api::ProfileInfo::of(&p))),
         quit_ulanzi: Box::new(|| guard::quit_with(&mut guard::UlanziProcs, std::time::Duration::from_secs(5))),
         on_copied: Box::new(|p| *COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)),
         make_report: Box::new(bug_report),
@@ -236,7 +236,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
 fn bug_report() -> anyhow::Result<PathBuf> {
     let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
     let status = STATUS.get().map(|s| s.lock().expect("status lock").clone()).unwrap_or_default();
-    let profile = profile::load_active(&root).ok();
+    let profile = profile::ulanzi::load_active(&root).ok();
     let zip = report::create(&report::desktop()?, &PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd"),
         &deckd_dir()?.join("deckd.toml"), &status, profile.as_ref(),
         &report::Identity { profile: status.profile.clone().unwrap_or_default(), ..report::Identity::current() })?;
@@ -301,7 +301,7 @@ fn wait_for_profile(root: &std::path::Path, status: &status::Shared, tray: &std:
     -> Result<profile::Profile, Exit> {
     let mut logged = false;
     loop {
-        match profile::load_active(root) {
+        match profile::ulanzi::load_active(root) {
             Ok(p) => return Ok(p),
             Err(e) => {
                 if !logged {
@@ -355,7 +355,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         if ulanzi_was_running && !ulanzi {
             tracing::info!("Ulanzi Studio closed: reloading profile");
             // The editor may have changed the profile: read it again before taking the deck back.
-            match profile::load_active(&root) {
+            match profile::ulanzi::load_active(&root) {
                 Ok(p) => runner.reload(p),
                 Err(e) => tracing::warn!("profile reload failed, keeping the old one: {e:#}"),
             }

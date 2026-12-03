@@ -490,7 +490,7 @@ mod tests {
     }
 
     fn setup() -> (Runner, Rc<RefCell<MockDeck>>, Rc<RefCell<usize>>) {
-        let profile = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        let profile = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
         (Runner::new(profile, Default::default()), Rc::new(RefCell::new(MockDeck::default())), Rc::new(RefCell::new(0)))
     }
 
@@ -690,7 +690,7 @@ mod tests {
         mock.borrow_mut().input.push_back(key("0_0")); // into Apps
         run(&mut r, &mock, &opens, false, 1);
         run(&mut r, &mock, &opens, true, 1); // Ulanzi editor takes the deck
-        let mut edited = crate::profile::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        let mut edited = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
         let start = edited.start_page.clone();
         edited.pages.get_mut(&start).unwrap().keys.get_mut(&KeyId::parse("0_0").unwrap()).unwrap().title = "Apps NEU".into();
         r.reload(edited);
