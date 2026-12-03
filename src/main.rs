@@ -485,6 +485,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
     tracing::info!("Discord: {}", if discord.is_some() { "logged in" } else { "not logged in (deckd --discord-login)" });
     os.discord = Some(discord::client::DiscordClient::start(discord));
     let mut runner = Runner::new(profile, status.clone());
+    runner.standby_marker = Some(deckd_dir()?.join("standby-sent"));
     runner.devices = DEVICES.clone();
     status.lock().expect("status lock").profile_source = Some(source);
     let mut ulanzi_was_running = false;

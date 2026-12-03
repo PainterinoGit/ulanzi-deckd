@@ -10,6 +10,7 @@ pub struct HidDeck {
     /// Opened directly: hidapi's context enumerates every HID device, and one device can block it for 30 s.
     dev: crate::winio::OverlappedFile,
     screen_font: serde_json::Value,
+    screen: super::ScreenView,
 }
 
 /// Device path of the D200 data interface (MI_00), read from SetupAPI without opening any device:
@@ -62,13 +63,12 @@ fn strip_report_id(report: &[u8]) -> &[u8] {
 pub fn open(brightness: u8, font: &serde_json::Value) -> anyhow::Result<HidDeck> {
     let path = find_path().ok_or_else(|| anyhow::anyhow!("D200 not found"))?;
     tracing::debug!("D200 found, opening");
-    let mut deck = HidDeck { dev: crate::winio::OverlappedFile::open(&path)?, screen_font: font.clone() };
+    let mut deck = HidDeck { dev: crate::winio::OverlappedFile::open(&path)?, screen_font: font.clone(), screen: Default::default() };
     // Same order as Ulanzi Studio (capture): handshake first, else the device ignores everything.
     deck.send(&packet(CMD_HANDSHAKE, b""))?;
     deck.send(&packet(CMD_LABEL_STYLE, &serde_json::to_vec(font)?))?;
     deck.send(&packet(CMD_HANDSHAKE, b""))?;
     deck.set_brightness(brightness)?;
-    deck.send(&packet(CMD_UNKNOWN_1A, b"0"))?;
     Ok(deck)
 }
 
@@ -90,7 +90,7 @@ impl Deck for HidDeck {
     }
 
     fn show_page(&mut self, keys: &[(KeyId, KeyView)]) -> anyhow::Result<()> {
-        for r in upload(CMD_SET_BUTTONS, &page_zip(keys, &self.screen_font)) {
+        for r in upload(CMD_SET_BUTTONS, &page_zip(keys, &self.screen_font, &self.screen)) {
             self.send(&r)?;
         }
         Ok(())
@@ -105,6 +105,21 @@ impl Deck for HidDeck {
 
     fn set_brightness(&mut self, percent: u8) -> anyhow::Result<()> {
         self.send(&packet(CMD_BRIGHTNESS, percent.to_string().as_bytes()))
+    }
+
+    fn set_standby(&mut self, minutes: u16) -> anyhow::Result<()> {
+        self.send(&packet(CMD_STANDBY_AFTER, minutes.to_string().as_bytes()))
+    }
+
+    fn set_standby_picture(&mut self, jpg: &[u8]) -> anyhow::Result<()> {
+        for r in upload(CMD_STANDBY_PICTURE, &standby_zip(jpg)) {
+            self.send(&r)?;
+        }
+        Ok(())
+    }
+
+    fn set_screen(&mut self, screen: super::ScreenView) {
+        self.screen = screen;
     }
 
     fn keep_alive(&mut self, data: &[u8]) -> anyhow::Result<()> {

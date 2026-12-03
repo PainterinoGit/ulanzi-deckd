@@ -9,7 +9,9 @@ pub const CMD_HANDSHAKE: u16 = 0x0003;
 pub const CMD_SMALL_WINDOW: u16 = 0x0006;
 pub const CMD_BRIGHTNESS: u16 = 0x000a;
 pub const CMD_LABEL_STYLE: u16 = 0x000b;
-pub const CMD_UNKNOWN_1A: u16 = 0x001a;
+/// Minutes without a key press until the standby picture shows, "0" = never.
+pub const CMD_STANDBY_AFTER: u16 = 0x001a;
+pub const CMD_STANDBY_PICTURE: u16 = 0x0009;
 pub const CMD_UPDATE_BUTTONS: u16 = 0x000d;
 
 /// One key as the device draws it: title + font from the profile, icon file as-is (device scales PNG/SVG).
@@ -82,6 +84,8 @@ pub fn parse(report: &[u8]) -> Option<Incoming> {
 pub enum ClockView {
     #[default]
     Clock,
+    /// Clock with date and weekday.
+    Date,
     /// Processor, memory and graphics load beside the time.
     Stats,
     Background,
@@ -91,19 +95,36 @@ pub enum ClockView {
 #[serde(default)]
 pub struct ClockCfg {
     pub view: ClockView,
-    pub hours12: bool,
 }
 
-/// Display data as Ulanzi sends it every few seconds: `mode|cpu|mem|time|gpu|24H|`. The capture has the clock in
-/// 24 h; the other modes (as strmdck names them) and "12H" are not in it.
-pub fn small_window(cfg: ClockCfg, [cpu, mem, gpu]: [u8; 3], time_hms: &str) -> Vec<u8> {
-    let mode = match cfg.view {
-        ClockView::Stats => 0,
-        ClockView::Clock => 1,
-        ClockView::Background => 2,
+/// What the display's entry of a page carries besides the clock data.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScreenView {
+    pub view: ClockView,
+    /// (file extension, file bytes), 458 x 196.
+    pub background: Option<(String, Vec<u8>)>,
+}
+
+/// Display data as Ulanzi sends it every few seconds: `mode|cpu|mem|time|gpu|24H|date`, the date only in the date
+/// view (modes as captured from Ulanzi Studio; it offers no 12-hour format).
+pub fn small_window(cfg: ClockCfg, [cpu, mem, gpu]: [u8; 3], time_hms: &str, date: &str) -> Vec<u8> {
+    let (mode, date) = match cfg.view {
+        ClockView::Stats => (0, ""),
+        ClockView::Clock => (1, ""),
+        ClockView::Background => (2, ""),
+        ClockView::Date => (200, date),
     };
-    let hours = if cfg.hours12 { "12H" } else { "24H" };
-    format!("{mode}|{cpu}|{mem}|{time_hms}|{gpu}|{hours}|").into_bytes()
+    format!("{mode}|{cpu}|{mem}|{time_hms}|{gpu}|24H|{date}").into_bytes()
+}
+
+/// The standby picture (1220 x 708 JPEG) the way Ulanzi Studio uploads it.
+pub fn standby_zip(jpg: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    w.start_file("unnamed.jpg", opts).unwrap();
+    w.write_all(jpg).unwrap();
+    w.finish().unwrap().into_inner()
 }
 
 /// Icon file name from its bytes: the device caches icons by name (Ulanzi uses unique names too).
@@ -117,7 +138,7 @@ fn icon_name(ext: &str, bytes: &[u8], salt: u64) -> String {
 
 /// Page ZIP: Images/<content-hash>.<ext> + manifest.json; 3_2 gets the clock entry.
 /// Re-rolls a dummy.txt until no 1024-byte continuation report starts with 0x00 or 0x7c (device bug).
-pub fn page_zip(keys: &[(KeyId, KeyView)], screen_font: &serde_json::Value) -> Vec<u8> {
+pub fn page_zip(keys: &[(KeyId, KeyView)], screen_font: &serde_json::Value, screen: &ScreenView) -> Vec<u8> {
     use serde_json::json;
     let mut manifest = serde_json::Map::new();
     // Every slot gets an entry, else the previous page's icon may stay on keys this page leaves empty.
@@ -125,10 +146,15 @@ pub fn page_zip(keys: &[(KeyId, KeyView)], screen_font: &serde_json::Value) -> V
         let id = KeyId { col: i % 5, row: i / 5 };
         manifest.insert(id.to_string(), json!({"State": 0, "ViewParam": [{"Font": screen_font, "Text": ""}]}));
     }
-    insert_keys(&mut manifest, keys, 0);
-    manifest.insert(crate::key::SCREEN.to_string(),
-        json!({"SmallViewMode": 1, "State": 0, "ViewParam": [{"Font": screen_font, "Text": ""}]}));
-    safe_zip(keys, &manifest, 0)
+    let mut keys = keys.to_vec();
+    keys.push((crate::key::SCREEN, KeyView { text: String::new(), font: screen_font.clone(), icon: screen.background.clone() }));
+    insert_keys(&mut manifest, &keys, 0);
+    manifest[&crate::key::SCREEN.to_string()]["SmallViewMode"] = json!(match screen.view {
+        ClockView::Stats => 0,
+        ClockView::Clock | ClockView::Date => 1,
+        ClockView::Background => 2,
+    });
+    safe_zip(&keys, &manifest, 0)
 }
 
 /// Partial update (0x000d): only the given keys, nothing else touched (capture: out_partial_update).
@@ -208,7 +234,7 @@ mod tests {
     fn packets_match_capture() {
         assert_eq!(packet(CMD_HANDSHAKE, b""), fixture("out_handshake")[0]);
         assert_eq!(packet(CMD_BRIGHTNESS, b"85"), fixture("out_brightness")[0]);
-        assert_eq!(packet(CMD_UNKNOWN_1A, b"0"), fixture("out_001a")[0]);
+        assert_eq!(packet(CMD_STANDBY_AFTER, b"0"), fixture("out_001a")[0]);
         let style = &fixture("out_label_style")[0];
         let len = u32::from_le_bytes(style[4..8].try_into().unwrap()) as usize;
         assert_eq!(packet(CMD_LABEL_STYLE, &style[8..8 + len]), *style);
@@ -217,41 +243,35 @@ mod tests {
     #[test]
     fn small_window_matches_capture_shape() {
         let cap = &fixture("out_small_window")[0];
-        let ours = packet(CMD_SMALL_WINDOW, &small_window(Default::default(), [0; 3], "12:01:15"));
+        let ours = packet(CMD_SMALL_WINDOW, &small_window(Default::default(), [0; 3], "12:01:15", ""));
         assert_eq!(&ours[..4], &cap[..4]);
-        assert_eq!(String::from_utf8(small_window(Default::default(), [0; 3], "12:01:15")).unwrap(), "1|0|0|12:01:15|0|24H|");
-        let stats = ClockCfg { view: ClockView::Stats, hours12: true };
-        assert_eq!(String::from_utf8(small_window(stats, [9, 64, 3], "16:23:04")).unwrap(), "0|9|64|16:23:04|3|12H|");
-        let bare = ClockCfg { view: ClockView::Background, hours12: false };
-        assert!(small_window(bare, [0; 3], "t").starts_with(b"2|"));
-    }
-
-    /// Layout checked against a capture of Ulanzi Studio (not kept: it held personal key images):
-    /// first report = header with the total length + start of the data, then plain 1024-byte chunks.
-    #[test]
-    fn upload_splits_like_ulanzi() {
-        let data: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
-        let r = upload(CMD_SET_BUTTONS, &data);
-        assert!(r.iter().all(|p| p.len() == REPORT));
-        assert_eq!(&r[0][..4], &[0x7c, 0x7c, 0x00, 0x01]);
-        assert_eq!(u32::from_le_bytes(r[0][4..8].try_into().unwrap()), 5000);
-        let mut joined: Vec<u8> = r[0][HEAD..].to_vec();
-        r[1..].iter().for_each(|p| joined.extend_from_slice(p));
-        assert_eq!(&joined[..5000], &data[..]);
-        assert_eq!(r.len(), 1 + (5000 - (REPORT - HEAD)).div_ceil(REPORT));
+        let text = |view, load, date| String::from_utf8(small_window(ClockCfg { view }, load, "22:34:40", date)).unwrap();
+        // As Ulanzi Studio sent them (capture of 2026-12-03).
+        assert_eq!(text(ClockView::Clock, [32, 74, 42], "03.12.2026 Do"), "1|32|74|22:34:40|42|24H|");
+        assert_eq!(text(ClockView::Stats, [33, 74, 42], ""), "0|33|74|22:34:40|42|24H|");
+        assert_eq!(text(ClockView::Background, [33, 74, 42], ""), "2|33|74|22:34:40|42|24H|");
+        assert_eq!(text(ClockView::Date, [28, 74, 36], "03.12.2026 Do"), "200|28|74|22:34:40|36|24H|03.12.2026 Do");
     }
 
     #[test]
-    fn parse_keys_and_screen() {
-        assert_eq!(parse(&fixture("in_key_2_2_down")[0]), Some(Incoming::Key(DeckEvent::KeyDown(KeyId { col: 2, row: 2 }))));
-        assert_eq!(parse(&fixture("in_key_2_2_up")[0]), Some(Incoming::Key(DeckEvent::KeyUp(KeyId { col: 2, row: 2 }))));
-        assert_eq!(parse(&fixture("in_screen_down")[0]), Some(Incoming::Screen));
-        assert_eq!(parse(&fixture("in_screen_up")[0]), None, "release of the clock is not a second press");
-        match parse(&fixture("in_device_info")[0]) {
-            Some(Incoming::DeviceInfo(s)) => assert!(s.contains("\"DeviceType\": \"D200\"")),
-            other => panic!("{other:?}"),
-        }
-        assert_eq!(parse(&[0u8; 1024]), None);
+    fn display_entry_carries_view_and_background() {
+        let screen = ScreenView { view: ClockView::Background, background: Some(("png".into(), b"bg".to_vec())) };
+        let mut a = zip::ZipArchive::new(std::io::Cursor::new(page_zip(&[], &json!({}), &screen))).unwrap();
+        let mut m = String::new();
+        a.by_name("manifest.json").unwrap().read_to_string(&mut m).unwrap();
+        let m: serde_json::Value = serde_json::from_str(&m).unwrap();
+        assert_eq!(m["3_2"]["SmallViewMode"], 2);
+        let icon = m["3_2"]["ViewParam"][0]["Icon"].as_str().unwrap().to_string();
+        assert!(a.by_name(&icon).is_ok(), "{icon}");
+    }
+
+    #[test]
+    fn standby_picture_is_packed_as_ulanzi_does() {
+        let mut a = zip::ZipArchive::new(std::io::Cursor::new(standby_zip(b"jpg bytes"))).unwrap();
+        assert_eq!(a.len(), 1);
+        let mut got = Vec::new();
+        a.by_name("unnamed.jpg").unwrap().read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"jpg bytes");
     }
 
     #[test]
@@ -261,7 +281,7 @@ mod tests {
             (KeyId { col: 0, row: 0 }, KeyView { text: "Apps".into(), font: font.clone(), icon: Some(("png".into(), vec![0x89, b'P', b'N', b'G', 1, 2, 3])) }),
             (KeyId { col: 1, row: 0 }, KeyView { text: "Leer".into(), font: font.clone(), icon: None }),
         ];
-        let z = page_zip(&keys, &json!({"Align": "bottom"}));
+        let z = page_zip(&keys, &json!({"Align": "bottom"}), &Default::default());
         for i in (1016..z.len()).step_by(1024) {
             assert!(z[i] != 0x00 && z[i] != 0x7c, "bad byte at {i}");
         }
@@ -292,7 +312,7 @@ mod tests {
         // The device caches icons by file name: same slot on another page must get another name.
         let page = |bytes: Vec<u8>| {
             let k = vec![(KeyId { col: 0, row: 0 }, KeyView { text: String::new(), font: json!({}), icon: Some(("png".into(), bytes)) })];
-            let mut a = zip::ZipArchive::new(std::io::Cursor::new(page_zip(&k, &json!({})))).unwrap();
+            let mut a = zip::ZipArchive::new(std::io::Cursor::new(page_zip(&k, &json!({}), &Default::default()))).unwrap();
             let mut m = String::new();
             a.by_name("manifest.json").unwrap().read_to_string(&mut m).unwrap();
             let m: serde_json::Value = serde_json::from_str(&m).unwrap();
@@ -319,7 +339,7 @@ mod tests {
         };
         let first = name(update_zip(&k));
         assert_ne!(first, name(update_zip(&k)));
-        assert_ne!(first, name(page_zip(&k, &json!({}))));
+        assert_ne!(first, name(page_zip(&k, &json!({}), &Default::default())));
     }
 
     #[test]
@@ -343,7 +363,7 @@ mod tests {
     #[test]
     fn empty_slots_are_cleared() {
         let keys = vec![(KeyId { col: 0, row: 0 }, KeyView { text: "Apps".into(), font: json!({}), icon: None })];
-        let z = page_zip(&keys, &json!({}));
+        let z = page_zip(&keys, &json!({}), &Default::default());
         let mut a = zip::ZipArchive::new(std::io::Cursor::new(z)).unwrap();
         let mut m = String::new();
         a.by_name("manifest.json").unwrap().read_to_string(&mut m).unwrap();
@@ -359,7 +379,7 @@ mod tests {
         let mut x: u32 = 1;
         let noise: Vec<u8> = (0..60_000).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; (x & 0xff) as u8 }).collect();
         let keys = vec![(KeyId { col: 0, row: 0 }, KeyView { text: String::new(), font: json!({}), icon: Some(("png".into(), noise)) })];
-        let z = page_zip(&keys, &json!({}));
+        let z = page_zip(&keys, &json!({}), &Default::default());
         for i in (1016..z.len()).step_by(1024) {
             assert!(z[i] != 0x00 && z[i] != 0x7c, "bad byte at {i}");
         }

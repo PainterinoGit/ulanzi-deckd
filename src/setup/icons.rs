@@ -296,6 +296,8 @@ pub fn packs(root: &Path) -> Value {
 
 /// Names of every icon a profile document uses.
 fn used(doc: &Value, into: &mut HashSet<String>) {
+    into.extend(["standby_picture", "clock_background"].iter().filter_map(|k| doc[*k].as_str())
+        .filter_map(|i| Path::new(i).file_name()).map(|n| n.to_string_lossy().to_lowercase()));
     for page in doc["pages"].as_object().into_iter().flatten() {
         for key in page.1["keys"].as_object().into_iter().flatten() {
             into.extend(key.1["icons"].as_array().into_iter().flatten()
@@ -338,6 +340,13 @@ mod tests {
 
     fn svg(text: &str) -> anyhow::Result<String> {
         clean(text.as_bytes(), "svg").map(|b| String::from_utf8(b).unwrap())
+    }
+
+    #[test]
+    fn device_pictures_are_in_use() {
+        let mut keep = HashSet::new();
+        used(&json!({"standby_picture": "icons/A.jpg", "clock_background": "icons/b.png"}), &mut keep);
+        assert_eq!(keep, HashSet::from(["a.jpg".to_string(), "b.png".to_string()]));
     }
 
     #[test]

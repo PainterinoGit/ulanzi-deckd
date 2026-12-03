@@ -78,9 +78,9 @@ pub fn check(method: &str, url: &str, headers: &[(String, String)], port: u16, t
     Ok(()) // anything else: 404 from the router
 }
 
-/// Largest request body: small orders, except the editor's whole profile document.
+/// Largest request body: small orders, except the editor's whole profile document and pictures for the deck.
 fn body_limit(path: &str) -> u64 {
-    if path == "/api/editor/profile" { 4 * 1024 * 1024 } else { 64 * 1024 }
+    if ["/api/editor/profile", "/api/editor/screen-picture"].contains(&path) { 4 * 1024 * 1024 } else { 64 * 1024 }
 }
 
 pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box<dyn FnOnce() + Send>) -> anyhow::Result<Server> {

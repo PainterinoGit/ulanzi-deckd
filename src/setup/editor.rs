@@ -1,6 +1,7 @@
 //! The editor's view of `profile.json`: the window gets the document and its revision and writes the whole
 //! document back. The service is the only writer, and never over a change it has not seen.
 
+use anyhow::Context;
 use crate::profile::own;
 use super::icons;
 use super::library::Library;
@@ -49,6 +50,27 @@ impl Editor {
     /// Takes a coloured online icon into the profile.
     pub fn add_picture(&self, svg: &[u8]) -> (u16, String) {
         match icons::add_bytes(&self.dir, svg, "svg") {
+            Ok(icon) => reply(200, json!({"icon": icon})),
+            Err(e) => reply(400, json!({"error": format!("{e:#}")})),
+        }
+    }
+
+    /// `{"kind": "standby"|"background", "data"}`: a picture the window has already brought to the deck's size.
+    pub fn add_screen_picture(&self, body: &[u8]) -> (u16, String) {
+        use base64::Engine;
+        let v: Value = serde_json::from_slice(body).unwrap_or_default();
+        if !self.has_profile() {
+            return reply(409, json!({"error": "take the profile over first"}));
+        }
+        let (prefix, ext) = match v["kind"].as_str() {
+            Some("standby") => ("data:image/jpeg;base64,", "jpg"),
+            Some("background") => ("data:image/png;base64,", "png"),
+            _ => return reply(400, json!({"error": "unknown kind of picture"})),
+        };
+        let added = v["data"].as_str().and_then(|d| d.strip_prefix(prefix)).context("expected a picture")
+            .and_then(|d| Ok(base64::engine::general_purpose::STANDARD.decode(d)?))
+            .and_then(|bytes| icons::add_bytes(&self.dir, &bytes, ext));
+        match added {
             Ok(icon) => reply(200, json!({"icon": icon})),
             Err(e) => reply(400, json!({"error": format!("{e:#}")})),
         }

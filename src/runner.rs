@@ -47,6 +47,9 @@ pub struct Runner {
     pub dash_poll: Duration,
     last_sample: Option<Instant>,
     metrics: crate::sysmon::sample::Metrics,
+    /// Remembers across restarts which standby picture the deck has.
+    pub standby_marker: Option<std::path::PathBuf>,
+    standby_sent: Option<String>,
     history: std::collections::HashMap<String, Vec<f64>>,
 }
 
@@ -169,6 +172,18 @@ impl ObsState {
     }
 }
 
+/// "03.12.2026 Do", as Ulanzi Studio writes the date for the display. `weekday`: 0 = Sunday.
+fn date_line(year: u16, month: u16, day: u16, weekday: u16) -> String {
+    let name = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][weekday as usize % 7];
+    format!("{day:02}.{month:02}.{year} {name}")
+}
+
+fn today() -> String {
+    let mut t = unsafe { std::mem::zeroed() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    date_line(t.wYear, t.wMonth, t.wDay, t.wDayOfWeek)
+}
+
 impl Runner {
     pub fn new(profile: Profile, status: crate::status::Shared) -> Self {
         let nav = Navigator::new(&profile.start_page);
@@ -177,7 +192,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -426,12 +441,45 @@ impl Runner {
         }
     }
 
+    /// The settings of the deck itself, after connecting and after a profile change.
+    fn set_up(&mut self, deck: &mut dyn Deck) -> anyhow::Result<()> {
+        deck.set_brightness(self.profile.brightness)?;
+        deck.set_standby(self.profile.screen.standby_minutes)?;
+        let picture = |path: &std::path::Path| {
+            let ext = path.extension()?.to_string_lossy().into_owned();
+            match std::fs::read(path) {
+                Ok(bytes) => Some((ext, bytes)),
+                Err(e) => {
+                    tracing::warn!("device picture not readable: {e}");
+                    None
+                }
+            }
+        };
+        deck.set_screen(crate::device::ScreenView { view: self.profile.clock.view, background: picture(&self.profile.screen.background) });
+        // The deck keeps the standby picture: written only when it is another one (content-named files).
+        let name = self.profile.screen.standby_picture.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if self.standby_sent.is_none() {
+            self.standby_sent = self.standby_marker.as_ref().and_then(|m| std::fs::read_to_string(m).ok());
+        }
+        if !name.is_empty() && self.standby_sent.as_deref() != Some(name.as_str()) {
+            if let Some((_, jpg)) = picture(&self.profile.screen.standby_picture) {
+                deck.set_standby_picture(&jpg)?;
+                if let Some(m) = &self.standby_marker {
+                    let _ = std::fs::write(m, &name);
+                }
+                self.standby_sent = Some(name);
+                tracing::info!("standby picture sent to the deck");
+            }
+        }
+        Ok(())
+    }
+
     fn turn(&mut self, open: &mut dyn FnMut() -> anyhow::Result<Box<dyn Deck>>, os: &mut dyn Os,
             time_hms: &dyn Fn() -> String) -> anyhow::Result<()> {
         if self.deck.is_none() {
             let t = Instant::now();
             let mut d = open()?;
-            d.set_brightness(self.profile.brightness)?;
+            self.set_up(d.as_mut())?;
             self.poll_mute(os);
             d.show_page(&self.page_views())?;
             self.deck = Some(d);
@@ -440,7 +488,10 @@ impl Runner {
         }
         let redraw = std::mem::take(&mut self.redraw);
         if redraw {
-            self.deck.as_mut().expect("connected").set_brightness(self.profile.brightness)?;
+            let mut d = self.deck.take().expect("connected");
+            let set = self.set_up(d.as_mut());
+            self.deck = Some(d);
+            set?;
             self.poll_mute(os);
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
@@ -508,7 +559,7 @@ impl Runner {
         if alive_due {
             let load = |m: Option<f64>| m.unwrap_or_default().clamp(0.0, 100.0).round() as u8;
             let load = [load(self.metrics.cpu), load(self.metrics.ram), load(self.metrics.gpu)];
-            let data = crate::device::proto::small_window(self.profile.clock, load, &time_hms());
+            let data = crate::device::proto::small_window(self.profile.clock, load, &time_hms(), &today());
             self.deck.as_mut().expect("connected").keep_alive(&data)?;
             self.last_alive = Instant::now();
         }
@@ -530,6 +581,9 @@ mod tests {
         fn update_keys(&mut self, k: &[(KeyId, KeyView)]) -> anyhow::Result<()> { self.0.borrow_mut().update_keys(k) }
         fn set_brightness(&mut self, p: u8) -> anyhow::Result<()> { self.0.borrow_mut().set_brightness(p) }
         fn keep_alive(&mut self, d: &[u8]) -> anyhow::Result<()> { self.0.borrow_mut().keep_alive(d) }
+        fn set_standby(&mut self, m: u16) -> anyhow::Result<()> { self.0.borrow_mut().set_standby(m) }
+        fn set_standby_picture(&mut self, j: &[u8]) -> anyhow::Result<()> { self.0.borrow_mut().set_standby_picture(j) }
+        fn set_screen(&mut self, s: crate::device::ScreenView) { self.0.borrow_mut().set_screen(s) }
     }
 
     struct NoOs;
@@ -881,10 +935,43 @@ mod tests {
         step_dash(&mut r, &mock, &mut os, None);
         assert!(mock.borrow().display.is_empty());
         let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
-        p.clock = crate::profile::ClockCfg { view: crate::profile::ClockView::Stats, hours12: false };
+        p.clock.view = crate::profile::ClockView::Stats;
         r.reload(p);
         step_dash(&mut r, &mock, &mut os, None);
         assert_eq!(mock.borrow().display, ["0|10|0|12:00:00|0|24H|"], "sampled and sent without waiting");
+    }
+
+    #[test]
+    fn standby_and_background_reach_the_deck_and_the_picture_only_once() {
+        let dir = crate::profile::testutil::temp("run-standby");
+        std::fs::write(dir.join("s.jpg"), b"jpg").unwrap();
+        std::fs::write(dir.join("b.png"), b"png").unwrap();
+        let profile = || {
+            let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png") };
+            p
+        };
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            // Twice: a restarted service does not write the same picture again.
+            let (_, mock, opens) = setup();
+            let mut r = Runner::new(profile(), Default::default());
+            r.standby_marker = Some(dir.join("sent"));
+            run(&mut r, &mock, &opens, false, 1);
+            r.reload(profile());
+            run(&mut r, &mock, &opens, false, 1);
+            let m = mock.borrow();
+            assert_eq!(m.standby, Some(5));
+            assert_eq!(m.screen.background, Some(("png".to_string(), b"png".to_vec())));
+            seen.push(m.pictures.clone());
+        }
+        assert_eq!(seen, [vec![b"jpg".to_vec()], vec![]]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn date_line_looks_like_ulanzis() {
+        assert_eq!(date_line(2026, 12, 3, 4), "03.12.2026 Do");
     }
 
     #[test]
