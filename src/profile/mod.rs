@@ -103,6 +103,14 @@ impl Broken {
 
 pub use crate::device::proto::{ClockCfg, ClockView};
 
+/// Standby and the picture behind the wide display; empty paths = none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Screen {
+    pub standby_minutes: u16,
+    pub standby_picture: PathBuf,
+    pub background: PathBuf,
+}
+
 #[derive(Debug)]
 pub struct Profile {
     pub name: String,
@@ -110,6 +118,7 @@ pub struct Profile {
     pub pages: HashMap<String, Page>,
     pub brightness: u8,
     pub clock: ClockCfg,
+    pub screen: Screen,
     /// Global font from setting.json (label style + screen entry).
     pub font: serde_json::Value,
 }

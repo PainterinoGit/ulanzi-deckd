@@ -1,5 +1,5 @@
 //! deckd's own profile: `profile.json` plus `icons/` in one folder, readable and editable by hand.
-use super::{ClockCfg, KeyDef, Page, Profile};
+use super::{ClockCfg, KeyDef, Page, Profile, Screen};
 use anyhow::Context;
 use crate::key::{KeyId, SCREEN};
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,12 @@ struct File {
     brightness: u8,
     #[serde(default)]
     clock: ClockCfg,
+    #[serde(default)]
+    standby_minutes: u16,
+    #[serde(default)]
+    standby_picture: String,
+    #[serde(default)]
+    clock_background: String,
     font: Value,
     pages: BTreeMap<String, FilePage>,
 }
@@ -54,25 +60,30 @@ fn default_brightness() -> u8 {
     80
 }
 
+/// How the file names a picture: relative to the profile folder, "" = none.
+fn relative(dir: &Path, picture: &Path) -> anyhow::Result<String> {
+    match picture.as_os_str().is_empty() {
+        true => Ok(String::new()),
+        false => picture.strip_prefix(dir).map(|r| r.to_string_lossy().replace('\\', "/"))
+            .map_err(|_| anyhow::anyhow!("icon {} is outside the profile folder", picture.display())),
+    }
+}
+
 /// Writes `dir/profile.json`. Icon paths in `p` are empty or inside `dir`.
 pub fn save(dir: &Path, p: &Profile, source: &str) -> anyhow::Result<()> {
     let mut pages = BTreeMap::new();
     for (id, page) in &p.pages {
         let mut keys = BTreeMap::new();
         for (k, d) in &page.keys {
-            let icons = d.icons.iter()
-                .map(|i| match i.as_os_str().is_empty() {
-                    true => Ok(String::new()),
-                    false => i.strip_prefix(dir).map(|r| r.to_string_lossy().replace('\\', "/"))
-                        .map_err(|_| anyhow::anyhow!("icon {} is outside the profile folder", i.display())),
-                })
-                .collect::<anyhow::Result<_>>()?;
+            let icons = d.icons.iter().map(|i| relative(dir, i)).collect::<anyhow::Result<_>>()?;
             keys.insert(k.to_string(), FileKey { action: d.action.clone(), param: d.param.clone(), title: d.title.clone(), font: d.font.clone(), icons });
         }
         pages.insert(id.clone(), FilePage { name: page.name.clone(), keys });
     }
     let file = File { version: VERSION, name: p.name.clone(), source: source.into(), start_page: p.start_page.clone(),
-        brightness: p.brightness, clock: p.clock, font: p.font.clone(), pages };
+        brightness: p.brightness, clock: p.clock, standby_minutes: p.screen.standby_minutes,
+        standby_picture: relative(dir, &p.screen.standby_picture)?, clock_background: relative(dir, &p.screen.background)?,
+        font: p.font.clone(), pages };
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(FILE), serde_json::to_string_pretty(&file)?)?;
     Ok(())
@@ -341,7 +352,10 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
         }
         pages.insert(id, Page { name: page.name, keys });
     }
-    Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), clock: file.clock, font: file.font })
+    Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), clock: file.clock,
+        screen: Screen { standby_minutes: file.standby_minutes, standby_picture: inside(dir, &file.standby_picture),
+            background: inside(dir, &file.clock_background) },
+        font: file.font })
 }
 
 /// A relative path that stays below the profile folder.
@@ -450,15 +464,19 @@ mod tests {
     }
 
     #[test]
-    fn clock_display_is_read_and_kept() {
-        let text = r#"{"version":1,"name":"n","start_page":"a","font":{},"clock":{"view":"stats","hours12":true},"pages":{"a":{}}}"#;
+    fn device_settings_are_read_and_kept() {
+        let text = r#"{"version":1,"name":"n","start_page":"a","font":{},"clock":{"view":"date"},"standby_minutes":15,
+            "standby_picture":"icons/a.jpg","clock_background":"../outside.png","pages":{"a":{}}}"#;
         let dir = write("own-clock", text);
         let p = load(&dir).unwrap();
-        assert_eq!((p.clock.view, p.clock.hours12), (ClockView::Stats, true));
+        assert_eq!((p.clock.view, p.screen.standby_minutes), (ClockView::Date, 15));
+        assert_eq!(p.screen.standby_picture, dir.join("icons/a.jpg"));
+        assert_eq!(p.screen.background, PathBuf::new(), "nothing outside the profile");
         save(&dir, &p, "").unwrap();
-        assert_eq!(load(&dir).unwrap().clock, p.clock);
+        assert_eq!(load(&dir).unwrap().screen, p.screen);
         let plain = write("own-noclock", r#"{"version":1,"name":"n","start_page":"a","font":{},"pages":{"a":{}}}"#);
-        assert_eq!(load(&plain).unwrap().clock, ClockCfg::default());
+        let p = load(&plain).unwrap();
+        assert_eq!((p.clock, p.screen), Default::default());
         for d in [dir, plain] {
             std::fs::remove_dir_all(d).unwrap();
         }

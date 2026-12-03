@@ -33,10 +33,12 @@ of continuation data without a header, padded with `00`. Incoming reports always
 | Handshake | `0x0003` | empty; **must come first**, the device ignores everything before it |
 | Set keys (whole page) | `0x0001` | ZIP, see below |
 | Update keys | `0x000d` | ZIP with the changed keys only |
-| Display data | `0x0006` | ASCII `"<mode>\|<cpu>\|<mem>\|HH:MM:SS\|<gpu>\|24H\|"`, mode `1` = clock. From strmdck, not in our capture: mode `0` = load and time, `2` = background; `12H` is a guess |
+| Display data | `0x0006` | ASCII `"<mode>\|<cpu>\|<mem>\|HH:MM:SS\|<gpu>\|24H\|"`, modes: `0` load, `1` clock, `2` background picture only, `200` clock with date (`201`–`203`: other date lines); the date, e.g. `03.12.2026 Do`, follows `24H\|` |
 | Brightness | `0x000a` | ASCII number, e.g. `"85"` |
 | Label style | `0x000b` | JSON `{"Align","Color"(int),"FontName","ShowTitle","Size","Weight"}` |
-| Unknown | `0x001a` | `"0"` (sent by Ulanzi Studio at start) |
+| Standby after | `0x001a` | ASCII minutes without a key press, `"0"` = never (unit as in Ulanzi's `SleepTime`) |
+| Standby picture | `0x0009` | ZIP with one file `unnamed.jpg`, 1220 × 708; the deck keeps it |
+| Unknown | `0x000e` | empty; sent when Ulanzi Studio quits |
 
 Start sequence of Ulanzi Studio: `0x0003` → `0x000b` → `0x0003` → `0x000a` → `0x001a` → `0x0001`.
 Ulanzi sends display data about every 5 s and after each key press; deckd does the same as keep-alive.
@@ -54,7 +56,7 @@ Index → key: `col = index % 5`, `row = index / 5`, key name `"{col}_{row}"` as
 
 - `manifest.json` plus `Images/<name>` with the original icon files (PNG or SVG, not scaled; the device scales).
 - Manifest: `{"<col>_<row>": {"State": 0, "ViewParam": [{"Font": {...}, "Icon": "Images/<name>", "Text": "<title>"}]}}`,
-  one ViewParam entry (the current state). Ulanzi also sends `"3_2": {"SmallViewMode": 1, ...}` for the display.
+  one ViewParam entry (the current state). Ulanzi also sends `"3_2": {"SmallViewMode": 1, ...}` for the display (`SmallViewMode` = view; its `Icon`, 458 × 196, is the picture behind the display).
 - **The device draws the title itself** using the font in the manifest.
 - **The device caches icons by file name**: a changed image needs a new name. deckd derives names from the content
   (and adds a salt for partial updates).

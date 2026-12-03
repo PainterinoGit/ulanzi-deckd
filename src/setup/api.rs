@@ -129,6 +129,7 @@ impl Api {
             },
             ("POST", "/api/editor/icon") => return self.editor.add_icon(body),
             ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
+            ("POST", "/api/editor/screen-picture") => return self.editor.add_screen_picture(body),
             ("POST", "/api/editor/press") => return self.press(parsed()),
             ("GET", "/api/editor/online") => Ok(self.online.state()),
             ("POST", p) if p.starts_with("/api/editor/online-") => match parsed() {
@@ -530,6 +531,13 @@ mod tests {
         assert_eq!((code, &v["packs"]), (200, &serde_json::json!([])));
         assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"remove","pack":"u:x"}"#).0, 400);
         assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"format"}"#).0, 400);
+        std::fs::create_dir_all(e.dir.join("cfg/profile")).unwrap();
+        std::fs::write(e.dir.join("cfg/profile/profile.json"), "{}").unwrap();
+        let (code, v) = json(api.handle("POST", "/api/editor/screen-picture", br#"{"kind":"standby","data":"data:image/jpeg;base64,/9j/2Q=="}"#));
+        assert!(code == 200 && v["icon"].as_str().unwrap().ends_with(".jpg"), "{v}");
+        for bad in [r#"{"kind":"standby","data":"data:image/png;base64,iVBORw0KGgo="}"#, r#"{"kind":"background","data":"data:image/png;base64,TVo="}"#, r#"{"kind":"x"}"#] {
+            assert_eq!(api.handle("POST", "/api/editor/screen-picture", bad.as_bytes()).0, 400, "{bad}");
+        }
         assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"take","pack":"u:x"}"#).0, 400);
         let file = e.dir.join("My Pack.streamDeckIconPack");
         let mut w = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
