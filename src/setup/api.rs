@@ -117,6 +117,9 @@ impl Api {
                 Some(kind) if super::lists::is_pick_kind(&kind) => (self.pick)(&kind).map(|p| json!({"path": p})),
                 _ => return (400, json!({"error": "unknown file kind"}).to_string()),
             },
+            ("GET", "/api/editor/packs") => return self.editor.packs(),
+            ("POST", "/api/editor/icon") => return self.editor.add_icon(body),
+            ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
             ("GET", "/api/editor/profile") => {
                 let ulanzi = self.status.lock().expect("status lock").profile_source == Some(crate::profile::Source::Ulanzi);
                 return self.editor.get(ulanzi);
@@ -318,7 +321,7 @@ mod tests {
                 on_copied: Box::new(|_| {}),
                 make_report: Box::new(|| anyhow::bail!("no report in tests")),
                 import: Box::new(|_| anyhow::bail!("no import in tests")),
-                editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile")),
+                editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile"), self.dir.join("packs")),
                 lists: crate::setup::lists::Lists { obs: Box::new(|| None), audio: Box::new(|| Ok(vec![])), discord: Default::default() },
                 pick: Box::new(|_| anyhow::bail!("no dialog in tests")),
                 logins: Logins::default(),
@@ -374,6 +377,26 @@ mod tests {
         assert_eq!((code, &v["path"]), (200, &json!(r"C:\\x.mp3")));
         assert!(json(api.handle("POST", "/api/editor/pick", br#"{"kind":"program"}"#)).1["path"].is_null(), "cancelled");
         assert_eq!(api.handle("POST", "/api/editor/pick", br#"{"kind":"secrets"}"#).0, 400);
+    }
+
+    #[test]
+    fn icon_routes() {
+        let e = Env::new("ic");
+        let mut api = e.api();
+        assert_eq!(json(api.handle("GET", "/api/editor/packs", b"")).0, 200);
+        let pic = e.dir.join("p.png");
+        std::fs::write(&pic, b"\x89PNG\r\n\x1a\n1").unwrap();
+        let body = serde_json::json!({"file": pic}).to_string();
+        assert_eq!(api.handle("POST", "/api/editor/icon", body.as_bytes()).0, 409, "no own profile yet");
+        std::fs::create_dir_all(e.dir.join("cfg/profile")).unwrap();
+        std::fs::write(e.dir.join("cfg/profile/profile.json"), "{}").unwrap();
+        let (code, v) = json(api.handle("POST", "/api/editor/icon", body.as_bytes()));
+        assert_eq!(code, 200, "{v}");
+        let icon = v["icon"].as_str().unwrap().to_string();
+        let (_, d) = json(api.handle("POST", "/api/editor/icon-data", serde_json::json!({"icons": [icon]}).to_string().as_bytes()));
+        assert!(d[&icon].as_str().unwrap().starts_with("data:image/png;base64,"));
+        assert_eq!(api.handle("POST", "/api/editor/icon", br#"{"pack":"..","id":"x.png"}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/editor/icon", br#"{}"#).0, 400);
     }
 
     #[test]

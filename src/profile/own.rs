@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 pub const FILE: &str = "profile.json";
 /// Copy of the last file that loaded, used when a start finds a broken `profile.json`.
-const LAST_GOOD: &str = "profile.last-good.json";
+pub(crate) const LAST_GOOD: &str = "profile.last-good.json";
 const VERSION: u64 = 1;
 
 #[derive(Serialize, Deserialize)]
@@ -182,7 +182,7 @@ fn build(dir: &Path, mut p: Profile) -> anyhow::Result<ImportReport> {
     Ok(ImportReport { pages: p.pages.len(), keys, icons: stored.len(), missing, backup: None, missing_ids })
 }
 
-fn hash16(bytes: &[u8]) -> String {
+pub(crate) fn hash16(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
@@ -343,7 +343,7 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
 }
 
 /// A relative path that stays below the profile folder.
-fn is_inside(rel: &str) -> bool {
+pub(crate) fn is_inside(rel: &str) -> bool {
     Path::new(rel).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 

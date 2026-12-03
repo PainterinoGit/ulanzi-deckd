@@ -2,6 +2,7 @@
 //! document back. The service is the only writer, and never over a change it has not seen.
 
 use crate::profile::own;
+use super::icons;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -13,6 +14,10 @@ pub struct Editor {
     /// The own profile folder.
     dir: PathBuf,
     backed_up: bool,
+    /// Ulanzi Studio's downloaded icon packs.
+    packs: PathBuf,
+    /// Unused icons are removed once, before this session changes anything.
+    cleaned: bool,
 }
 
 fn rev(bytes: &[u8]) -> String {
@@ -25,12 +30,46 @@ fn reply(code: u16, v: Value) -> (u16, String) {
 }
 
 impl Editor {
-    pub fn new(profile_dir: PathBuf) -> Self {
-        Editor { dir: profile_dir, backed_up: false }
+    pub fn new(profile_dir: PathBuf, packs: PathBuf) -> Self {
+        Editor { dir: profile_dir, backed_up: false, packs, cleaned: false }
+    }
+
+    pub fn packs(&self) -> (u16, String) {
+        reply(200, icons::packs(&self.packs))
+    }
+
+    /// `{"file": path}` or `{"pack", "id"}`: takes the picture into the profile.
+    pub fn add_icon(&self, body: &[u8]) -> (u16, String) {
+        let v: Value = serde_json::from_slice(body).unwrap_or_default();
+        if !self.dir.join(own::FILE).is_file() {
+            return reply(409, json!({"error": "take the profile over first"}));
+        }
+        let added = match (v["file"].as_str(), v["pack"].as_str(), v["id"].as_str()) {
+            (Some(file), ..) => icons::add_file(&self.dir, std::path::Path::new(file)),
+            (None, Some(pack), Some(id)) => icons::pack_file(&self.packs, pack, id).and_then(|f| icons::add_file(&self.dir, &f)),
+            _ => Err(anyhow::anyhow!("expected a file or a pack icon")),
+        };
+        match added {
+            Ok(icon) => reply(200, json!({"icon": icon})),
+            Err(e) => reply(400, json!({"error": format!("{e:#}")})),
+        }
+    }
+
+    /// `{"icons": [...]}` (profile) or `{"pack", "ids": [...]}`: pictures as data addresses.
+    pub fn icon_data(&self, body: &[u8]) -> (u16, String) {
+        let v: Value = serde_json::from_slice(body).unwrap_or_default();
+        let strings = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect::<Vec<_>>();
+        reply(200, match v["pack"].as_str() {
+            Some(pack) => json!(icons::pack_data(&self.packs, pack, &strings("ids"))),
+            None => json!(icons::data(&self.dir, &strings("icons"))),
+        })
     }
 
     /// `ulanzi`: deckd runs on the Ulanzi profile (there is nothing to edit yet).
     pub fn get(&mut self, ulanzi: bool) -> (u16, String) {
+        if !std::mem::replace(&mut self.cleaned, true) {
+            icons::remove_unused(&self.dir);
+        }
         let Ok(bytes) = std::fs::read(self.dir.join(own::FILE)) else {
             return reply(200, json!({"source": ulanzi.then_some("ulanzi")}));
         };
@@ -93,7 +132,7 @@ mod tests {
             let (ulanzi, base) = (ulanzi_copy(&format!("ed-{tag}-u")), temp(&format!("ed-{tag}-d")));
             crate::profile::own::import(&ulanzi, &base).unwrap();
             let dir = base.join(crate::profile::own::DIR);
-            Env { editor: Editor::new(dir.clone()), dir, ulanzi }
+            Env { editor: Editor::new(dir.clone(), PathBuf::new()), dir, ulanzi }
         }
         fn get(&mut self) -> (u16, Value) {
             let r = self.editor.get(false);
@@ -130,7 +169,7 @@ mod tests {
 
     #[test]
     fn without_own_profile_there_is_no_document() {
-        let mut ed = Editor::new(temp("ed-none").join("profile"));
+        let mut ed = Editor::new(temp("ed-none").join("profile"), PathBuf::new());
         let v: Value = serde_json::from_str(&ed.get(true).1).unwrap();
         assert_eq!((&v["source"], v.get("doc")), (&json!("ulanzi"), None));
         let v: Value = serde_json::from_str(&ed.get(false).1).unwrap();
@@ -195,6 +234,18 @@ mod tests {
         }
         assert_eq!(e.editor.put(b"not json").0, 400);
         assert_eq!(e.file(), before);
+    }
+
+    #[test]
+    fn first_read_removes_unused_icons() {
+        let mut e = Env::new("gc");
+        let stray = e.dir.join("icons").join("0123456789abcdef.png");
+        std::fs::write(&stray, "x").unwrap();
+        e.get();
+        assert!(!stray.exists());
+        std::fs::write(&stray, "x").unwrap();
+        e.get();
+        assert!(stray.exists(), "never during a session: undo may still need it");
     }
 
     #[test]
