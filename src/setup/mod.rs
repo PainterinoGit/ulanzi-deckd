@@ -24,6 +24,13 @@ impl Setup {
         Setup { server: None }
     }
 
+    /// Stops the server; the next `open` starts a new one with a new token.
+    pub fn close(&mut self) {
+        if let Some(s) = self.server.take() {
+            s.stop();
+        }
+    }
+
     pub fn open(&mut self, make_api: impl FnOnce() -> server::ApiFn, page: &'static str, idle: Duration,
                 opener: &dyn Fn(&str) -> bool, after_done: impl FnOnce() + Send + 'static) -> anyhow::Result<Opened> {
         if !self.server.as_ref().is_some_and(|s| s.running()) {
@@ -208,6 +215,20 @@ mod tests {
         assert!(PAGE.contains("type=\"password\""), "secret field is a password field");
         assert!(PAGE.contains("X-Deckd-Token") && PAGE.contains("replaceState"), "token sent as header, removed from the address bar");
         assert!(!PAGE.contains("innerHTML"), "names from Discord/profile are set as text, never as HTML");
+    }
+
+    #[test]
+    fn close_forgets_the_server() {
+        let mut s = Setup::default();
+        let urls = std::cell::RefCell::new(Vec::new());
+        let opener = |u: &str| {
+            urls.borrow_mut().push(u.to_string());
+            true
+        };
+        s.open(api, "x", Duration::from_secs(60), &opener, || {}).unwrap();
+        s.close();
+        s.open(api, "x", Duration::from_secs(60), &opener, || {}).unwrap();
+        assert_ne!(urls.borrow()[0], urls.borrow()[1], "new server, new token");
     }
 
     #[test]
