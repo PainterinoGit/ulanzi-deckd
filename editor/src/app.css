@@ -185,6 +185,10 @@
   .colours label { display: grid; gap: var(--s1); }
   .colours label.check { display: flex; align-items: center; min-height: 36px; }
   .colours input[type=color] { width: 56px; height: 36px; padding: 4px; }
+  .more { display: grid; gap: var(--s2); border-top: 1px solid var(--line); padding-top: var(--s3); }
+  .more p, .more .row, .more .field { margin: 0; }
+  .more progress { width: 100%; height: 10px; accent-color: var(--accent); }
+  .more a { color: var(--accent); }
   .sets { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
   .sets li { display: grid; gap: var(--s2); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s3); }
   .sets progress { width: 100%; height: 10px; accent-color: var(--accent); }

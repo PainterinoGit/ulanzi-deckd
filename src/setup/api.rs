@@ -122,6 +122,7 @@ impl Api {
                 _ => return (400, json!({"error": "unknown file kind"}).to_string()),
             },
             ("GET", "/api/editor/packs") => return self.editor.packs(),
+            ("GET", "/api/editor/library") => Ok(self.editor.job.state()),
             ("POST", "/api/editor/library") => match parsed() {
                 Some(v) => return self.library(&v),
                 None => return bad_json(),
@@ -293,7 +294,8 @@ impl Api {
         Ok(json!({"autostart": true, "restart_from": moved.then(|| p.installed_exe.display().to_string())}))
     }
 
-    /// `{"op": "add-folder"|"remove"|"take"|"hide"|"show", "pack"}`: answers the new list of local sources.
+    /// `{"op": "add-folder"|"import"|"remove"|"hide"|"show", "pack"}`: answers the new list of local sources.
+    /// `{"op": "github", "url"}` starts a download, "cancel" stops it.
     fn library(&mut self, v: &serde_json::Value) -> (u16, String) {
         let pack = v["pack"].as_str().unwrap_or_default();
         let mut added = None;
@@ -304,7 +306,19 @@ impl Api {
                 Err(e) => Err(e),
             },
             "remove" => self.editor.library.remove(pack),
-            "take" => self.editor.library.take(pack),
+            "import" => match (self.pick)("pack") {
+                Ok(Some(path)) => super::import::file(&path, self.editor.library.base()).map(|id| added = Some(id)),
+                Ok(None) => Ok(()),
+                Err(e) => Err(e),
+            },
+            "github" => {
+                let dir = self.editor.library.base().to_path_buf();
+                self.editor.job.start(v["url"].as_str().unwrap_or_default(), &dir)
+            }
+            "cancel" => {
+                self.editor.job.cancel();
+                Ok(())
+            }
             "hide" => self.editor.library.hide(pack, true),
             "show" => self.editor.library.hide(pack, false),
             _ => return (400, json!({"error": "unknown operation"}).to_string()),
@@ -512,6 +526,20 @@ mod tests {
         assert_eq!((code, &v["packs"]), (200, &serde_json::json!([])));
         assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"remove","pack":"u:x"}"#).0, 400);
         assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"format"}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"take","pack":"u:x"}"#).0, 400);
+        let file = e.dir.join("My Pack.streamDeckIconPack");
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+        w.start_file("a.png", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut w, b"\x89PNG\r\n\x1a\n1").unwrap();
+        w.finish().unwrap();
+        api.pick = Box::new(move |kind| {
+            assert_eq!(kind, "pack");
+            Ok(Some(file.clone()))
+        });
+        let (code, v) = json(api.handle("POST", "/api/editor/library", br#"{"op":"import"}"#));
+        assert_eq!((code, &v["added"]), (200, &serde_json::json!("o:My Pack")), "{v}");
+        assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"github","url":"https://evil.example/a/b"}"#).0, 400);
+        assert_eq!(json(api.handle("GET", "/api/editor/library", b"")).1["running"], false);
     }
 
     #[test]

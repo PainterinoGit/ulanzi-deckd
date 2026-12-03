@@ -4,7 +4,8 @@
   import { t } from "../lib/i18n";
   import Downloads from "./Downloads.svelte";
   import { endDrag, startDrag } from "./drag";
-  import type { OnlineSet } from "./online";
+  import Import from "./Import.svelte";
+  import type { Job, OnlineSet } from "./online";
 
   let { at, onpick, onclose }: { at: string; onpick: (ref: string, at: string) => void; onclose: () => void } = $props();
   type Pack = { id: string; name: string; kind: "ulanzi" | "own" | "folder"; hidden: boolean; icons: { id: string; name: string }[] };
@@ -50,6 +51,7 @@
       if (first && chosen === "all") chosen = first.id;
     }).catch(() => {});
     refresh().catch(() => {});
+    askJob().catch(() => {});
   });
   // Progress is asked for only while something downloads.
   $effect(() => {
@@ -122,17 +124,40 @@
     const r = await api("POST", "/api/editor/pick", { kind: "image" });
     if (r.data.path) await add("/api/editor/icon", { file: r.data.path }, asked);
   }
-  /** Linking, copying, hiding and removing local sources. */
-  async function manage(op: "add-folder" | "remove" | "take" | "hide" | "show", pack?: string) {
+  let job = $state.raw<Job>({ running: false, bytes: 0, error: null, added: null });
+  async function askJob() {
+    const r = await api("GET", "/api/editor/library");
+    if (r.status !== 200) return;
+    const finished = job.running && !r.data.running;
+    job = r.data;
+    if (finished && job.added) {
+      packs = (await api("GET", "/api/editor/packs")).data;
+      chosen = job.added;
+    }
+  }
+  $effect(() => {
+    if (!job.running) return;
+    const timer = setTimeout(() => askJob().catch(() => (job = { ...job })), 1000);
+    return () => clearTimeout(timer);
+  });
+  async function fromGitHub(url: string) {
+    error = "";
+    const r = await api("POST", "/api/editor/library", { op: "github", url });
+    if (r.status !== 200) return void (error = t("problem", r.data.error || r.status));
+    job = { running: true, bytes: 0, error: null, added: null };
+    await askJob();
+  }
+  /** Linking, importing, hiding and removing local sources. */
+  async function manage(op: "add-folder" | "import" | "remove" | "hide" | "show" | "cancel", pack?: string) {
     error = "";
     confirming = false;
     const r = await api("POST", "/api/editor/library", pack ? { op, pack } : { op });
     if (r.status !== 200) return void (error = t("problem", r.data.error || r.status));
+    if (op === "cancel") return askJob();
     packs = r.data.packs;
     // A removed source's pictures must not answer for a new one of the same name.
     if (op === "remove") for (const k of Object.keys(pictures)) if (k.startsWith(`${pack}/`)) delete pictures[k];
     if (r.data.added) chosen = r.data.added;
-    else if (op === "take") chosen = pack!.replace(/^u:/, "o:");
     else if (!chosen.startsWith("online:") && !packs.some((p) => p.id === chosen && !p.hidden)) chosen = "all";
   }
   /** Download, cancel and delete, from both tabs. */
@@ -161,6 +186,7 @@
   {#if error}<p class="st bad" role="alert">{error}</p>{/if}
   {#if tab === "download"}
     <Downloads {sets} {act} />
+    <Import {job} onfile={() => manage("import")} onrepo={fromGitHub} oncancel={() => manage("cancel")} />
   {:else}
     <div class="field"><label for="pack">{t("source")}</label>
       <select id="pack" bind:value={chosen} onchange={pickSource}>
@@ -171,7 +197,6 @@
     {#if mine}
       <div class="row">
         {#if mine.kind === "ulanzi"}
-          <button type="button" class="secondary" id="pack-take" onclick={() => manage("take", mine.id)}>{t("takePack")}</button>
           <button type="button" class="secondary" id="pack-hide" onclick={() => manage("hide", mine.id)}>{t("hidePack")}</button>
         {:else if confirming}
           <span class="hint">{t(mine.kind === "folder" ? "reallyUnlink" : "reallyDelete")}</span>
