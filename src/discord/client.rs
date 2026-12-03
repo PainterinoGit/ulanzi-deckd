@@ -42,6 +42,9 @@ pub struct Voice {
     pub in_volume: Option<i64>,
     /// Name of the output device Discord uses ("Kopfhörer (Realtek USB Audio)").
     pub out_device: Option<String>,
+    /// All audio devices Discord offers, as (id, name); for the editor's lists.
+    pub inputs: Vec<(String, String)>,
+    pub outputs: Vec<(String, String)>,
 }
 
 /// Steps for VolumeCycle: the first one above `cur`, after the last back to the first.
@@ -77,6 +80,11 @@ pub struct Auth {
     pub api: String,
 }
 
+fn devices(v: &Value, direction: &str) -> Vec<(String, String)> {
+    v[direction]["available_devices"].as_array().into_iter().flatten()
+        .filter_map(|d| Some((d["id"].as_str()?.to_string(), d["name"].as_str()?.to_string()))).collect()
+}
+
 fn voice_of(v: &Value) -> Voice {
     let vol = |d: &str| v[d]["volume"].as_f64().map(|x| x.round() as i64);
     Voice {
@@ -90,6 +98,8 @@ fn voice_of(v: &Value) -> Voice {
             v["output"]["available_devices"].as_array().into_iter().flatten()
                 .find(|d| &d["id"] == id).and_then(|d| d["name"].as_str()).map(str::to_string)
         },
+        inputs: devices(v, "input"),
+        outputs: devices(v, "output"),
     }
 }
 
@@ -343,8 +353,7 @@ impl<'a, W: Write> Session<'a, W> {
                 self.set_voice_settings(json!({ dev: {"volume": v} }))
             }
             Cmd::CycleOutput(names) => {
-                let devices: Vec<(String, String)> = self.voice["output"]["available_devices"].as_array().into_iter().flatten()
-                    .filter_map(|d| Some((d["id"].as_str()?.to_string(), d["name"].as_str()?.to_string()))).collect();
+                let devices = devices(&self.voice, "output");
                 let wanted: Vec<&(String, String)> = names.iter()
                     .filter_map(|n| devices.iter().find(|(_, name)| name.contains(n.as_str()))).collect();
                 anyhow::ensure!(!wanted.is_empty(), "none of {names:?} among Discord's output devices");

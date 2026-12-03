@@ -36,10 +36,11 @@ impl Window {
         self.generation
     }
 
-    /// Shows the page at `url` in the window: the living one, else a new one. False: no window, use the browser.
-    pub fn show(&mut self, url: &str, spawn: &dyn Fn() -> std::io::Result<Box<dyn Proc>>, wait: Duration) -> bool {
+    /// Shows `view` of the page at `url` in the window: the living one, else a new one. False: no window, use
+    /// the browser.
+    pub fn show(&mut self, url: &str, view: &str, spawn: &dyn Fn() -> std::io::Result<Box<dyn Proc>>, wait: Duration) -> bool {
         if let Some((p, shown)) = &mut self.open {
-            if shown == url && !p.exited() && p.send("show") {
+            if shown == url && !p.exited() && p.send(&format!("show {view}")) {
                 return true;
             }
         }
@@ -59,7 +60,7 @@ impl Window {
                 return false;
             }
         };
-        if !(p.send(&format!("url {url}")) && p.ready(wait)) {
+        if !(p.send(&format!("url {url}#{view}")) && p.ready(wait)) {
             p.kill();
             tracing::warn!("setup window failed, using the browser (WebView2 missing or broken?)");
             self.failed = Some(url.to_string());
@@ -113,7 +114,7 @@ fn allow_foreground(child: &Child) {
 
 impl Proc for Process {
     fn send(&mut self, line: &str) -> bool {
-        if line == "show" {
+        if line.starts_with("show") {
             allow_foreground(&self.child);
         }
         self.stdin.as_mut().is_some_and(|s| writeln!(s, "{line}").and_then(|_| s.flush()).is_ok())
@@ -177,14 +178,14 @@ mod tests {
             s.lock().unwrap().spawns += 1;
             Ok(Box::new(Fake(s.clone())))
         };
-        w.show(url, &spawn, Duration::from_millis(1))
+        w.show(url, "keys", &spawn, Duration::from_millis(1))
     }
 
     #[test]
     fn first_show_spawns_and_sends_url() {
         let (mut w, s) = (Window::new(), Arc::default());
         assert!(show(&mut w, &s, "http://x"));
-        assert_eq!(s.lock().unwrap().lines, ["url http://x"]);
+        assert_eq!(s.lock().unwrap().lines, ["url http://x#keys"]);
         assert_eq!(w.generation(), 1);
     }
 
@@ -194,7 +195,7 @@ mod tests {
         show(&mut w, &s, "http://x");
         assert!(show(&mut w, &s, "http://x"));
         let s = s.lock().unwrap();
-        assert_eq!((s.spawns, s.lines.last().unwrap().as_str()), (1, "show"));
+        assert_eq!((s.spawns, s.lines.last().unwrap().as_str()), (1, "show keys"));
     }
 
     #[test]
@@ -204,7 +205,7 @@ mod tests {
         show(&mut w, &s, "http://y");
         let s = s.lock().unwrap();
         assert_eq!((s.spawns, s.killed), (2, 1), "the stale one goes at once: never two windows");
-        assert_eq!(s.lines, ["url http://x", "url http://y"]);
+        assert_eq!(s.lines, ["url http://x#keys", "url http://y#keys"]);
     }
 
     #[test]
@@ -225,7 +226,7 @@ mod tests {
     #[test]
     fn spawn_error_means_false() {
         let mut w = Window::new();
-        assert!(!w.show("http://x", &|| Err(std::io::Error::other("no")), Duration::ZERO));
+        assert!(!w.show("http://x", "keys", &|| Err(std::io::Error::other("no")), Duration::ZERO));
     }
 
     #[test]

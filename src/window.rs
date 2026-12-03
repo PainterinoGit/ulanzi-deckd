@@ -13,6 +13,14 @@ const DATA_LIMIT: u64 = 50 * 1024 * 1024;
 /// Resource ID of deckd's logo in the exe (see build.rs).
 const ICON: u16 = 1;
 
+/// A closing window waits this long at most for the page to finish saving.
+const CLOSE_LIMIT: Duration = Duration::from_secs(3);
+
+/// `busy`: the page's last answer to `window.__deckdBusy === true`, None while there is none.
+fn may_exit(busy: Option<&str>, waited: Duration) -> bool {
+    waited >= CLOSE_LIMIT || busy.is_some_and(|b| b != "true")
+}
+
 /// WebView2 failure kinds after which the window can only show a dead page: the browser (0) or the
 /// page's render process (1) ended. Others recover by themselves.
 fn fatal(kind: i32) -> bool {
@@ -22,15 +30,20 @@ fn fatal(kind: i32) -> bool {
 #[derive(Debug, PartialEq)]
 pub enum Line {
     Url(String),
-    Show,
+    /// To the front, on this view if one is named.
+    Show(Option<&'static str>),
     Close,
+    /// Not an order: the page's answer to "are you still saving?".
+    Busy(String),
 }
 
 /// One order from the service; None = stdin ended, so the service is gone.
 pub fn parse_line(line: Option<&str>) -> Option<Line> {
     let Some(line) = line else { return Some(Line::Close) };
     match line.trim() {
-        "show" => Some(Line::Show),
+        "show" => Some(Line::Show(None)),
+        "show keys" => Some(Line::Show(Some("keys"))),
+        "show setup" => Some(Line::Show(Some("setup"))),
         "close" => Some(Line::Close),
         l => l.strip_prefix("url ").filter(|u| u.starts_with("http://127.0.0.1:")).map(|u| Line::Url(u.into())),
     }
@@ -124,7 +137,7 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     // Hidden until the web view stands: without WebView2 no empty window flashes before the browser opens.
     let window = tao::window::WindowBuilder::new()
         .with_title("deckd")
-        .with_inner_size(tao::dpi::LogicalSize::new(900.0, 800.0))
+        .with_inner_size(tao::dpi::LogicalSize::new(1180.0, 820.0))
         .with_visible(false)
         .with_window_icon(icon(32))
         .with_taskbar_icon(icon(256))
@@ -153,6 +166,7 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     window.set_visible(true);
 
     let proxy = events.create_proxy();
+    let ask = events.create_proxy();
     std::thread::spawn(move || {
         let mut input = std::io::stdin().lock();
         loop {
@@ -170,22 +184,53 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     std::io::stdout().flush()?;
 
     let mut close_at: Option<Instant> = None;
+    let mut closing: Option<Instant> = None;
+    let mut busy: Option<String> = None;
+    let answers = ask;
     events.run(move |event, _, flow| {
-        let _alive = &view;
-        *flow = close_at.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
+        const LOOK: Duration = Duration::from_millis(100);
+        // Leaving a text field saves it; the window is gone for the user at once and ends when the save is.
+        let begin = |closing: &mut Option<Instant>| {
+            if closing.is_none() {
+                *closing = Some(Instant::now());
+                window.set_visible(false);
+                let _ = view.evaluate_script("document.activeElement?.blur()");
+            }
+        };
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
-            Event::UserEvent(Line::Show) => {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => begin(&mut closing),
+            Event::UserEvent(Line::Show(to)) if closing.is_none() => {
+                if let Some(to) = to {
+                    let _ = view.evaluate_script(&format!("document.activeElement?.blur(); location.hash='{to}'"));
+                }
                 window.set_minimized(false);
                 window.set_focus();
             }
             Event::UserEvent(Line::Close) => {
-                let at = *close_at.get_or_insert_with(|| Instant::now() + CLOSE_DELAY);
-                *flow = ControlFlow::WaitUntil(at);
+                close_at.get_or_insert_with(|| Instant::now() + CLOSE_DELAY);
             }
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => *flow = ControlFlow::Exit,
+            Event::UserEvent(Line::Busy(answer)) => busy = Some(answer),
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                if let Some(since) = closing {
+                    if may_exit(busy.as_deref(), since.elapsed()) {
+                        *flow = ControlFlow::Exit;
+                        return;
+                    }
+                    let answers = answers.clone();
+                    let _ = view.evaluate_script_with_callback("window.__deckdBusy === true", move |a| {
+                        let _ = answers.send_event(Line::Busy(a));
+                    });
+                } else if close_at.is_some_and(|at| at <= Instant::now()) {
+                    begin(&mut closing);
+                }
+            }
             _ => {}
         }
+        *flow = match (closing, close_at) {
+            (Some(_), _) => ControlFlow::WaitUntil(Instant::now() + LOOK),
+            (None, Some(at)) => ControlFlow::WaitUntil(at),
+            (None, None) => ControlFlow::Wait,
+        };
     })
 }
 
@@ -196,7 +241,10 @@ mod tests {
     #[test]
     fn lines() {
         assert_eq!(parse_line(Some("url http://127.0.0.1:5/?t=a\r\n")), Some(Line::Url("http://127.0.0.1:5/?t=a".into())));
-        assert_eq!(parse_line(Some("show\n")), Some(Line::Show));
+        assert_eq!(parse_line(Some("show\n")), Some(Line::Show(None)));
+        assert_eq!(parse_line(Some("show keys\n")), Some(Line::Show(Some("keys"))));
+        assert_eq!(parse_line(Some("show setup")), Some(Line::Show(Some("setup"))));
+        assert_eq!(parse_line(Some("show x');alert(1)//")), None, "only the two views reach the page");
         assert_eq!(parse_line(Some("close")), Some(Line::Close));
         assert_eq!(parse_line(None), Some(Line::Close), "the service is gone");
         assert_eq!(parse_line(Some("rm -rf")), None);
@@ -229,6 +277,16 @@ mod tests {
         assert!(fatal(1), "render process exited");
         assert!(!fatal(2), "unresponsive: it may come back");
         assert!(!fatal(6), "GPU process: WebView2 restarts it itself");
+    }
+
+    #[test]
+    fn closing_waits_for_a_running_save_but_not_for_ever() {
+        let s = Duration::from_millis;
+        assert!(may_exit(Some("false"), s(0)), "nothing to save");
+        assert!(may_exit(Some("null"), s(0)), "a page without an editor");
+        assert!(!may_exit(Some("true"), s(100)), "still saving");
+        assert!(!may_exit(None, s(100)), "no answer yet");
+        assert!(may_exit(Some("true"), CLOSE_LIMIT) && may_exit(None, CLOSE_LIMIT), "never stuck");
     }
 
     #[test]

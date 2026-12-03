@@ -43,6 +43,24 @@ pub fn default_render_id() -> anyhow::Result<String> {
     }
 }
 
+/// Active playback devices as (id, friendly name), for the editor's list.
+pub fn render_devices() -> anyhow::Result<Vec<(String, String)>> {
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Media::Audio::DEVICE_STATE_ACTIVE;
+    use windows::Win32::System::Com::STGM_READ;
+    unsafe {
+        let all = enumerator()?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        (0..all.GetCount()?).map(|i| {
+            let dev = all.Item(i)?;
+            let p = dev.GetId()?;
+            let id = p.to_string();
+            CoTaskMemFree(Some(p.0 as _));
+            let name = dev.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)?.to_string();
+            Ok((id?, name))
+        }).collect()
+    }
+}
+
 /// Makes `id` the default playback device for console, multimedia and communications.
 pub fn set_default(id: &str) -> anyhow::Result<()> {
     let e = enumerator()?;
@@ -95,6 +113,14 @@ mod tests {
         assert_eq!(get_mute().unwrap(), !before);
         set_mute(before).unwrap();
         assert_eq!(get_mute().unwrap(), before);
+    }
+
+    #[test]
+    fn render_devices_include_the_default_with_a_name() {
+        let all = render_devices().unwrap();
+        let default = default_render_id().unwrap();
+        let found = all.iter().find(|(id, _)| *id == default).expect("default output listed");
+        assert!(!found.1.is_empty());
     }
 
     #[test]

@@ -1,5 +1,8 @@
 //! Setup page: a local web page that guides through the first start (see docs/superpowers/specs).
 pub mod api;
+pub mod editor;
+pub mod icons;
+pub mod lists;
 pub mod login;
 pub mod server;
 pub mod window;
@@ -46,8 +49,9 @@ pub fn fallback_notice(url: &str) -> String {
     format!("Could not open a browser. Open this address (copied to the clipboard): {url}")
 }
 
-/// The setup page: one file with inline CSS/JS and English/German texts, nothing loaded from the internet.
-pub const PAGE: &str = include_str!("page.html");
+/// The interface (editor/), built into one file with inline CSS/JS and English/German texts; nothing is loaded
+/// from the internet.
+pub const PAGE: &str = include_str!("../../editor/dist/index.html");
 
 /// The page stays reachable while it polls; 10 minutes without any request closes it.
 pub const IDLE: Duration = Duration::from_secs(600);
@@ -63,11 +67,12 @@ fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Opens the setup page (tray "Set up …", first start) in deckd's window, else in the browser, else as a
+/// Opens a view ("keys" or "setup": tray, first start) in deckd's window, else in the browser, else as a
 /// notification with the address on the clipboard. Returns at once: a starting window must not pause the keys.
 /// `after_done` runs once "Done" was answered (deckd restarts there).
-pub fn open_page(make_api: impl FnOnce() -> server::ApiFn + Send + 'static, after_done: impl FnOnce() + Send + 'static) {
-    open_page_with(in_window_or_browser, make_api, move || {
+pub fn open_page(view: &'static str, make_api: impl FnOnce() -> server::ApiFn + Send + 'static,
+                 after_done: impl FnOnce() + Send + 'static) {
+    open_page_with(move |url| in_window_or_browser(url, view), make_api, move || {
         lock(&WINDOW).close();
         after_done();
     });
@@ -97,17 +102,17 @@ fn open_page_with(opener: impl Fn(&str) -> bool + Send + 'static, make_api: impl
     });
 }
 
-fn in_window_or_browser(url: &str) -> bool {
+fn in_window_or_browser(url: &str, view: &str) -> bool {
     let (shown, started) = {
         let mut w = lock(&WINDOW);
         let before = w.generation();
-        let shown = w.show(url, &window::spawn, WINDOW_WAIT);
+        let shown = w.show(url, view, &window::spawn, WINDOW_WAIT);
         (shown, (w.generation() != before).then(|| w.generation()))
     };
     if let Some(generation) = started {
         std::thread::spawn(move || watch(generation));
     }
-    shown || browser(url)
+    shown || browser(&format!("{url}#{view}"))
 }
 
 /// Lives as long as one window: when its process ends, the server goes too.
@@ -133,6 +138,15 @@ pub const SETUP_DONE: &str = "setup-done";
 /// Never for `--autostart` (Windows start) or `--restarted` (after "Done").
 pub fn opens_setup(deckd_dir: &std::path::Path, args: &[String]) -> bool {
     !args.iter().any(|a| a == "--autostart" || a == "--restarted") && !deckd_dir.join(SETUP_DONE).exists()
+}
+
+/// Which view a start of deckd opens by itself: "keys" after "Done", "setup" on a first start by hand.
+pub fn first_view(deckd_dir: &std::path::Path, args: &[String]) -> Option<&'static str> {
+    if args.iter().any(|a| a == "--open-keys") {
+        Some("keys")
+    } else {
+        opens_setup(deckd_dir, args).then_some("setup")
+    }
 }
 
 /// Opens the URL in the default browser.
@@ -208,6 +222,19 @@ mod tests {
     }
 
     #[test]
+    fn first_start_view_is_setup() {
+        let dir = crate::profile::testutil::temp("first-view");
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(first_view(&dir, &args(&[])), Some("setup"));
+        assert_eq!(first_view(&dir, &args(&["--autostart"])), None);
+        assert_eq!(first_view(&dir, &args(&["--restarted", "--open-keys"])), Some("keys"), "after Done");
+        assert_eq!(first_view(&dir, &args(&["--restarted"])), None, "a restart that nobody asked a window for");
+        std::fs::write(dir.join(SETUP_DONE), "").unwrap();
+        assert_eq!(first_view(&dir, &args(&[])), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn first_start_only_without_config() {
         let dir = std::env::temp_dir().join(format!("deckd-first-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -222,6 +249,38 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Every file below `dir`, as (path relative to editor/ with forward slashes, text).
+    fn sources(dir: &std::path::Path) -> Vec<(String, String)> {
+        let mut files = crate::profile::testutil::walk(&dir.join("src"));
+        files.extend([dir.join("index.html"), dir.join("vite.config.ts")]);
+        let mut all: Vec<(String, String)> = files.iter()
+            .map(|f| (f.strip_prefix(dir).unwrap().to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"),
+                      std::fs::read_to_string(f).unwrap().replace("\r\n", "\n")))
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// `cargo build` embeds `editor/dist` as committed: changed sources need `npm run build`.
+    #[test]
+    fn built_interface_matches_sources() {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for (name, text) in sources(std::path::Path::new("editor")) {
+            h.update(format!("{name}\n{text}"));
+        }
+        let hash: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let built = include_str!("../../editor/dist/sources.sha256");
+        assert_eq!(built.trim(), hash, "run `npm run build` in editor/ and commit dist/");
+    }
+
+    #[test]
+    fn interface_sources_never_insert_html() {
+        for (name, text) in sources(std::path::Path::new("editor")) {
+            assert!(!text.contains("{@html") && !text.contains("innerHTML"), "{name}: names from Discord/profile are set as text, never as HTML");
+        }
+    }
+
     #[test]
     fn page_loads_nothing_external() {
         let lower = PAGE.to_ascii_lowercase();
@@ -233,20 +292,6 @@ mod tests {
             let link = &lower[i + 6..i + 60];
             assert!(link.starts_with("https://discord.com/developers") || link.starts_with("https://dev.twitch.tv/") || link.starts_with("https://www.ulanzi.com"), "{link}");
         }
-    }
-
-    #[test]
-    fn page_expires_when_server_is_gone() {
-        // A closed port makes fetch reject (no 403): the page must show the banner then too.
-        let api_fn = &PAGE[PAGE.find("async function api(").unwrap()..];
-        let api_fn = &api_fn[..api_fn.find("\nfunction expire").unwrap()];
-        let fetch_at = api_fn.find("await fetch(").unwrap();
-        assert!(api_fn[..fetch_at].contains("try {"), "fetch must be inside try/catch that calls expire(): {api_fn}");
-    }
-
-    #[test]
-    fn poll_does_not_flip_the_autostart_switch_mid_toggle() {
-        assert!(PAGE.contains("if (!autostartBusy) $(\"autostart\").checked"), "status poll must skip the switch while a toggle runs");
     }
 
     #[test]
@@ -274,7 +319,6 @@ mod tests {
         assert!(!PAGE.contains("?secret") && !PAGE.contains("&secret"));
         assert!(PAGE.contains("type=\"password\""), "secret field is a password field");
         assert!(PAGE.contains("X-Deckd-Token") && PAGE.contains("replaceState"), "token sent as header, removed from the address bar");
-        assert!(!PAGE.contains("innerHTML"), "names from Discord/profile are set as text, never as HTML");
     }
 
     #[test]

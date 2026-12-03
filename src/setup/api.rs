@@ -81,6 +81,12 @@ pub struct Api {
     pub make_report: Box<dyn FnMut() -> anyhow::Result<PathBuf> + Send>,
     /// Takes the Ulanzi profile over; the flag allows replacing an own profile.
     pub import: Box<dyn FnMut(bool) -> anyhow::Result<crate::profile::own::ImportReport> + Send>,
+    pub editor: super::editor::Editor,
+    pub lists: super::lists::Lists,
+    /// The native file chooser (replaced in tests).
+    pub pick: Box<dyn FnMut(&str) -> anyhow::Result<Option<PathBuf>> + Send>,
+    /// "Test: press key": hands a key (page, place) to the deck loop.
+    pub press: Box<dyn FnMut(&str, crate::key::KeyId) + Send>,
     pub logins: Logins,
 }
 
@@ -104,6 +110,24 @@ impl Api {
             // Only the file name goes back: the full path would show the user's folders.
             ("POST", "/api/bugreport") => (self.make_report)()
                 .map(|p| json!({"file": p.file_name().unwrap_or_default().to_string_lossy()})),
+            ("GET", "/api/editor/catalog") => Ok(json!(crate::catalog::catalog())),
+            ("GET", p) if p.starts_with("/api/editor/list/") => match self.lists.get(&p["/api/editor/list/".len()..]) {
+                Some(v) => Ok(v),
+                None => return (404, json!({"error": "no such list"}).to_string()),
+            },
+            ("POST", "/api/editor/pick") => match parsed().and_then(|v| v["kind"].as_str().map(str::to_string)) {
+                Some(kind) if super::lists::is_pick_kind(&kind) => (self.pick)(&kind).map(|p| json!({"path": p})),
+                _ => return (400, json!({"error": "unknown file kind"}).to_string()),
+            },
+            ("GET", "/api/editor/packs") => return self.editor.packs(),
+            ("POST", "/api/editor/icon") => return self.editor.add_icon(body),
+            ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
+            ("POST", "/api/editor/press") => return self.press(parsed()),
+            ("GET", "/api/editor/profile") => {
+                let ulanzi = self.status.lock().expect("status lock").profile_source == Some(crate::profile::Source::Ulanzi);
+                return self.editor.get(ulanzi);
+            }
+            ("PUT", "/api/editor/profile") => return self.editor.put(body),
             ("POST", "/api/profile/import") => match parsed() {
                 Some(v) => {
                     let replace = v["replace"].as_bool().unwrap_or(false);
@@ -152,6 +176,21 @@ impl Api {
             Err(e) => {
                 tracing::warn!("setup {method} {path}: {e:#}");
                 (500, json!({"error": format!("{e:#}")}).to_string())
+            }
+        }
+    }
+
+    fn press(&mut self, v: Option<serde_json::Value>) -> (u16, String) {
+        let v = v.unwrap_or_default();
+        let (Some(page), Some(Ok(key))) = (v["page"].as_str(), v["slot"].as_str().map(crate::key::KeyId::parse)) else {
+            return (400, json!({"error": "page and slot are required"}).to_string());
+        };
+        match self.editor.action_at(page, &key.to_string()) {
+            None => (404, json!({"error": "no key there"}).to_string()),
+            Some(a) if a.starts_with("com.ulanzi.ulanzideck.page.") => (400, json!({"error": "page keys are not tried"}).to_string()),
+            Some(_) => {
+                (self.press)(page, key);
+                (200, json!({"ok": true}).to_string())
             }
         }
     }
@@ -300,6 +339,10 @@ mod tests {
                 on_copied: Box::new(|_| {}),
                 make_report: Box::new(|| anyhow::bail!("no report in tests")),
                 import: Box::new(|_| anyhow::bail!("no import in tests")),
+                editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile"), self.dir.join("packs")),
+                lists: crate::setup::lists::Lists { obs: Box::new(|| None), audio: Box::new(|| Ok(vec![])), discord: Default::default() },
+                pick: Box::new(|_| anyhow::bail!("no dialog in tests")),
+                press: Box::new(|_, _| {}),
                 logins: Logins::default(),
             }
         }
@@ -339,6 +382,65 @@ mod tests {
         let (code, v) = json(e.api().handle("POST", "/api/done", b"{}"));
         assert_eq!(code, 299);
         assert_eq!(v["removed"], serde_json::json!(["extra.x"]));
+    }
+
+    #[test]
+    fn list_and_pick_routes() {
+        let e = Env::new("ls");
+        let mut api = e.api();
+        assert_eq!(api.handle("GET", "/api/editor/list/nothing", b"").0, 404);
+        let (code, v) = json(api.handle("GET", "/api/editor/list/obs.scenes", b""));
+        assert_eq!((code, &v["error"]), (200, &json!("obs")));
+        api.pick = Box::new(|kind| Ok((kind == "sound").then(|| PathBuf::from(r"C:\\x.mp3"))));
+        let (code, v) = json(api.handle("POST", "/api/editor/pick", br#"{"kind":"sound"}"#));
+        assert_eq!((code, &v["path"]), (200, &json!(r"C:\\x.mp3")));
+        assert!(json(api.handle("POST", "/api/editor/pick", br#"{"kind":"program"}"#)).1["path"].is_null(), "cancelled");
+        assert_eq!(api.handle("POST", "/api/editor/pick", br#"{"kind":"secrets"}"#).0, 400);
+    }
+
+    #[test]
+    fn icon_routes() {
+        let e = Env::new("ic");
+        let mut api = e.api();
+        assert_eq!(json(api.handle("GET", "/api/editor/packs", b"")).0, 200);
+        let pic = e.dir.join("p.png");
+        std::fs::write(&pic, b"\x89PNG\r\n\x1a\n1").unwrap();
+        let body = serde_json::json!({"file": pic}).to_string();
+        assert_eq!(api.handle("POST", "/api/editor/icon", body.as_bytes()).0, 409, "no own profile yet");
+        std::fs::create_dir_all(e.dir.join("cfg/profile")).unwrap();
+        std::fs::write(e.dir.join("cfg/profile/profile.json"), "{}").unwrap();
+        let (code, v) = json(api.handle("POST", "/api/editor/icon", body.as_bytes()));
+        assert_eq!(code, 200, "{v}");
+        let icon = v["icon"].as_str().unwrap().to_string();
+        let (_, d) = json(api.handle("POST", "/api/editor/icon-data", serde_json::json!({"icons": [icon]}).to_string().as_bytes()));
+        assert!(d[&icon].as_str().unwrap().starts_with("data:image/png;base64,"));
+        assert_eq!(api.handle("POST", "/api/editor/icon", br#"{"pack":"..","id":"x.png"}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/editor/icon", br#"{}"#).0, 400);
+    }
+
+    #[test]
+    fn press_refuses_navigation() {
+        let e = Env::new("pr");
+        let mut api = e.api();
+        let pressed = Arc::new(Mutex::new(Vec::new()));
+        let p2 = pressed.clone();
+        api.press = Box::new(move |page, key| p2.lock().unwrap().push((page.to_string(), key.to_string())));
+        std::fs::create_dir_all(e.dir.join("cfg/profile")).unwrap();
+        std::fs::write(e.dir.join("cfg/profile/profile.json"), r#"{"pages":{"a":{"keys":{
+            "0_0":{"action":"com.ulanzi.ulanzideck.page.folder"},"1_0":{"action":"com.ulanzi.ulanzideck.page.back"},
+            "2_0":{"action":"com.ulanzi.ulanzideck.system.open"}}}}}"#).unwrap();
+        let mut press = |slot: &str| api.handle("POST", "/api/editor/press", json!({"page": "a", "slot": slot}).to_string().as_bytes()).0;
+        assert_eq!([press("0_0"), press("1_0"), press("4_1"), press("zz")], [400, 400, 404, 400]);
+        assert_eq!(press("2_0"), 200);
+        assert_eq!(*pressed.lock().unwrap(), [("a".to_string(), "2_0".to_string())]);
+    }
+
+    #[test]
+    fn catalog_route() {
+        let e = Env::new("cat");
+        let (code, v) = json(e.api().handle("GET", "/api/editor/catalog", b""));
+        assert_eq!(code, 200);
+        assert!(v.as_array().unwrap().iter().any(|a| a["id"] == "com.ulanzi.ulanzideck.page.folder"));
     }
 
     #[test]

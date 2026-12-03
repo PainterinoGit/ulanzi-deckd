@@ -9,6 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TrayCmd {
+    EditKeys,
     OpenSetup,
     OpenUlanzi,
     TakeOverProfile,
@@ -24,6 +25,7 @@ pub fn menu_items(s: &Status, autostart_on: bool, detailed: bool) -> Vec<(Option
     vec![
         (None, s.summary(), false),
         (None, "-".into(), false),
+        (Some(TrayCmd::EditKeys), "Edit keys …".into(), false),
         (Some(TrayCmd::OpenSetup), "Set up …".into(), false),
         (Some(TrayCmd::OpenUlanzi), "Open Ulanzi Studio (edit keys)".into(), false),
         (Some(TrayCmd::TakeOverProfile), "Take over Ulanzi profile …".into(), false),
@@ -331,6 +333,13 @@ mod tests {
         assert!(claim(&BUSY).is_none(), "second click while the question is open");
         drop(first);
         assert!(claim(&BUSY).is_some());
+    }
+
+    #[test]
+    fn edit_keys_item() {
+        let m = menu_items(&Status::default(), false, false);
+        let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::OpenSetup)).unwrap();
+        assert_eq!(m[i - 1], (Some(TrayCmd::EditKeys), "Edit keys …".to_string(), false));
     }
 
     #[test]

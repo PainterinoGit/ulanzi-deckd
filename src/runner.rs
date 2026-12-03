@@ -41,6 +41,8 @@ pub struct Runner {
     last_error: Option<String>,
     /// What works right now, for the tray and the setup page.
     pub status: crate::status::Shared,
+    /// Discord's audio devices, for the editor.
+    pub devices: crate::setup::lists::DiscordDevices,
     /// How often the dashboard samples while it is on screen.
     pub dash_poll: Duration,
     last_sample: Option<Instant>,
@@ -174,7 +176,7 @@ impl Runner {
             let mut s = status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
-        Runner { profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
+        Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
                  discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
     }
 
@@ -298,6 +300,14 @@ impl Runner {
                 }
             }
             for e in &discord {
+                let mut devices = self.devices.lock().unwrap_or_else(|p| p.into_inner());
+                match e {
+                    crate::discord::client::DiscordEvent::Voice(v) => {
+                        (devices.inputs, devices.outputs) = (v.inputs.clone(), v.outputs.clone());
+                    }
+                    crate::discord::client::DiscordEvent::Disconnected => *devices = Default::default(),
+                    _ => {}
+                }
                 match e {
                     crate::discord::client::DiscordEvent::Connected => s.discord = Part::Ok,
                     crate::discord::client::DiscordEvent::Disconnected => s.discord = Part::Off,
@@ -359,6 +369,29 @@ impl Runner {
             self.deck.as_mut().expect("connected").update_keys(&[(id, crate::live::mute_view(m, &font))])?;
         }
         Ok(())
+    }
+
+    /// "Test: press key" in the editor: runs the key's action once, wherever the deck is. Pages stay.
+    pub fn test_press(&mut self, page: &str, key: KeyId, os: &mut dyn Os) {
+        let Some(def) = self.profile.pages.get(page).and_then(|p| p.keys.get(&key)).cloned() else { return };
+        if matches!(def.action.as_str(), "com.ulanzi.ulanzideck.page.folder" | "com.ulanzi.ulanzideck.page.back") {
+            return;
+        }
+        tracing::debug!("test press {key:?} -> {}", def.action);
+        if def.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave" && self.obs.stream {
+            os.twitch_clip();
+        }
+        let outcome = actions::press(&def, &mut Navigator::new(page), os, &|_| false);
+        // Nobody holds the key: push to talk ends at once.
+        if def.action == "com.buzs.ulanzideck.discord.pushtotalk" {
+            os.discord(crate::discord::client::Cmd::Ptt(false));
+        }
+        if outcome == Outcome::StateChanged && self.deck.is_some() {
+            self.poll_mute(os);
+            if let Err(e) = self.redraw_mute() {
+                tracing::debug!("redraw after a test press: {e:#}");
+            }
+        }
     }
 
     /// One turn of the main loop. `open` connects the deck, `ulanzi_running` guards the hand-over.
@@ -719,6 +752,35 @@ mod tests {
         r.reload(gone);
         run(&mut r, &mock, &opens, false, 1);
         assert_eq!(r.nav.current(), start, "deleted page: start page");
+    }
+
+    #[test]
+    fn discord_devices_come_from_voice_settings() {
+        use crate::discord::client::{DiscordEvent, Voice};
+        let (mut r, _, _) = setup();
+        let v = Voice { outputs: vec![("k".into(), "Headset".into())], inputs: vec![("m".into(), "Mic".into())], ..Default::default() };
+        r.apply_events(vec![], vec![DiscordEvent::Voice(v)]).ok();
+        assert_eq!(r.devices.lock().unwrap().outputs[0].1, "Headset");
+        assert_eq!(r.devices.lock().unwrap().inputs[0].0, "m");
+        r.apply_events(vec![], vec![DiscordEvent::Disconnected]).ok();
+        assert!(r.devices.lock().unwrap().outputs.is_empty(), "Discord gone: nothing to offer");
+        assert!(!serde_json::to_string(&*r.status.lock().unwrap()).unwrap().contains("Headset"), "device names stay out of the status");
+    }
+
+    #[test]
+    fn test_press_runs_without_changing_page() {
+        let (mut r, _, _) = setup();
+        let start = r.nav.current().to_string();
+        let mut os = ObsOs::default();
+        r.test_press(&start, KeyId::parse("0_0").unwrap(), &mut os); // folder: nothing to try
+        assert_eq!(r.nav.current(), start);
+        let (page, id) = r.profile.pages.iter()
+            .find_map(|(p, pg)| pg.keys.iter().find(|(_, d)| d.action.ends_with("obsstudio.record")).map(|(k, _)| (p.clone(), *k))).unwrap();
+        r.test_press(&page, id, &mut os);
+        assert_eq!(os.sent.len(), 1, "{:?}", os.sent);
+        assert_eq!(r.nav.current(), start);
+        r.test_press("nowhere", id, &mut os);
+        assert_eq!(os.sent.len(), 1);
     }
 
     #[test]
