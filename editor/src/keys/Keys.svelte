@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { api, session } from "../lib/api.svelte";
-  import { deleteKey, pasteKey, type Action, type Key } from "../lib/doc";
-  import { t } from "../lib/i18n";
+  import { addFolder, addKey, deleteKey, FOLDER, pasteKey, type Action, type Key } from "../lib/doc";
+  import { lang, t } from "../lib/i18n";
   import Status from "../lib/Status.svelte";
   import { createStore } from "../lib/store.svelte";
+  import ActionList from "./ActionList.svelte";
   import Grid from "./Grid.svelte";
   import Pages from "./Pages.svelte";
+  import Settings from "./Settings.svelte";
 
   const store = createStore();
   let catalog = $state.raw<Action[]>([]);
@@ -31,6 +33,13 @@
       await store.load();
     } catch { /* banner shown */ }
     takingOver = false;
+  }
+
+  function add(a: Action) {
+    const doc = store.doc!;
+    // Never over a key that is already there.
+    if (doc.pages[store.page]?.keys[selected]) return;
+    store.change(a.id === FOLDER ? addFolder(doc, store.page, selected, a.name[lang], t("backKey")).doc : addKey(doc, store.page, selected, a, lang));
   }
 
   function keyboard(e: KeyboardEvent) {
@@ -60,7 +69,10 @@
   {:else if store.doc}
     {#if store.conflict}<p class="note" role="alert">{t("changedElsewhere")}</p>{/if}
     <div class="editor">
-      <Pages {store} />
+      <div class="side">
+        <Pages {store} />
+        <ActionList {catalog} onadd={add} />
+      </div>
       <div class="deck">
         <Grid {store} {catalog} bind:selected />
         <div class="row">
@@ -70,6 +82,7 @@
         </div>
         <p class="hint">{t("gridHint")}</p>
       </div>
+      <Settings {store} {catalog} {selected} />
     </div>
   {:else if store.source !== undefined}
     <p class="offer">{store.error ? t("ownBroken") + " " + store.error : t("profileNone")}</p>

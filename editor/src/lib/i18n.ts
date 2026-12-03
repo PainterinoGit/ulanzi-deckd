@@ -1,6 +1,13 @@
 // Texts of the interface (English and German), the setup texts unchanged from the former page.
 export const T: Record<"en" | "de", Record<string, string>> = {
   en: {
+    actions: "Actions", actionsHint: "Click an empty key, then an action – or drag it onto a key.", keyTitle: "Key {0}", action: "Action",
+    unknownAction: "deckd cannot run this action. Title and icon can be changed; its settings are kept as they are.",
+    title2: "Title", showTitle: "Show title", align: "Position", alignTop: "top", alignMiddle: "middle", alignBottom: "bottom", size: "Size", colour: "Colour",
+    icon: "Icon", iconState: "State {0}", choose: "Choose …", remove: "Remove", openFolder: "Open folder", targetPage: "Opens page",
+    browse: "Browse …", record: "Record", recording: "Press the keys …", recordHint: "Windows keeps some combinations to itself: type those.", notSet: "(not set)",
+    listError_obs: "OBS is not reachable: type the value or start OBS.", listError_discord: "Discord is not connected: type the ID or start Discord.", listError_audio: "The audio devices cannot be read.",
+    ownFile: "Own file …", packs: "Icon packs from Ulanzi Studio", noPacks: "No icon packs found.", search: "Search", close: "Close",
     tabKeys: "Keys", pages: "Pages", addPage: "+ Page", newPage: "New page", backKey: "Back", pageName: "Page name",
     deletePage: "Delete page …", deletePageAsk: "Delete this page and the folder keys that open it?", delete: "Delete",
     undo: "Undo", redo: "Redo", saving: "Saving …", saved: "Saved ✓", emptyKey: "Empty key",
@@ -36,6 +43,13 @@ export const T: Record<"en" | "de", Record<string, string>> = {
     problem: "Problem: {0}",
   },
   de: {
+    actions: "Aktionen", actionsHint: "Erst eine leere Taste anklicken, dann eine Aktion – oder sie auf eine Taste ziehen.", keyTitle: "Taste {0}", action: "Aktion",
+    unknownAction: "deckd kann diese Aktion nicht ausführen. Titel und Icon lassen sich ändern; ihre Einstellungen bleiben, wie sie sind.",
+    title2: "Titel", showTitle: "Titel anzeigen", align: "Position", alignTop: "oben", alignMiddle: "Mitte", alignBottom: "unten", size: "Größe", colour: "Farbe",
+    icon: "Icon", iconState: "Zustand {0}", choose: "Wählen …", remove: "Entfernen", openFolder: "Ordner öffnen", targetPage: "Öffnet Seite",
+    browse: "Durchsuchen …", record: "Aufnehmen", recording: "Tasten drücken …", recordHint: "Manche Kombinationen behält Windows für sich: diese eintippen.", notSet: "(nicht gesetzt)",
+    listError_obs: "OBS ist nicht erreichbar: Wert eintippen oder OBS starten.", listError_discord: "Discord ist nicht verbunden: ID eintippen oder Discord starten.", listError_audio: "Die Audiogeräte lassen sich nicht lesen.",
+    ownFile: "Eigene Datei …", packs: "Icon-Pakete aus Ulanzi Studio", noPacks: "Keine Icon-Pakete gefunden.", search: "Suchen", close: "Schließen",
     tabKeys: "Tasten", pages: "Seiten", addPage: "+ Seite", newPage: "Neue Seite", backKey: "Zurück", pageName: "Seitenname",
     deletePage: "Seite löschen …", deletePageAsk: "Diese Seite und die Ordnertasten, die sie öffnen, löschen?", delete: "Löschen",
     undo: "Rückgängig", redo: "Wiederholen", saving: "Speichert …", saved: "Gespeichert ✓", emptyKey: "Leere Taste",

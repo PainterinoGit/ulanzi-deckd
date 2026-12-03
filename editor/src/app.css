@@ -127,3 +127,21 @@
   .key .title[data-align="middle"] { top: 50%; bottom: auto; transform: translateY(-50%); }
   .display { grid-column: span 2; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 12px; color: var(--text-dim); font-size: 13px; }
   .saved { color: var(--text-dim); font-size: 14px; }
+  .side { display: grid; gap: var(--s4); }
+  .actions details { margin-bottom: var(--s2); }
+  .actions summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+  .actions .page { width: 100%; min-height: 32px; padding: 4px 12px; text-align: left; background: transparent; color: var(--text-dim); font-weight: 500; }
+  .settings, .picker { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); }
+  .settings h2 { margin-top: 0; }
+  .settings pre { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-dim); }
+  .row.three { align-items: flex-end; }
+  .row.three label { display: grid; gap: var(--s1); }
+  .row.three input[type=number] { width: 80px; min-height: 44px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); padding: 0 8px; }
+  .row.three input[type=color] { width: 56px; height: 44px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); }
+  input[type=number] { min-height: 44px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); padding: 0 12px; }
+  .iconslot { display: flex; gap: var(--s3); align-items: center; margin-bottom: var(--s2); }
+  .iconslot .preview { width: 48px; height: 48px; background: #05070d; border-radius: 8px; overflow: hidden; }
+  .iconslot img, .icons img { width: 100%; height: 100%; object-fit: contain; }
+  .picker { margin-top: var(--s3); }
+  .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: var(--s2); max-height: 280px; overflow: auto; margin-top: var(--s3); }
+  .icons .icon { aspect-ratio: 1; padding: 4px; font-size: 10px; overflow: hidden; }

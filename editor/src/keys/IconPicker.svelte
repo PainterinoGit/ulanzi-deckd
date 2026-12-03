@@ -1,0 +1,65 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { api } from "../lib/api.svelte";
+  import { t } from "../lib/i18n";
+
+  let { onpick, onclose }: { onpick: (ref: string) => void; onclose: () => void } = $props();
+  type Pack = { id: string; name: string; icons: { id: string; name: string }[] };
+  let packs = $state.raw<Pack[]>([]);
+  let chosen = $state("");
+  let search = $state("");
+  let pictures = $state<Record<string, string>>({});
+  let error = $state("");
+
+  const pack = $derived(packs.find((p) => p.id === chosen));
+  // Not hundreds of pictures at once: the search narrows them down.
+  const found = $derived((pack?.icons ?? []).filter((i) => i.name.toLowerCase().includes(search.toLowerCase())).slice(0, 120));
+
+  onMount(() => {
+    api("GET", "/api/editor/packs").then((r) => {
+      packs = Array.isArray(r.data) ? r.data : [];
+      chosen = packs[0]?.id ?? "";
+    }).catch(() => {});
+  });
+  $effect(() => {
+    const from = chosen;
+    const ids = found.map((i) => i.id).filter((i) => !(`${from}/${i}` in pictures));
+    if (!from || !ids.length) return;
+    api("POST", "/api/editor/icon-data", { pack: from, ids }).then((r) => {
+      for (const [id, url] of Object.entries(r.data)) pictures[`${from}/${id}`] = url as string;
+    }).catch(() => {});
+  });
+
+  async function add(body: object) {
+    error = "";
+    const r = await api("POST", "/api/editor/icon", body);
+    if (r.status === 200) onpick(r.data.icon);
+    else error = t("problem", r.data.error || r.status);
+  }
+  async function ownFile() {
+    const r = await api("POST", "/api/editor/pick", { kind: "image" });
+    if (r.data.path) await add({ file: r.data.path });
+  }
+</script>
+
+<div class="picker" role="dialog" aria-label={t("icon")}>
+  <div class="row">
+    <button type="button" id="own-file" onclick={ownFile}>{t("ownFile")}</button>
+    <button type="button" class="secondary" id="picker-close" onclick={onclose}>{t("close")}</button>
+  </div>
+  {#if error}<p class="st bad" role="alert">{error}</p>{/if}
+  {#if packs.length}
+    <div class="field"><label for="pack">{t("packs")}</label>
+      <select id="pack" bind:value={chosen}>{#each packs as p}<option value={p.id}>{p.name}</option>{/each}</select></div>
+    <div class="field"><label for="icon-search">{t("search")}</label><input type="text" id="icon-search" bind:value={search} /></div>
+    <div class="icons">
+      {#each found as i (i.id)}
+        <button type="button" class="secondary icon" data-pack-icon={i.id} title={i.name} aria-label={i.name} onclick={() => add({ pack: chosen, id: i.id })}>
+          {#if pictures[`${chosen}/${i.id}`]}<img src={pictures[`${chosen}/${i.id}`]} alt="" />{:else}{i.name}{/if}
+        </button>
+      {/each}
+    </div>
+  {:else}
+    <p class="hint">{t("noPacks")}</p>
+  {/if}
+</div>

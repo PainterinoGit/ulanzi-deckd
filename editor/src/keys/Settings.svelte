@@ -1,0 +1,88 @@
+<script lang="ts">
+  import { BACK, FOLDER, pageTree, updateKey, type Action, type Key } from "../lib/doc";
+  import { lang, t } from "../lib/i18n";
+  import { icons, want } from "../lib/icons.svelte";
+  import type { Store } from "../lib/store.svelte";
+  import Field from "./Field.svelte";
+  import IconPicker from "./IconPicker.svelte";
+
+  let { store, catalog, selected }: { store: Store; catalog: Action[]; selected: string } = $props();
+  const key = $derived(store.doc?.pages[store.page]?.keys[selected]);
+  const known = $derived(catalog.find((a) => a.id === key?.action));
+  const states = $derived(Math.max(known?.states ?? 1, key?.icons?.length ?? 0, 1));
+  let picking = $state<number | null>(null);
+  $effect(() => {
+    store.page;
+    selected;
+    picking = null;
+  });
+  $effect(() => void want(key?.icons ?? []));
+
+  const change = (fn: (k: Key) => void) => store.change(updateKey(store.doc!, store.page, selected, fn));
+  const font = (name: string, v: unknown) => change((k) => void (k.font = { ...k.font, [name]: v }));
+  const colour = $derived("#" + Number(key?.font?.Color ?? 0xffffff).toString(16).padStart(6, "0"));
+
+  function setAction(id: string) {
+    const next = catalog.find((a) => a.id === id);
+    if (next) change((k) => ((k.action = id), (k.param = structuredClone(next.defaults))));
+  }
+  function setIcon(state: number, ref: string) {
+    picking = null;
+    change((k) => {
+      const list = [...(k.icons ?? [])];
+      while (list.length <= state) list.push("");
+      list[state] = ref;
+      while (list.length && !list.at(-1)) list.pop();
+      k.icons = list;
+    });
+  }
+</script>
+
+{#if key}
+  <section class="settings" aria-label={t("keyTitle", selected)}>
+    <h2>{t("keyTitle", selected)}</h2>
+    {#if known && known.id !== FOLDER && known.id !== BACK}
+      <div class="field"><label for="s-action">{t("action")}</label>
+        <select id="s-action" value={key.action} onchange={(e) => setAction(e.currentTarget.value)}>
+          {#each catalog.filter((a) => a.id !== FOLDER) as a}<option value={a.id}>{a.name[lang]}</option>{/each}
+        </select></div>
+    {:else}
+      <p><strong>{known ? known.name[lang] : key.action}</strong></p>
+    {/if}
+
+    {#if key.action === FOLDER}
+      <div class="field"><label for="s-page">{t("targetPage")}</label>
+        <select id="s-page" value={key.param?.ProfileUUID} onchange={(e) => { const to = e.currentTarget.value; change((k) => void (k.param = { ...k.param, ProfileUUID: to })); }}>
+          {#each pageTree(store.doc!) as p}<option value={p.id}>{store.doc!.pages[p.id].name || p.id.slice(0, 8)}</option>{/each}
+        </select></div>
+      <div class="row"><button type="button" class="secondary" id="open-folder" onclick={() => store.open(key.param.ProfileUUID)}>{t("openFolder")}</button></div>
+    {:else if known}
+      {#each known.fields as f (selected + store.page + key.action + f.key)}
+        <Field field={f} param={key.param} onchange={(patch) => change((k) => void (k.param = { ...k.param, ...patch }))} />
+      {/each}
+    {:else}
+      <p class="hint">{t("unknownAction")}</p>
+      <pre>{JSON.stringify(key.param, null, 1)}</pre>
+    {/if}
+
+    <div class="field"><label for="s-title">{t("title2")}</label><input type="text" id="s-title" value={key.title} onchange={(e) => { const v = e.currentTarget.value; change((k) => void (k.title = v)); }} /></div>
+    <label class="switch"><input type="checkbox" id="s-show" role="switch" checked={key.font?.ShowTitle !== false} onchange={(e) => font("ShowTitle", e.currentTarget.checked)} /> <span>{t("showTitle")}</span></label>
+    <div class="row three">
+      <label>{t("align")}<select id="s-align" value={key.font?.Align ?? "bottom"} onchange={(e) => font("Align", e.currentTarget.value)}>
+        <option value="top">{t("alignTop")}</option><option value="middle">{t("alignMiddle")}</option><option value="bottom">{t("alignBottom")}</option></select></label>
+      <label>{t("size")}<input type="number" id="s-size" min="4" max="40" value={key.font?.Size ?? 10} onchange={(e) => e.currentTarget.value && font("Size", Number(e.currentTarget.value))} /></label>
+      <label>{t("colour")}<input type="color" id="s-colour" value={colour} onchange={(e) => font("Color", parseInt(e.currentTarget.value.slice(1), 16))} /></label>
+    </div>
+
+    <h3>{t("icon")}</h3>
+    {#each Array(states) as _, i}
+      <div class="iconslot" data-icon-state={i}>
+        <div class="preview">{#if icons[key.icons?.[i]]}<img src={icons[key.icons[i]]} alt="" />{/if}</div>
+        {#if states > 1}<span>{t("iconState", i + 1)}</span>{/if}
+        <button type="button" class="secondary choose" onclick={() => (picking = i)}>{t("choose")}</button>
+        {#if key.icons?.[i]}<button type="button" class="secondary drop" onclick={() => setIcon(i, "")}>{t("remove")}</button>{/if}
+      </div>
+    {/each}
+    {#if picking !== null}<IconPicker onpick={(ref) => setIcon(picking!, ref)} onclose={() => (picking = null)} />{/if}
+  </section>
+{/if}

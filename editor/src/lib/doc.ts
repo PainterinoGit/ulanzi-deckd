@@ -57,6 +57,12 @@ export function moveKey(doc: Doc, page: string, from: string, to: string): Doc {
   });
 }
 
+/** One key changed by `change` (on a copy). */
+export function updateKey(doc: Doc, page: string, slot: string, change: (key: Key) => void): Doc {
+  if (!doc.pages[page]?.keys[slot]) return doc;
+  return edit(doc, (d) => change(d.pages[page].keys[slot]));
+}
+
 export function deleteKey(doc: Doc, page: string, slot: string): Doc {
   if (!doc.pages[page]?.keys[slot]) return doc;
   return edit(doc, (d) => void delete d.pages[page].keys[slot]);
