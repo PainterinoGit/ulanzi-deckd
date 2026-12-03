@@ -348,10 +348,12 @@ impl Runner {
     }
 
     /// The clock (under deckd no profile wheel): opens the Dashboard folder, a second press goes back.
-    /// The folder is found by its title (`[clock] folder` in deckd.toml).
+    /// The folder is found by its title: the profile's choice, else `[clock] folder` in deckd.toml.
     fn clock_key(&self) -> Option<crate::profile::KeyDef> {
+        let chosen = &self.profile.screen.clock_folder;
+        let name = if chosen.is_empty() { crate::config::get().clock.folder.clone() } else { chosen.clone() };
         let dash = self.profile.pages.values().flat_map(|p| p.keys.values())
-            .find(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && k.title == crate::config::get().clock.folder)?;
+            .find(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && k.title == name)?;
         if dash.param["ProfileUUID"].as_str() == Some(self.nav.current()) {
             Some(crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.back".into(), ..dash.clone() })
         } else {
@@ -970,7 +972,7 @@ mod tests {
         std::fs::write(dir.join("b.png"), b"png").unwrap();
         let profile = || {
             let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
-            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png") };
+            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png"), clock_folder: String::new() };
             p
         };
         let mut seen = Vec::new();
@@ -1025,6 +1027,17 @@ mod tests {
         r.step(&mut open, false, &mut os, &time);
         let m = mock.borrow();
         assert_eq!((m.slept, m.shown.len(), m.display.len()), (1, 2, 1), "the page and the clock come back at once");
+    }
+
+    #[test]
+    fn clock_display_opens_the_folder_the_profile_names() {
+        let (mut r, mock, opens) = setup();
+        let folder = r.profile.pages.values().flat_map(|p| p.keys.values())
+            .find(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && k.title == "Apps").unwrap().param["ProfileUUID"].as_str().unwrap().to_string();
+        r.profile.screen.clock_folder = "Apps".into();
+        mock.borrow_mut().input.push_back(Incoming::Screen);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(r.nav.current(), folder);
     }
 
     #[test]

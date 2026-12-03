@@ -95,7 +95,7 @@ describe("setup", () => {
     expect($("#import-st").textContent).toContain("Übernommen: 7 Seiten, 40 Tasten, 12 Icons.");
   });
 
-  it("sends clock folder, chosen devices and Twitch ID with Done", async () => {
+  it("sends chosen devices and Twitch ID with Done", async () => {
     const s = service({
       "GET /api/status": status({ config: { twitch_client_id: "abc" } }),
       "POST /api/discord/login": { started: true },
@@ -104,13 +104,12 @@ describe("setup", () => {
       "POST /api/done": { ok: true, removed: [] },
     });
     await open();
-    await fireEvent.change($("#clock"), { target: { value: "System" } });
     await fireEvent.input($("#d-id"), { target: { value: "1" } });
     await fireEvent.click($("#d-login"));
     await settle();
     await fireEvent.click($("#done"));
     await settle();
-    expect(s.posts("/api/done")[0].body).toEqual({ clock_folder: "System", discord_output_devices: ["Headphones"], twitch_client_id: "abc" });
+    expect(s.posts("/api/done")[0].body).toEqual({ discord_output_devices: ["Headphones"], twitch_client_id: "abc" });
     expect($("#done-st").textContent).toContain("Gespeichert.");
   });
 });

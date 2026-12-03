@@ -17,7 +17,6 @@
   let detailed = $state(false), detailedBusy = false;
   // `unsaved`: changes in the keys view would be lost by the restart that "Done" brings.
   let { drafts, unsaved = false }: { drafts: Drafts; unsaved?: boolean } = $props();
-  let clocks = $state<string[]>([]);
   let secret = $state("");
   // Already connected: the instructions fold away behind "Log in again" (opened stays open).
   let opened = $state({ discord: false, twitch: false });
@@ -59,9 +58,8 @@
     obs: stateOf(st?.obs),
     discord: drafts.discordLoggedIn ? "ok" : stateOf(st?.discord),
     twitch: stateOf(st?.twitch),
-    clock: st ? "ok" : "todo",
   });
-  const counted = $derived([states.ulanzi, states.deck, states.auto, states.clock,
+  const counted = $derived([states.ulanzi, states.deck, states.auto,
     ...(show.obs ? [states.obs] : []), ...(show.discord ? [states.discord] : []), ...(show.twitch ? [states.twitch] : [])]);
   const ready = $derived(counted.filter((x) => x === "ok").length);
 
@@ -77,9 +75,6 @@
     if (first) {
       first = false;
       drafts.twitchId ??= v.config.twitch_client_id || "";
-      const folders: string[] = v.profile?.folders || [];
-      clocks = folders.length ? folders : [v.config.clock_folder];
-      drafts.clock ??= v.config.clock_folder;
       if (!doneSt.text) doneSt = line("", t("doneHint"));
     }
   }
@@ -176,7 +171,7 @@
       return;
     }
     busy.done = true;
-    const body: Record<string, unknown> = { clock_folder: drafts.clock };
+    const body: Record<string, unknown> = {};
     if (drafts.devices.length) body.discord_output_devices = drafts.devices.filter((d) => d.selected).map((d) => d.name);
     if (drafts.twitchId?.trim()) body.twitch_client_id = drafts.twitchId.trim();
     try {
@@ -300,12 +295,6 @@
       <div class="row"><button id="t-login" disabled={busy.twitch} onclick={loginTwitch}>{t("login")}</button></div>
     </div>
     <Status id="t-login-st" {...twitchLogin} />
-  </Step>
-
-  <Step id="s-clock" n="7" state={states.clock}>
-    <h2>{t("clock")}</h2>
-    <div class="field"><label for="clock">{t("clockLabel")}</label>
-      <select id="clock" bind:value={drafts.clock}>{#each clocks as c}<option value={c}>{c}</option>{/each}</select></div>
   </Step>
 
   <Update {unsaved} />

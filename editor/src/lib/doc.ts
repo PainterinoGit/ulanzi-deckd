@@ -11,7 +11,7 @@ export type Key = {
 };
 export type Page = { name: string; keys: Record<string, Key>; [other: string]: any };
 export type Clock = { view: "clock" | "date" | "stats" | "background" };
-export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number; standby_picture?: string; clock_background?: string; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
+export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number; standby_picture?: string; clock_background?: string; clock_folder?: string; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
 
 export type Field = {
   key: string;

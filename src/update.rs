@@ -5,7 +5,8 @@ use anyhow::Context;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 const REPOSITORY: &str = "PainterinoGit/ulanzi-deckd";
 const API: &str = "https://api.github.com";
@@ -16,6 +17,7 @@ pub struct Release {
     pub version: String,
     /// API address of deckd.exe.
     asset: String,
+    size: u64,
     sha256: String,
 }
 
@@ -24,6 +26,23 @@ pub struct Updater {
     base: String,
     token_file: PathBuf,
     current: &'static str,
+    job: Arc<Mutex<Job>>,
+}
+
+/// The download running in the background, and what became of it.
+#[derive(Debug, Default)]
+struct Job {
+    running: bool,
+    done: u64,
+    total: u64,
+    since: Option<Instant>,
+    speed: u64,
+    installed: Option<String>,
+    error: Option<String>,
+}
+
+fn locked(job: &Mutex<Job>) -> MutexGuard<'_, Job> {
+    job.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn numbers(version: &str) -> Option<[u64; 3]> {
@@ -38,7 +57,7 @@ impl Updater {
     }
 
     pub(crate) fn with(base: String, token_file: PathBuf, current: &'static str) -> Self {
-        Updater { base, token_file, current }
+        Updater { base, token_file, current, job: Default::default() }
     }
 
     pub fn current(&self) -> &str {
@@ -100,16 +119,75 @@ impl Updater {
             version: tag.trim_start_matches('v').to_string(),
             asset: exe["url"].as_str().context("the release has no address for deckd.exe")?.to_string(),
             sha256: sha256.to_ascii_lowercase(),
+            size: exe["size"].as_u64().unwrap_or_default(),
         }))
+    }
+
+    /// Downloads and installs the newest release in the background; `progress` tells how far it is.
+    pub fn start(&self, exe: &Path) -> anyhow::Result<()> {
+        {
+            let mut j = locked(&self.job);
+            anyhow::ensure!(!j.running, "a download is already running");
+            anyhow::ensure!(j.installed.is_none(), "an update is installed and waits for the restart");
+            *j = Job { running: true, ..Default::default() };
+        }
+        let (me, exe) = (self.clone(), exe.to_path_buf());
+        std::thread::spawn(move || {
+            let done = me.check().and_then(|r| {
+                let r = r.context("there is no newer version")?;
+                {
+                    let mut j = locked(&me.job);
+                    (j.total, j.since) = (r.size, Some(Instant::now()));
+                }
+                me.install(&r, &exe, &|n| {
+                    let mut j = locked(&me.job);
+                    j.done = n;
+                    let secs = j.since.map(|s| s.elapsed().as_secs_f64()).unwrap_or_default();
+                    j.speed = (n as f64 / secs.max(0.1)) as u64;
+                })?;
+                Ok(r.version)
+            });
+            let mut j = locked(&me.job);
+            j.running = false;
+            match done {
+                Ok(version) => {
+                    tracing::info!("deckd {version} installed");
+                    j.installed = Some(version);
+                }
+                Err(e) => {
+                    tracing::warn!("update not installed: {e:#}");
+                    j.error = Some(format!("{e:#}"));
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// `{running, done, total, speed (bytes/s), installed, error}`.
+    pub fn progress(&self) -> Value {
+        let j = locked(&self.job);
+        serde_json::json!({"running": j.running, "done": j.done, "total": j.total, "speed": j.speed, "installed": j.installed, "error": j.error})
+    }
+
+    pub fn installed(&self) -> bool {
+        locked(&self.job).installed.is_some()
     }
 
     /// Puts the release in `exe`'s place; the old one stays beside it as `deckd.prev.exe`. A running exe can be
     /// renamed, so this works on ourselves; it takes effect with the next start.
-    pub fn install(&self, release: &Release, exe: &Path) -> anyhow::Result<()> {
+    pub fn install(&self, release: &Release, exe: &Path, progress: &dyn Fn(u64)) -> anyhow::Result<()> {
         use sha2::{Digest, Sha256};
-        let mut r = self.get(&release.asset, "application/octet-stream", Duration::from_secs(120))?;
-        let mut bytes = Vec::new();
-        r.body_mut().with_config().limit(EXE_MAX).reader().read_to_end(&mut bytes).context("the download broke off")?;
+        let mut r = self.get(&release.asset, "application/octet-stream", Duration::from_secs(600))?;
+        let mut body = r.body_mut().with_config().limit(EXE_MAX).reader();
+        let (mut bytes, mut chunk) = (Vec::new(), [0u8; 64 * 1024]);
+        loop {
+            let n = body.read(&mut chunk).context("the download broke off")?;
+            if n == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..n]);
+            progress(bytes.len() as u64);
+        }
         let sum: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
         anyhow::ensure!(sum == release.sha256 && bytes.starts_with(b"MZ"), "the download does not match the release's checksum");
         let (new, old) = (exe.with_extension("new.exe"), exe.with_extension("prev.exe"));
@@ -179,7 +257,7 @@ mod tests {
                 let body = match req.url() {
                     "/repos/PainterinoGit/ulanzi-deckd/releases/latest" => serde_json::json!({"tag_name": tag, "assets": [
                         {"name": "notes.txt", "url": "x", "digest": "sha256:00"},
-                        {"name": "deckd.exe", "url": format!("{b}/asset"), "digest": format!("sha256:{sha}")}]}).to_string().into_bytes(),
+                        {"name": "deckd.exe", "url": format!("{b}/asset"), "size": NEW.len(), "digest": format!("sha256:{sha}")}]}).to_string().into_bytes(),
                     "/asset" => NEW.to_vec(),
                     _ => b"{}".to_vec(),
                 };
@@ -224,10 +302,36 @@ mod tests {
         let exe = dir.join("deckd.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
         std::fs::write(dir.join("deckd.prev.exe"), b"MZ older").unwrap();
-        u.install(&u.check().unwrap().unwrap(), &exe).unwrap();
+        u.install(&u.check().unwrap().unwrap(), &exe, &|_| {}).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), NEW);
         assert_eq!(std::fs::read(dir.join("deckd.prev.exe")).unwrap(), b"MZ old");
         assert!(!dir.join("deckd.new.exe").exists());
+    }
+
+    fn wait(u: &Updater) -> Value {
+        for _ in 0..500 {
+            let p = u.progress();
+            if p["running"] == false {
+                return p;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("download did not end");
+    }
+
+    #[test]
+    fn background_install_tells_its_progress() {
+        let (base, _) = github("v0.2.0", digest(NEW));
+        let u = updater("up-job", &base);
+        let exe = temp("up-job-exe").join("deckd.exe");
+        std::fs::write(&exe, b"MZ old").unwrap();
+        assert_eq!(u.progress()["installed"], Value::Null);
+        u.start(&exe).unwrap();
+        let p = wait(&u);
+        let n = NEW.len() as u64;
+        assert_eq!((&p["installed"], p["done"].as_u64(), p["total"].as_u64(), &p["error"]), (&Value::from("0.2.0"), Some(n), Some(n), &Value::Null), "{p}");
+        assert!(p["speed"].as_u64().is_some());
+        assert!(u.start(&exe).is_err(), "installed already: nothing to swap again");
     }
 
     #[test]
@@ -237,7 +341,7 @@ mod tests {
         let dir = temp("up-bad-exe");
         let exe = dir.join("deckd.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
-        let e = u.install(&u.check().unwrap().unwrap(), &exe).unwrap_err();
+        let e = u.install(&u.check().unwrap().unwrap(), &exe, &|_| {}).unwrap_err();
         assert!(e.to_string().contains("checksum"), "{e}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"MZ old");
         assert!(!dir.join("deckd.new.exe").exists() && !dir.join("deckd.prev.exe").exists());
