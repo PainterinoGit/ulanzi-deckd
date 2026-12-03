@@ -73,12 +73,9 @@ fn clean_svg(text: &str) -> anyhow::Result<String> {
             rest = &after[after.find("-->").ok_or_else(broken)? + 3..];
         } else if let Some(after) = rest.strip_prefix("<![CDATA[") {
             let end = after.find("]]>").ok_or_else(broken)?;
-            let inner = &after[..end];
             if !hidden {
-                let element = open.last().map(|(n, _)| local_name(n)).ok_or_else(broken)?;
-                if element != "style" || style_is_safe(inner) {
-                    out.push_str(&rest[..9 + end + 3]);
-                }
+                anyhow::ensure!(!open.is_empty(), "the SVG file cannot be read");
+                out.push_str(&rest[..9 + end + 3]);
             }
             rest = &after[end + 3..];
         } else if rest.starts_with("<?") {
@@ -110,6 +107,14 @@ fn clean_svg(text: &str) -> anyhow::Result<String> {
                 }
                 out.push_str(if closed { "/>" } else { ">" });
             }
+            if !closed && !dropped && local_name(&name) == "style" {
+                // The whole sheet at once: comments and CDATA could otherwise split a url( between checks.
+                let (sheet, used_after) = style_sheet(&after[used..], &name).ok_or_else(broken)?;
+                out.push_str(&sheet);
+                out.push_str(&format!("</{name}>"));
+                rest = &after[used + used_after..];
+                continue;
+            }
             if !closed {
                 open.push((name, dropped));
             }
@@ -119,17 +124,49 @@ fn clean_svg(text: &str) -> anyhow::Result<String> {
             let content = &rest[..end];
             // Between the declaration, comments and the picture there are only line ends.
             if !hidden && !(open.is_empty() && content.trim().is_empty()) {
-                let element = open.last().map(|(n, _)| local_name(n)).ok_or_else(broken)?;
-                // A style sheet that loads from elsewhere is left empty; the shapes stay.
-                if element != "style" || style_is_safe(content) {
-                    out.push_str(content);
-                }
+                anyhow::ensure!(!open.is_empty(), "the SVG file cannot be read");
+                out.push_str(content);
             }
             rest = &rest[end..];
         }
     }
     anyhow::ensure!(roots == 1 && open.is_empty(), "the SVG file cannot be read");
     Ok(out)
+}
+
+/// The content of a `<style>` element behind its start tag: text and CDATA joined, comments gone, checked as one
+/// piece (and left empty when it loads from elsewhere). Returns it and the bytes used up to behind `</name>`.
+fn style_sheet(s: &str, name: &str) -> Option<(String, usize)> {
+    let mut rest = s;
+    let (mut css, mut wrapped) = (String::new(), false);
+    loop {
+        if let Some(after) = rest.strip_prefix("<!--") {
+            rest = &after[after.find("-->")? + 3..];
+        } else if let Some(after) = rest.strip_prefix("<![CDATA[") {
+            let end = after.find("]]>")?;
+            css.push_str(&after[..end]);
+            wrapped = true;
+            rest = &after[end + 3..];
+        } else if let Some(after) = rest.strip_prefix("</") {
+            let end = after.find('>')?;
+            if after[..end].trim_end() != name || css.contains("]]>") {
+                return None;
+            }
+            let used = s.len() - after.len() + end + 1;
+            let sheet = match (style_is_safe(&css), wrapped) {
+                (false, _) => String::new(),
+                (true, true) => format!("<![CDATA[{css}]]>"),
+                (true, false) => css,
+            };
+            return Some((sheet, used));
+        } else if rest.starts_with('<') || rest.is_empty() {
+            return None;
+        } else {
+            let end = rest.find('<').unwrap_or(rest.len());
+            css.push_str(&rest[..end]);
+            rest = &rest[end..];
+        }
+    }
 }
 
 fn local_name(name: &str) -> String {
@@ -317,6 +354,22 @@ mod tests {
   <g/>
 </svg>
 <!-- end -->").unwrap().starts_with("<svg>"));
+    }
+
+    #[test]
+    fn style_cannot_be_smuggled_in_pieces() {
+        for sneaky in [
+            "<svg><style>.a{fill:ur<!---->l(http://evil.example/x)}</style></svg>",
+            "<svg><style>@imp<!---->ort 'http://evil.example/c.css';</style></svg>",
+            "<svg><style>.a{fill:ur<![CDATA[l(http://evil.example/x)]]>}</style></svg>",
+            "<svg><style><![CDATA[.a{fill:ur]]><![CDATA[l(http://evil.example/x)}]]></style></svg>",
+        ] {
+            let out = svg(sneaky).unwrap();
+            assert!(!out.contains("evil.example"), "{sneaky} -> {out}");
+        }
+        let kept = svg("<svg><style type='text/css'><![CDATA[.a > .b{fill:url(#g)}]]></style><rect class='a'/></svg>").unwrap();
+        assert!(kept.contains("<![CDATA[.a > .b{fill:url(#g)}]]></style>"), "{kept}");
+        assert!(svg("<svg><style><b/></style></svg>").is_err(), "no elements inside a style sheet");
     }
 
     #[test]

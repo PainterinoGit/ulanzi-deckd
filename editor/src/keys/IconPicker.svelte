@@ -3,7 +3,7 @@
   import { api } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
 
-  let { onpick, onclose }: { onpick: (ref: string) => void; onclose: () => void } = $props();
+  let { at, onpick, onclose }: { at: string; onpick: (ref: string, at: string) => void; onclose: () => void } = $props();
   type Pack = { id: string; name: string; icons: { id: string; name: string }[] };
   let packs = $state.raw<Pack[]>([]);
   let chosen = $state("");
@@ -30,15 +30,16 @@
     }).catch(() => {});
   });
 
-  async function add(body: object) {
+  async function add(body: object, [where, done]: readonly [string, (ref: string, at: string) => void] = [at, onpick]) {
     error = "";
     const r = await api("POST", "/api/editor/icon", body);
-    if (r.status === 200) onpick(r.data.icon);
+    if (r.status === 200) done(r.data.icon, where);
     else error = t("problem", r.data.error || r.status);
   }
   async function ownFile() {
+    const asked = [at, onpick] as const;
     const r = await api("POST", "/api/editor/pick", { kind: "image" });
-    if (r.data.path) await add({ file: r.data.path });
+    if (r.data.path) await add({ file: r.data.path }, asked);
   }
 </script>
 

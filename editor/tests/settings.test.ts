@@ -165,3 +165,29 @@ describe("test press", () => {
     expect($("#s-test")).toBeNull();
   });
 });
+
+describe("answers that arrive late", () => {
+  it("writes a chosen file and a chosen icon into the key they were asked for", async () => {
+    let release = () => {};
+    const late = (v: unknown) => () => new Promise((r) => (release = () => r(v)));
+    const { p } = setup(undefined, { "POST /api/editor/pick": late({ path: "C:\late.exe" }), "POST /api/editor/icon": late({ icon: "icons/0123456789abcdef.png" }) });
+    await open("1_0");
+    await fireEvent.click($("#browse-Path"));
+    await fireEvent.click($(`[data-slot="2_0"]`));
+    await settle();
+    release();
+    await settle();
+    expect(main(p, "1_0").param.Path).toBe("C:\late.exe");
+    expect(main(p, "2_0").param.Path).toBeUndefined();
+
+    await fireEvent.click($(`[data-icon-state="1"] .choose`));
+    await settle();
+    await fireEvent.click($(`[data-pack-icon="one.png"]`));
+    await fireEvent.click($(`[data-slot="1_0"]`));
+    await settle();
+    release();
+    await settle();
+    expect(main(p, "2_0").icons).toEqual(["", "icons/0123456789abcdef.png"]);
+    expect(main(p, "1_0").icons).toEqual([]);
+  });
+});

@@ -19,7 +19,12 @@
   });
   $effect(() => void want(key?.icons ?? []));
 
-  const change = (fn: (k: Key) => void) => store.change(updateKey(store.doc!, store.page, selected, fn));
+  const here = $derived(`${store.page}/${selected}`);
+  function changeAt(where: string, fn: (k: Key) => void) {
+    const [page, slot] = where.split("/");
+    store.change(updateKey(store.doc!, page, slot, fn));
+  }
+  const change = (fn: (k: Key) => void) => changeAt(here, fn);
   const font = (name: string, v: unknown) => change((k) => void (k.font = { ...k.font, [name]: v }));
   const colour = $derived("#" + Number(key?.font?.Color ?? 0xffffff).toString(16).padStart(6, "0"));
 
@@ -35,9 +40,11 @@
     const next = catalog.find((a) => a.id === id);
     if (next) change((k) => ((k.action = id), (k.param = structuredClone(next.defaults))));
   }
-  function setIcon(state: number, ref: string) {
-    picking = null;
-    change((k) => {
+  /** `where`: "page/slot/state". */
+  function setIcon(where: string, ref: string) {
+    const state = Number(where.split("/")[2]);
+    if (where === `${here}/${picking}`) picking = null;
+    changeAt(where, (k) => {
       const list = [...(k.icons ?? [])];
       while (list.length <= state) list.push("");
       list[state] = ref;
@@ -67,7 +74,7 @@
       <div class="row"><button type="button" class="secondary" id="open-folder" onclick={() => store.open(key.param.ProfileUUID)}>{t("openFolder")}</button></div>
     {:else if known}
       {#each known.fields as f (selected + store.page + key.action + f.key)}
-        <Field field={f} param={key.param} onchange={(patch) => change((k) => void (k.param = { ...k.param, ...patch }))} />
+        <Field field={f} param={key.param} at={here} onchange={(patch, where) => changeAt(where ?? here, (k) => void (k.param = { ...k.param, ...patch }))} />
       {/each}
     {:else}
       <p class="hint">{t("unknownAction")}</p>
@@ -94,9 +101,9 @@
         <div class="preview">{#if icons[key.icons?.[i]]}<img src={icons[key.icons[i]]} alt="" />{/if}</div>
         {#if states > 1}<span>{t("iconState", i + 1)}</span>{/if}
         <button type="button" class="secondary choose" onclick={() => (picking = i)}>{t("choose")}</button>
-        {#if key.icons?.[i]}<button type="button" class="secondary drop" onclick={() => setIcon(i, "")}>{t("remove")}</button>{/if}
+        {#if key.icons?.[i]}<button type="button" class="secondary drop" onclick={() => setIcon(`${here}/${i}`, "")}>{t("remove")}</button>{/if}
       </div>
     {/each}
-    {#if picking !== null}<IconPicker onpick={(ref) => setIcon(picking!, ref)} onclose={() => (picking = null)} />{/if}
+    {#if picking !== null}{#key picking}<IconPicker at="{here}/{picking}" onpick={(ref, where) => setIcon(where, ref)} onclose={() => (picking = null)} />{/key}{/if}
   </section>
 {/if}

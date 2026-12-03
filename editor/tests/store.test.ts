@@ -84,6 +84,22 @@ describe("store", () => {
     expect(s.page).toBe("main");
   });
 
+  it("tells the window while a save is still on its way", async () => {
+    const p = profileFile();
+    let release = () => {};
+    const f = service(p.routes);
+    const put = f.routes["PUT /api/editor/profile"] as (c: any) => unknown;
+    f.routes["PUT /api/editor/profile"] = (c: any) => new Promise((r) => (release = () => r(put(c))));
+    const s = createStore();
+    await s.load();
+    const saved = s.change(renamePage(s.doc!, "sub", "x"));
+    expect((window as any).__deckdBusy).toBe(true);
+    await new Promise((r) => setTimeout(r));
+    release();
+    await saved;
+    expect((window as any).__deckdBusy).toBe(false);
+  });
+
   it("knows when there is only the Ulanzi profile", async () => {
     service({ "GET /api/editor/profile": { source: "ulanzi" } });
     const s = createStore();

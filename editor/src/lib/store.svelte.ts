@@ -34,8 +34,14 @@ export function createStore() {
     take((await api("GET", "/api/editor/profile")).data);
   }
 
+  /** The window waits for this before it ends. */
+  function busy(on: boolean) {
+    saving = on;
+    (window as any).__deckdBusy = on;
+  }
+
   async function writeAll() {
-    saving = true;
+    busy(true);
     try {
       while (dirty) {
         dirty = false;
@@ -55,7 +61,7 @@ export function createStore() {
     } catch (e: any) {
       error = e.message || String(e);
     } finally {
-      saving = false;
+      busy(false);
       running = null;
     }
   }

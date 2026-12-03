@@ -4,7 +4,8 @@
   import { lang, t } from "../lib/i18n";
   import Hotkey from "./Hotkey.svelte";
 
-  let { field, param, onchange }: { field: Field; param: Record<string, any>; onchange: (patch: Record<string, unknown>) => void } = $props();
+  // `at` names the key; an answer that arrives late still belongs to the key it was asked for.
+  let { field, param, at, onchange }: { field: Field; param: Record<string, any>; at: string; onchange: (patch: Record<string, unknown>, at?: string) => void } = $props();
   const id = $derived("f-" + field.key);
   const value = $derived(param?.[field.key] ?? "");
 
@@ -29,8 +30,9 @@
     onchange({ [field.key]: v, ...also });
   }
   async function browse() {
+    const [where, name, write] = [at, field.key, onchange];
     const r = await api("POST", "/api/editor/pick", { kind: field.type });
-    if (r.data.path) set(r.data.path);
+    if (r.data.path) write({ [name]: r.data.path }, where);
   }
   // What the stored value is called, for a value the list no longer offers.
   const stored = $derived(Object.entries(field.also ?? {}).map(([p]) => param?.[p]).find(Boolean) ?? value);
