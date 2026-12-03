@@ -109,6 +109,8 @@ pub struct Screen {
     pub standby_minutes: u16,
     pub standby_picture: PathBuf,
     pub background: PathBuf,
+    /// Title of the folder key the display opens; "" = the one deckd.toml names.
+    pub clock_folder: String,
 }
 
 #[derive(Debug)]

@@ -30,6 +30,8 @@ struct File {
     standby_picture: String,
     #[serde(default)]
     clock_background: String,
+    #[serde(default)]
+    clock_folder: String,
     font: Value,
     pages: BTreeMap<String, FilePage>,
 }
@@ -82,7 +84,7 @@ pub fn save(dir: &Path, p: &Profile, source: &str) -> anyhow::Result<()> {
     }
     let file = File { version: VERSION, name: p.name.clone(), source: source.into(), start_page: p.start_page.clone(),
         brightness: p.brightness, clock: p.clock, standby_minutes: p.screen.standby_minutes,
-        standby_picture: relative(dir, &p.screen.standby_picture)?, clock_background: relative(dir, &p.screen.background)?,
+        standby_picture: relative(dir, &p.screen.standby_picture)?, clock_background: relative(dir, &p.screen.background)?, clock_folder: p.screen.clock_folder.clone(),
         font: p.font.clone(), pages };
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(FILE), serde_json::to_string_pretty(&file)?)?;
@@ -354,7 +356,7 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
     }
     Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), clock: file.clock,
         screen: Screen { standby_minutes: file.standby_minutes, standby_picture: inside(dir, &file.standby_picture),
-            background: inside(dir, &file.clock_background) },
+            background: inside(dir, &file.clock_background), clock_folder: file.clock_folder },
         font: file.font })
 }
 
@@ -466,12 +468,13 @@ mod tests {
     #[test]
     fn device_settings_are_read_and_kept() {
         let text = r#"{"version":1,"name":"n","start_page":"a","font":{},"clock":{"view":"date"},"standby_minutes":15,
-            "standby_picture":"icons/a.jpg","clock_background":"../outside.png","pages":{"a":{}}}"#;
+            "standby_picture":"icons/a.jpg","clock_background":"../outside.png","clock_folder":"Stats","pages":{"a":{}}}"#;
         let dir = write("own-clock", text);
         let p = load(&dir).unwrap();
         assert_eq!((p.clock.view, p.screen.standby_minutes), (ClockView::Date, 15));
         assert_eq!(p.screen.standby_picture, dir.join("icons/a.jpg"));
         assert_eq!(p.screen.background, PathBuf::new(), "nothing outside the profile");
+        assert_eq!(p.screen.clock_folder, "Stats");
         save(&dir, &p, "").unwrap();
         assert_eq!(load(&dir).unwrap().screen, p.screen);
         let plain = write("own-noclock", r#"{"version":1,"name":"n","start_page":"a","font":{},"pages":{"a":{}}}"#);

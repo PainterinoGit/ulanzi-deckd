@@ -34,14 +34,37 @@ afterEach(() => {
 
 describe("updates", () => {
   it("offers a new version and installs it with one click", async () => {
-    const s = await open({ "POST /api/update/check": { latest: "0.2.0" }, "POST /api/update/install": { ok: true, version: "0.2.0" } });
+    const idle = { running: false, done: 0, total: 0, speed: 0, installed: null, error: null };
+    const s = await open({ "GET /api/update/progress": idle, "POST /api/update/check": { latest: "0.2.0" },
+      "POST /api/update/install": { started: true }, "POST /api/update/finish": { ok: true } });
     expect($("#s-update").textContent).toContain("0.1.0");
     expect($("#update-install")).toBeNull();
     await click("#update-check");
     expect($("#update-install").textContent).toContain("0.2.0");
+    s.routes["GET /api/update/progress"] = { ...idle, running: true, done: 3 * 1048576, total: 12 * 1048576, speed: 1.5 * 1048576 };
     await click("#update-install");
     expect(s.posts("/api/update/install")).toHaveLength(1);
+    expect($<HTMLProgressElement>("#update-bar").value).toBe(3 * 1048576);
+    expect($("#update-st").textContent).toContain("25 %");
+    expect($("#update-st").textContent).toContain("3.0 / 12.0 MB");
+    expect($("#update-st").textContent).toContain("1.5 MB/s");
+    s.routes["GET /api/update/progress"] = { ...idle, done: 12 * 1048576, total: 12 * 1048576, installed: "0.2.0" };
+    await vi.advanceTimersByTimeAsync(600);
+    await settle();
+    expect(s.posts("/api/update/finish")).toHaveLength(1);
+    expect($("#update-bar")).toBeNull();
     expect($("#update-st").textContent).toContain("startet neu");
+  });
+
+  it("says why a download failed", async () => {
+    const idle = { running: false, done: 0, total: 0, speed: 0, installed: null, error: null };
+    const s = await open({ "GET /api/update/progress": idle, "POST /api/update/check": { latest: "0.2.0" }, "POST /api/update/install": { started: true } });
+    await click("#update-check");
+    s.routes["GET /api/update/progress"] = { ...idle, error: "checksum" };
+    await click("#update-install");
+    expect($("#update-st").textContent).toContain("checksum");
+    expect(s.posts("/api/update/finish")).toHaveLength(0);
+    expect($<HTMLButtonElement>("#update-install").disabled).toBe(false);
   });
 
   it("says that it is up to date, or why it cannot tell", async () => {

@@ -93,25 +93,13 @@ pub struct Api {
 }
 
 impl Api {
-    /// Swaps the running exe for the newest release and restarts into it (299, as after "Done").
-    fn install_update(&mut self) -> (u16, String) {
-        let exe = self.paths.current_exe.clone();
-        let done = self.update.check().and_then(|r| {
-            let r = r.ok_or_else(|| anyhow::anyhow!("there is no newer version"))?;
-            self.update.install(&r, &exe)?;
-            Ok(r.version)
-        });
-        match done {
-            Ok(version) => {
-                tracing::info!("deckd {version} installed, restarting");
-                (self.on_copied)(exe);
-                (299, json!({"ok": true, "version": version}).to_string())
-            }
-            Err(e) => {
-                tracing::warn!("update not installed: {e:#}");
-                (400, json!({"error": format!("{e:#}")}).to_string())
-            }
+    /// After the download swapped the exe: restart into it (299, as after "Done").
+    fn finish_update(&mut self) -> (u16, String) {
+        if !self.update.installed() {
+            return (400, json!({"error": "no update is installed"}).to_string());
         }
+        (self.on_copied)(self.paths.current_exe.clone());
+        (299, json!({"ok": true}).to_string())
     }
 
     pub fn handle(&mut self, method: &str, path: &str, body: &[u8]) -> (u16, String) {
@@ -126,7 +114,9 @@ impl Api {
                 None => return bad_json(),
             },
             ("POST", "/api/update/check") => self.update.check().map(|r| json!({"latest": r.map(|r| r.version)})),
-            ("POST", "/api/update/install") => return self.install_update(),
+            ("POST", "/api/update/install") => self.update.start(&self.paths.current_exe).map(|()| json!({"started": true})),
+            ("GET", "/api/update/progress") => Ok(self.update.progress()),
+            ("POST", "/api/update/finish") => return self.finish_update(),
             ("POST", "/api/autostart") => match parsed() {
                 Some(v) => self.autostart(v["on"].as_bool().unwrap_or(false)),
                 None => return bad_json(),
@@ -549,8 +539,17 @@ mod tests {
         let (code, v) = json(api.handle("GET", "/api/update", b""));
         assert!(code == 200 && !v.to_string().contains("abc"), "the token never comes back: {v}");
         assert_eq!(api.handle("POST", "/api/update/check", b"{}").0, 500, "nothing listens there");
-        let (code, v) = json(api.handle("POST", "/api/update/install", b"{}"));
-        assert!(code == 400 && v["error"].is_string(), "{v}");
+        assert_eq!(api.handle("POST", "/api/update/finish", b"{}").0, 400, "nothing installed yet");
+        assert_eq!(api.handle("POST", "/api/update/install", b"{}").0, 200);
+        let mut p = Value::Null;
+        for _ in 0..2000 {
+            p = json(api.handle("GET", "/api/update/progress", b"")).1;
+            if p["running"] == false {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(p["error"].is_string() && p["installed"].is_null(), "{p}");
         assert_eq!(std::fs::read(e.dir.join("current.exe")).unwrap(), b"exe");
     }
 
