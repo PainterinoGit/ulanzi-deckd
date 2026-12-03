@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { api } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
 
@@ -21,13 +21,20 @@
       chosen = packs[0]?.id ?? "";
     }).catch(() => {});
   });
+  // A few at a time: the service answers one request after the other, saves must get through.
+  async function fetchPictures(from: string, ids: string[], stale: () => boolean) {
+    for (let i = 0; i < ids.length && !stale(); i += 24) {
+      const r = await api("POST", "/api/editor/icon-data", { pack: from, ids: ids.slice(i, i + 24) });
+      for (const [id, url] of Object.entries(r.data)) pictures[`${from}/${id}`] = url as string;
+    }
+  }
   $effect(() => {
     const from = chosen;
-    const ids = found.map((i) => i.id).filter((i) => !(`${from}/${i}` in pictures));
-    if (!from || !ids.length) return;
-    api("POST", "/api/editor/icon-data", { pack: from, ids }).then((r) => {
-      for (const [id, url] of Object.entries(r.data)) pictures[`${from}/${id}`] = url as string;
-    }).catch(() => {});
+    const wanted = found.map((i) => i.id);
+    let over = false;
+    const ids = untrack(() => wanted.filter((i) => !(`${from}/${i}` in pictures)));
+    if (from && ids.length) fetchPictures(from, ids, () => over).catch(() => {});
+    return () => (over = true);
   });
 
   async function add(body: object, [where, done]: readonly [string, (ref: string, at: string) => void] = [at, onpick]) {

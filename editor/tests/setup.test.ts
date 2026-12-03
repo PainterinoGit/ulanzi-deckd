@@ -114,3 +114,28 @@ describe("setup", () => {
     expect($("#done-st").textContent).toContain("Saved.");
   });
 });
+
+describe("setup drafts", () => {
+  it("keeps typed IDs and the login's device choice across views", async () => {
+    service({
+      "GET /api/status": status(), "GET /api/editor/profile": { source: null }, "GET /api/editor/catalog": [],
+      "POST /api/discord/login": { started: true }, "GET /api/discord/login": { state: "done", text: "jane" },
+      "GET /api/discord/devices": [{ id: "1", name: "Headphones", selected: true }],
+    });
+    await open();
+    await fireEvent.input($("#t-id"), { target: { value: "tw" } });
+    await fireEvent.input($("#d-id"), { target: { value: "dc" } });
+    await fireEvent.click($("#d-login"));
+    await settle();
+    location.hash = "#keys";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await settle();
+    location.hash = "#setup";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await settle();
+    expect($<HTMLInputElement>("#t-id").value).toBe("tw");
+    expect($<HTMLInputElement>("#d-id").value).toBe("dc");
+    expect($("#d-devices").textContent).toContain("Headphones");
+    expect($<HTMLInputElement>("#d-secret").value).toBe("");
+  });
+});

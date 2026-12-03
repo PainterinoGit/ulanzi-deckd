@@ -3,6 +3,7 @@
   import { api, session } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
   import Status from "../lib/Status.svelte";
+  import type { Drafts } from "./drafts";
   import Step from "./Step.svelte";
 
   type Cls = "" | "ok" | "wait" | "bad";
@@ -13,10 +14,9 @@
   let s = $state<any>(null);
   let autostart = $state(false), autostartBusy = false;
   let detailed = $state(false), detailedBusy = false;
-  let clock = $state(""), clocks = $state<string[]>([]);
-  let twitchId = $state(""), discordId = $state(""), secret = $state("");
-  let devices = $state<{ name: string; selected: boolean }[]>([]);
-  let discordLoggedIn = $state(false);
+  let { drafts }: { drafts: Drafts } = $props();
+  let clocks = $state<string[]>([]);
+  let secret = $state("");
   // Already connected: the instructions fold away behind "Log in again" (opened stays open).
   let opened = $state({ discord: false, twitch: false });
   let busy = $state({ discord: false, twitch: false, quit: false, report: false, import: false, done: false });
@@ -55,7 +55,7 @@
     deck: !st ? "todo" : st.ulanzi_running ? "wait" : stateOf(st.deck),
     auto: s?.autostart ? "ok" : "todo",
     obs: stateOf(st?.obs),
-    discord: discordLoggedIn ? "ok" : stateOf(st?.discord),
+    discord: drafts.discordLoggedIn ? "ok" : stateOf(st?.discord),
     twitch: stateOf(st?.twitch),
     clock: st ? "ok" : "todo",
   });
@@ -74,10 +74,10 @@
     if (!detailedBusy) detailed = v.detailed_log;
     if (first) {
       first = false;
-      twitchId = v.config.twitch_client_id || "";
+      drafts.twitchId ??= v.config.twitch_client_id || "";
       const folders: string[] = v.profile?.folders || [];
       clocks = folders.length ? folders : [v.config.clock_folder];
-      clock = v.config.clock_folder;
+      drafts.clock ??= v.config.clock_folder;
       if (!doneSt.text) doneSt = line("", t("doneHint"));
     }
   }
@@ -98,11 +98,11 @@
     }
   }
   async function loadDevices() {
-    discordLoggedIn = true;
-    devices = (await api("GET", "/api/discord/devices")).data;
+    drafts.discordLoggedIn = true;
+    drafts.devices = (await api("GET", "/api/discord/devices")).data;
   }
   async function loginDiscord() {
-    const body = { client_id: discordId.trim(), secret: secret.trim() };
+    const body = { client_id: drafts.discordId.trim(), secret: secret.trim() };
     secret = "";
     busy.discord = true;
     discordLogin = line("wait", t("loginWait"));
@@ -116,7 +116,7 @@
     busy.twitch = true;
     twitchLogin = line("wait", t("loginWait"));
     try {
-      await api("POST", "/api/twitch/login", { client_id: twitchId.trim() });
+      await api("POST", "/api/twitch/login", { client_id: (drafts.twitchId ?? "").trim() });
       await pollLogin("/api/twitch/login", (l) => (twitchLogin = l));
     } catch { /* banner shown */ }
     busy.twitch = false;
@@ -170,9 +170,9 @@
   }
   async function done() {
     busy.done = true;
-    const body: Record<string, unknown> = { clock_folder: clock };
-    if (devices.length) body.discord_output_devices = devices.filter((d) => d.selected).map((d) => d.name);
-    if (twitchId.trim()) body.twitch_client_id = twitchId.trim();
+    const body: Record<string, unknown> = { clock_folder: drafts.clock };
+    if (drafts.devices.length) body.discord_output_devices = drafts.devices.filter((d) => d.selected).map((d) => d.name);
+    if (drafts.twitchId?.trim()) body.twitch_client_id = drafts.twitchId.trim();
     try {
       const r = await api("POST", "/api/done", body);
       if (r.status === 200) { finished = true; doneSt = line("ok", t("doneOk")); return; }
@@ -264,16 +264,16 @@
         <li>{t("d4")}</li>
         <li>{t("d5")}</li>
       </ol>
-      <div class="field"><label for="d-id">Client ID</label><input type="text" id="d-id" autocomplete="off" spellcheck="false" inputmode="numeric" bind:value={discordId}></div>
+      <div class="field"><label for="d-id">Client ID</label><input type="text" id="d-id" autocomplete="off" spellcheck="false" inputmode="numeric" bind:value={drafts.discordId}></div>
       <div class="field"><label for="d-secret">Client Secret</label><input type="password" id="d-secret" autocomplete="off" spellcheck="false" bind:value={secret}></div>
       <div class="row"><button id="d-login" disabled={busy.discord} onclick={loginDiscord}>{t("login")}</button></div>
       <Status id="d-login-st" {...discordLogin} />
     </div>
-    {#if devices.length}
+    {#if drafts.devices.length}
       <div id="d-devices">
         <p class="hint">{t("devices")}</p>
         <div class="devices">
-          {#each devices as d}<label class="device"><input type="checkbox" bind:checked={d.selected}>{d.name}</label>{/each}
+          {#each drafts.devices as d}<label class="device"><input type="checkbox" bind:checked={d.selected}>{d.name}</label>{/each}
         </div>
       </div>
     {/if}
@@ -290,7 +290,7 @@
         <li><span>{t("t1")}</span> <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">dev.twitch.tv/console/apps</a></li>
         <li>{t("t2")}</li>
       </ol>
-      <div class="field"><label for="t-id">Client ID</label><input type="text" id="t-id" autocomplete="off" spellcheck="false" bind:value={twitchId}></div>
+      <div class="field"><label for="t-id">Client ID</label><input type="text" id="t-id" autocomplete="off" spellcheck="false" bind:value={drafts.twitchId}></div>
       <div class="row"><button id="t-login" disabled={busy.twitch} onclick={loginTwitch}>{t("login")}</button></div>
     </div>
     <Status id="t-login-st" {...twitchLogin} />
@@ -299,7 +299,7 @@
   <Step id="s-clock" n="7" state={states.clock}>
     <h2>{t("clock")}</h2>
     <div class="field"><label for="clock">{t("clockLabel")}</label>
-      <select id="clock" bind:value={clock}>{#each clocks as c}<option value={c}>{c}</option>{/each}</select></div>
+      <select id="clock" bind:value={drafts.clock}>{#each clocks as c}<option value={c}>{c}</option>{/each}</select></div>
   </Step>
 
   <Step id="s-help" n="?" extra>

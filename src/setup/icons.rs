@@ -236,7 +236,12 @@ fn data_url(path: &Path) -> Option<String> {
     if std::fs::metadata(path).ok()?.len() > MAX as u64 {
         return None;
     }
-    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).ok()?)))
+    let mut bytes = std::fs::read(path).ok()?;
+    // Ulanzi's packs and taken-over icons were never checked: cleaned before they are shown.
+    if mime == "image/svg+xml" {
+        bytes = clean(&bytes, "svg").ok()?;
+    }
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 /// Profile icons ("icons/…") as data addresses for the window; names pointing outside are left out.
@@ -422,6 +427,20 @@ mod tests {
         std::fs::create_dir_all(d.join("Empty")).unwrap();
         std::fs::write(d.join("README.md"), "x").unwrap();
         d
+    }
+
+    #[test]
+    fn shown_svgs_are_cleaned_too() {
+        let d = temp("icon-shown");
+        std::fs::create_dir_all(d.join("icons")).unwrap();
+        std::fs::write(d.join("icons/a.svg"), "<svg onload='x()'><script>y</script><g/></svg>").unwrap();
+        std::fs::write(d.join("icons/b.svg"), "<svg>").unwrap();
+        let out = data(&d, &["icons/a.svg".into(), "icons/b.svg".into()]);
+        use base64::Engine;
+        let svg = base64::engine::general_purpose::STANDARD.decode(out["icons/a.svg"].split(',').nth(1).unwrap()).unwrap();
+        assert_eq!(String::from_utf8(svg).unwrap(), "<svg><g/></svg>");
+        assert!(!out.contains_key("icons/b.svg"), "unreadable: not shown");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

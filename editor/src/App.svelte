@@ -4,9 +4,12 @@
   import { lang, t } from "./lib/i18n";
   import Icon from "./lib/Icon.svelte";
   import { createStore } from "./lib/store.svelte";
+  import type { Drafts } from "./setup/drafts";
   import Setup from "./setup/Setup.svelte";
 
   const store = createStore();
+  // What was typed in the setup stays while the other view is open (never the secret).
+  const drafts: Drafts = $state({ discordId: "", devices: [], discordLoggedIn: false });
 
   const read = () => (location.hash === "#keys" ? "keys" : "setup");
   let view = $state(read());
@@ -25,5 +28,5 @@
 {#if view === "keys"}
   <Keys {store} />
 {:else}
-  <Setup />
+  <Setup {drafts} />
 {/if}

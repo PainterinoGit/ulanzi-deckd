@@ -225,6 +225,17 @@ mod tests {
     }
 
     #[test]
+    fn saving_keeps_the_order_of_the_file() {
+        let mut e = Env::new("order");
+        std::fs::write(e.dir.join("profile.json"), r#"{"version":1,"name":"n","start_page":"a","zeta":1,"font":{},"alpha":2,"pages":{"a":{}}}"#).unwrap();
+        let (_, v) = e.get();
+        assert_eq!(e.put(&v["rev"], &v["doc"]).0, 200);
+        let text = e.file();
+        let at = |k: &str| text.find(&format!("\"{k}\"")).unwrap();
+        assert!(at("version") < at("name") && at("zeta") < at("font") && at("font") < at("alpha"), "{text}");
+    }
+
+    #[test]
     fn invalid_document_is_400() {
         let mut e = Env::new("invalid");
         let (_, v) = e.get();

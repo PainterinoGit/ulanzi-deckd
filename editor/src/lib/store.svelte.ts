@@ -81,6 +81,8 @@ export function createStore() {
     get canUndo() { return past.length > 0; },
     get canRedo() { return future.length > 0; },
     load,
+    /** Resolves once everything changed so far is saved (or refused). */
+    settled: () => running ?? Promise.resolve(),
     open(id: string) {
       if (doc?.pages[id]) page = id;
     },

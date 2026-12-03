@@ -191,3 +191,59 @@ describe("answers that arrive late", () => {
     expect(main(p, "1_0").icons).toEqual([]);
   });
 });
+
+describe("small things", () => {
+  it("shows and keeps the profile's font for a key without its own", async () => {
+    const doc = sample();
+    doc.font = { Align: "top", Size: 12, ShowTitle: true, Color: 255 };
+    doc.pages.main.keys["1_0"].font = undefined as any;
+    const p = profileFile(doc);
+    service({ "GET /api/status": status(), "GET /api/editor/catalog": catalog, "GET /api/editor/packs": [], ...p.routes });
+    await open("1_0");
+    expect($<HTMLSelectElement>("#s-align").value).toBe("top");
+    expect($<HTMLInputElement>("#s-size").value).toBe("12");
+    await fireEvent.click($("#s-show"));
+    await settle();
+    expect(main(p, "1_0").font).toEqual({ Align: "top", Size: 12, ShowTitle: false, Color: 255 });
+  });
+
+  it("runs the test press even right after typing, once the change is saved", async () => {
+    let release = () => {};
+    const { p, s } = setup(undefined, { "POST /api/editor/press": { ok: true } });
+    const put = p.routes["PUT /api/editor/profile"];
+    s.routes["PUT /api/editor/profile"] = (c: any) => new Promise((r) => (release = () => r(put(c))));
+    await open("1_0");
+    await put_title("new");
+    expect($<HTMLButtonElement>("#s-test").disabled).toBe(false);
+    await fireEvent.click($("#s-test"));
+    await settle();
+    expect(s.posts("/api/editor/press")).toHaveLength(0);
+    release();
+    await settle();
+    expect(s.posts("/api/editor/press")).toHaveLength(1);
+  });
+
+  it("says why an action does not go onto a used key, by click and by drop", async () => {
+    const { p } = setup();
+    await open("1_0");
+    await fireEvent.click($(`[data-action="com.ulanzi.ulanzideck.page.folder"]`));
+    await settle();
+    expect($(".deck .hint[role=status]").textContent).toContain("empty key");
+    await fireEvent.drop($(`[data-slot="2_0"]`), { dataTransfer: { getData: () => "action:com.ulanzi.ulanzideck.system.open" } });
+    await settle();
+    expect(main(p, "2_0").action).toBe("test.all");
+    expect(main(p, "1_0").title).toBe("Pad");
+  });
+
+  it("fetches a big pack in small pieces", async () => {
+    const icons = Array.from({ length: 60 }, (_, i) => ({ id: `${i}.png`, name: `${i}` }));
+    const { s } = setup(undefined, { "GET /api/editor/packs": [{ id: "Big", name: "Big", icons }] });
+    await open("1_0");
+    await fireEvent.click($(`[data-icon-state="0"] .choose`));
+    for (let i = 0; i < 6; i++) await settle();
+    const asked = s.posts("/api/editor/icon-data").filter((c) => c.body.pack);
+    expect(asked.flatMap((c) => c.body.ids)).toHaveLength(60);
+    expect(Math.max(...asked.map((c) => c.body.ids.length))).toBeLessThanOrEqual(24);
+  });
+});
+const put_title = (v: string) => put("#s-title", v);

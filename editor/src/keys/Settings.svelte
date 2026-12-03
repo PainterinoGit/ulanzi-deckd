@@ -25,14 +25,19 @@
     store.change(updateKey(store.doc!, page, slot, fn));
   }
   const change = (fn: (k: Key) => void) => changeAt(here, fn);
-  const font = (name: string, v: unknown) => change((k) => void (k.font = { ...k.font, [name]: v }));
-  const colour = $derived("#" + Number(key?.font?.Color ?? 0xffffff).toString(16).padStart(6, "0"));
+  // A key without a font of its own is drawn with the profile's: shown so, and kept so when one value changes.
+  const look = $derived<Record<string, any>>({ ...store.doc?.font, ...key?.font });
+  const font = (name: string, v: unknown) => { const all = store.doc!.font; change((k) => void (k.font = { ...all, ...k.font, [name]: v })); };
+  const colour = $derived("#" + Number(look.Color ?? 0xffffff).toString(16).padStart(6, "0"));
 
   const testable = $derived(!!known && !known.display && key?.action !== FOLDER && key?.action !== BACK);
   let tried = $state("");
   async function test() {
     tried = "";
-    const r = await api("POST", "/api/editor/press", { page: store.page, slot: selected });
+    const asked = { page: store.page, slot: selected };
+    // What was just typed is what gets tried.
+    await store.settled();
+    const r = await api("POST", "/api/editor/press", asked);
     if (r.status !== 200) tried = t("problem", r.data.error || r.status);
   }
 
@@ -82,16 +87,16 @@
     {/if}
 
     {#if testable}
-      <div class="row"><button type="button" class="secondary" id="s-test" disabled={store.saving} onclick={test}>{t("testKey")}</button></div>
+      <div class="row"><button type="button" class="secondary" id="s-test" onclick={test}>{t("testKey")}</button></div>
       {#if tried}<p class="st bad" role="alert">{tried}</p>{/if}
     {/if}
 
     <div class="field"><label for="s-title">{t("title2")}</label><input type="text" id="s-title" value={key.title} onchange={(e) => { const v = e.currentTarget.value; change((k) => void (k.title = v)); }} /></div>
-    <label class="switch"><input type="checkbox" id="s-show" role="switch" checked={key.font?.ShowTitle !== false} onchange={(e) => font("ShowTitle", e.currentTarget.checked)} /> <span>{t("showTitle")}</span></label>
+    <label class="switch"><input type="checkbox" id="s-show" role="switch" checked={look.ShowTitle !== false} onchange={(e) => font("ShowTitle", e.currentTarget.checked)} /> <span>{t("showTitle")}</span></label>
     <div class="row three">
-      <label>{t("align")}<select id="s-align" value={key.font?.Align ?? "bottom"} onchange={(e) => font("Align", e.currentTarget.value)}>
+      <label>{t("align")}<select id="s-align" value={look.Align ?? "bottom"} onchange={(e) => font("Align", e.currentTarget.value)}>
         <option value="top">{t("alignTop")}</option><option value="middle">{t("alignMiddle")}</option><option value="bottom">{t("alignBottom")}</option></select></label>
-      <label>{t("size")}<input type="number" id="s-size" min="4" max="40" value={key.font?.Size ?? 10} onchange={(e) => e.currentTarget.value && font("Size", Number(e.currentTarget.value))} /></label>
+      <label>{t("size")}<input type="number" id="s-size" min="4" max="40" value={look.Size ?? 10} onchange={(e) => e.currentTarget.value && font("Size", Number(e.currentTarget.value))} /></label>
       <label>{t("colour")}<input type="color" id="s-colour" value={colour} onchange={(e) => font("Color", parseInt(e.currentTarget.value.slice(1), 16))} /></label>
     </div>
 

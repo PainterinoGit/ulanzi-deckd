@@ -36,11 +36,19 @@
     takingOver = false;
   }
 
-  function add(a: Action) {
+  // The place a used key refused an action; the note goes with the next place or page.
+  let refused = $state("");
+  const note = $derived(refused === `${store.page}/${selected}` ? t("keyUsed") : "");
+
+  /** Click and drop alike: never over a key that is already there. */
+  function add(slot: string, a: Action) {
     const doc = store.doc!;
-    // Never over a key that is already there.
-    if (doc.pages[store.page]?.keys[selected]) return;
-    store.change(a.id === FOLDER ? addFolder(doc, store.page, selected, a.name[lang], t("backKey")).doc : addKey(doc, store.page, selected, a, lang));
+    if (doc.pages[store.page]?.keys[slot]) {
+      refused = `${store.page}/${slot}`;
+      return;
+    }
+    refused = "";
+    store.change(a.id === FOLDER ? addFolder(doc, store.page, slot, a.name[lang], t("backKey")).doc : addKey(doc, store.page, slot, a, lang));
   }
 
   function keyboard(e: KeyboardEvent) {
@@ -72,15 +80,16 @@
     <div class="editor">
       <div class="side">
         <Pages {store} />
-        <ActionList {catalog} onadd={add} />
+        <ActionList {catalog} onadd={(a) => add(selected, a)} />
       </div>
       <div class="deck">
-        <Grid {store} {catalog} bind:selected />
+        <Grid {store} {catalog} bind:selected onadd={add} />
         <div class="row">
           <button type="button" class="secondary" id="undo" disabled={!store.canUndo} onclick={() => store.undo()}>↶ {t("undo")}</button>
           <button type="button" class="secondary" id="redo" disabled={!store.canRedo} onclick={() => store.redo()}>↷ {t("redo")}</button>
           <span class="saved" role="status">{store.error ? t("problem", store.error) : store.saving ? t("saving") : t("saved")}</span>
         </div>
+        <p class="hint" role="status">{note}</p>
         <p class="hint">{t("gridHint")}</p>
       </div>
       <Settings {store} {catalog} {selected} />
