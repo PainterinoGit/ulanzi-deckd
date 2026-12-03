@@ -4,13 +4,14 @@
   import { addFolder, addKey, deleteKey, FOLDER, pasteKey, type Action, type Key } from "../lib/doc";
   import { lang, t } from "../lib/i18n";
   import Status from "../lib/Status.svelte";
-  import { createStore } from "../lib/store.svelte";
+  import type { Store } from "../lib/store.svelte";
   import ActionList from "./ActionList.svelte";
   import Grid from "./Grid.svelte";
   import Pages from "./Pages.svelte";
   import Settings from "./Settings.svelte";
 
-  const store = createStore();
+  // Owned by App: undo lasts as long as the window, across views.
+  let { store }: { store: Store } = $props();
   let catalog = $state.raw<Action[]>([]);
   let selected = $state("0_0");
   let copied: Key | undefined;
@@ -19,7 +20,7 @@
   onMount(() => {
     const quiet = (p: Promise<unknown>) => p.catch(() => {});
     quiet(api("GET", "/api/editor/catalog").then((r) => (catalog = Array.isArray(r.data) ? r.data : [])));
-    quiet(store.load());
+    quiet(store.source === undefined ? store.load() : store.check());
     const timer = setInterval(() => !session.expired && quiet(store.check()), 2000);
     return () => clearInterval(timer);
   });

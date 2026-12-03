@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "../lib/api.svelte";
   import { BACK, FOLDER, pageTree, updateKey, type Action, type Key } from "../lib/doc";
   import { lang, t } from "../lib/i18n";
   import { icons, want } from "../lib/icons.svelte";
@@ -21,6 +22,14 @@
   const change = (fn: (k: Key) => void) => store.change(updateKey(store.doc!, store.page, selected, fn));
   const font = (name: string, v: unknown) => change((k) => void (k.font = { ...k.font, [name]: v }));
   const colour = $derived("#" + Number(key?.font?.Color ?? 0xffffff).toString(16).padStart(6, "0"));
+
+  const testable = $derived(!!known && !known.display && key?.action !== FOLDER && key?.action !== BACK);
+  let tried = $state("");
+  async function test() {
+    tried = "";
+    const r = await api("POST", "/api/editor/press", { page: store.page, slot: selected });
+    if (r.status !== 200) tried = t("problem", r.data.error || r.status);
+  }
 
   function setAction(id: string) {
     const next = catalog.find((a) => a.id === id);
@@ -63,6 +72,11 @@
     {:else}
       <p class="hint">{t("unknownAction")}</p>
       <pre>{JSON.stringify(key.param, null, 1)}</pre>
+    {/if}
+
+    {#if testable}
+      <div class="row"><button type="button" class="secondary" id="s-test" disabled={store.saving} onclick={test}>{t("testKey")}</button></div>
+      {#if tried}<p class="st bad" role="alert">{tried}</p>{/if}
     {/if}
 
     <div class="field"><label for="s-title">{t("title2")}</label><input type="text" id="s-title" value={key.title} onchange={(e) => { const v = e.currentTarget.value; change((k) => void (k.title = v)); }} /></div>

@@ -52,7 +52,7 @@ fn main() -> anyhow::Result<()> {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // --autostart (Windows start) and --restarted (after "Done") are normal runs, not CLI commands.
-    let cli = args.first().filter(|a| *a != "--autostart" && *a != "--restarted").cloned();
+    let cli = args.first().filter(|a| *a != "--autostart" && *a != "--restarted" && *a != "--open-keys").cloned();
     if cli.is_some() {
         // So println! reaches the terminal that started us (no console of our own in release).
         unsafe { windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS) };
@@ -86,8 +86,8 @@ fn main() -> anyhow::Result<()> {
     let _ = STATUS.set(status.clone());
     status.lock().expect("status lock").setup_pending = !deckd_dir()?.join(setup::SETUP_DONE).exists();
     let tray = tray::start(status.clone(), || install::is_installed(install::RUN_KEY));
-    if setup::opens_setup(&deckd_dir()?, &args) {
-        let _ = on_tray(tray::TrayCmd::OpenSetup);
+    if let Some(view) = setup::first_view(&deckd_dir()?, &args) {
+        let _ = on_tray(if view == "keys" { tray::TrayCmd::EditKeys } else { tray::TrayCmd::OpenSetup });
     }
     // Once per process: the tray switch then holds until deckd really restarts.
     if config::load(&deckd_dir()?.join("deckd.toml")).log.level.eq_ignore_ascii_case("debug") {
@@ -101,7 +101,8 @@ fn main() -> anyhow::Result<()> {
                 let exe = restart_exe();
                 tracing::info!("restarting from {}", exe.display());
                 tray::remove();
-                let spawn = || std::process::Command::new(&exe).arg("--restarted").spawn().is_ok();
+                // Only "Done" restarts: the window comes back on the keys.
+                let spawn = || std::process::Command::new(&exe).args(["--restarted", "--open-keys"]).spawn().is_ok();
                 if service::hand_over(&mut instance, MUTEX, &spawn) {
                     return Ok(());
                 }
@@ -140,10 +141,8 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
     use actions::Os;
     use tray::TrayCmd::*;
     let r = match cmd {
-        OpenSetup => setup_api().map(|mut api| setup::open_page(
-            move || Box::new(move |m, p, b| api.handle(m, p, b)),
-            || RESTART.store(true, std::sync::atomic::Ordering::SeqCst),
-        )),
+        EditKeys => open_window("keys"),
+        OpenSetup => open_window("setup"),
         OpenUlanzi => {
             let backup = deckd_dir().ok().and_then(|d| std::fs::read_to_string(d.join("ulanzi-run.txt")).ok());
             let exe = tray::ulanzi_exe(backup.as_deref());
@@ -223,6 +222,17 @@ fn import_profile_cli() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+fn open_window(view: &'static str) -> anyhow::Result<()> {
+    setup_api().map(|mut api| setup::open_page(
+        view,
+        move || Box::new(move |m, p, b| api.handle(m, p, b)),
+        || RESTART.store(true, std::sync::atomic::Ordering::SeqCst),
+    ))
+}
+
+/// Keys the editor asked to try, for the deck loop.
+static PRESSES: std::sync::Mutex<Vec<(String, key::KeyId)>> = std::sync::Mutex::new(Vec::new());
 
 /// Waits up to `d` for tray commands; Err when deckd should quit or restart.
 fn tray_wait(rx: &std::sync::mpsc::Receiver<tray::TrayCmd>, d: std::time::Duration) -> Result<(), Exit> {
@@ -309,6 +319,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
             discord: DEVICES.clone(),
         },
         pick: Box::new(setup::lists::pick),
+        press: Box::new(|page, key| PRESSES.lock().unwrap_or_else(|e| e.into_inner()).push((page.to_string(), key))),
         // The API already refused a replace that was not asked for.
         import: Box::new(|_| take_over()),
         logins: Default::default(),
@@ -492,7 +503,9 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         }
         ulanzi_was_running = ulanzi;
         // Hand edits and take-overs (tray, setup page, CLI) only write the file; this is where they take effect.
-        if looked.elapsed() >= PROFILE_LOOK {
+        let presses = std::mem::take(&mut *PRESSES.lock().unwrap_or_else(|e| e.into_inner()));
+        // A key to try was probably just saved: look at the file first.
+        if looked.elapsed() >= PROFILE_LOOK || !presses.is_empty() {
             looked = std::time::Instant::now();
             let seen = watch.changed().then(|| match profile::load_current(&dir, &root) {
                 Ok((p, s, None)) => {
@@ -513,6 +526,9 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
             if let Some(e) = broken.look(seen) {
                 profile_error_notice(&e, true);
             }
+        }
+        for (page, key) in presses {
+            runner.test_press(&page, key, &mut os);
         }
         let pause = if runner.step(&mut open, ulanzi, &mut os, &local_hms) == Step::Wait { 2000 } else { 0 };
         if let Err(exit) = tray_wait(tray, std::time::Duration::from_millis(pause)) {

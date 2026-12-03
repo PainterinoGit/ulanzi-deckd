@@ -371,6 +371,29 @@ impl Runner {
         Ok(())
     }
 
+    /// "Test: press key" in the editor: runs the key's action once, wherever the deck is. Pages stay.
+    pub fn test_press(&mut self, page: &str, key: KeyId, os: &mut dyn Os) {
+        let Some(def) = self.profile.pages.get(page).and_then(|p| p.keys.get(&key)).cloned() else { return };
+        if matches!(def.action.as_str(), "com.ulanzi.ulanzideck.page.folder" | "com.ulanzi.ulanzideck.page.back") {
+            return;
+        }
+        tracing::debug!("test press {key:?} -> {}", def.action);
+        if def.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave" && self.obs.stream {
+            os.twitch_clip();
+        }
+        let outcome = actions::press(&def, &mut Navigator::new(page), os, &|_| false);
+        // Nobody holds the key: push to talk ends at once.
+        if def.action == "com.buzs.ulanzideck.discord.pushtotalk" {
+            os.discord(crate::discord::client::Cmd::Ptt(false));
+        }
+        if outcome == Outcome::StateChanged && self.deck.is_some() {
+            self.poll_mute(os);
+            if let Err(e) = self.redraw_mute() {
+                tracing::debug!("redraw after a test press: {e:#}");
+            }
+        }
+    }
+
     /// One turn of the main loop. `open` connects the deck, `ulanzi_running` guards the hand-over.
     pub fn step(&mut self, open: &mut dyn FnMut() -> anyhow::Result<Box<dyn Deck>>, ulanzi_running: bool,
                 os: &mut dyn Os, time_hms: &dyn Fn() -> String) -> Step {
@@ -742,6 +765,22 @@ mod tests {
         r.apply_events(vec![], vec![DiscordEvent::Disconnected]).ok();
         assert!(r.devices.lock().unwrap().outputs.is_empty(), "Discord gone: nothing to offer");
         assert!(!serde_json::to_string(&*r.status.lock().unwrap()).unwrap().contains("Headset"), "device names stay out of the status");
+    }
+
+    #[test]
+    fn test_press_runs_without_changing_page() {
+        let (mut r, _, _) = setup();
+        let start = r.nav.current().to_string();
+        let mut os = ObsOs::default();
+        r.test_press(&start, KeyId::parse("0_0").unwrap(), &mut os); // folder: nothing to try
+        assert_eq!(r.nav.current(), start);
+        let (page, id) = r.profile.pages.iter()
+            .find_map(|(p, pg)| pg.keys.iter().find(|(_, d)| d.action.ends_with("obsstudio.record")).map(|(k, _)| (p.clone(), *k))).unwrap();
+        r.test_press(&page, id, &mut os);
+        assert_eq!(os.sent.len(), 1, "{:?}", os.sent);
+        assert_eq!(r.nav.current(), start);
+        r.test_press("nowhere", id, &mut os);
+        assert_eq!(os.sent.len(), 1);
     }
 
     #[test]

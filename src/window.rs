@@ -22,7 +22,8 @@ fn fatal(kind: i32) -> bool {
 #[derive(Debug, PartialEq)]
 pub enum Line {
     Url(String),
-    Show,
+    /// To the front, on this view if one is named.
+    Show(Option<&'static str>),
     Close,
 }
 
@@ -30,7 +31,9 @@ pub enum Line {
 pub fn parse_line(line: Option<&str>) -> Option<Line> {
     let Some(line) = line else { return Some(Line::Close) };
     match line.trim() {
-        "show" => Some(Line::Show),
+        "show" => Some(Line::Show(None)),
+        "show keys" => Some(Line::Show(Some("keys"))),
+        "show setup" => Some(Line::Show(Some("setup"))),
         "close" => Some(Line::Close),
         l => l.strip_prefix("url ").filter(|u| u.starts_with("http://127.0.0.1:")).map(|u| Line::Url(u.into())),
     }
@@ -171,11 +174,13 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
 
     let mut close_at: Option<Instant> = None;
     events.run(move |event, _, flow| {
-        let _alive = &view;
         *flow = close_at.map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
-            Event::UserEvent(Line::Show) => {
+            Event::UserEvent(Line::Show(to)) => {
+                if let Some(to) = to {
+                    let _ = view.evaluate_script(&format!("location.hash='{to}'"));
+                }
                 window.set_minimized(false);
                 window.set_focus();
             }
@@ -196,7 +201,10 @@ mod tests {
     #[test]
     fn lines() {
         assert_eq!(parse_line(Some("url http://127.0.0.1:5/?t=a\r\n")), Some(Line::Url("http://127.0.0.1:5/?t=a".into())));
-        assert_eq!(parse_line(Some("show\n")), Some(Line::Show));
+        assert_eq!(parse_line(Some("show\n")), Some(Line::Show(None)));
+        assert_eq!(parse_line(Some("show keys\n")), Some(Line::Show(Some("keys"))));
+        assert_eq!(parse_line(Some("show setup")), Some(Line::Show(Some("setup"))));
+        assert_eq!(parse_line(Some("show x');alert(1)//")), None, "only the two views reach the page");
         assert_eq!(parse_line(Some("close")), Some(Line::Close));
         assert_eq!(parse_line(None), Some(Line::Close), "the service is gone");
         assert_eq!(parse_line(Some("rm -rf")), None);

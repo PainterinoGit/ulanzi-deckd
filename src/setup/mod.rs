@@ -67,11 +67,12 @@ fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Opens the setup page (tray "Set up …", first start) in deckd's window, else in the browser, else as a
+/// Opens a view ("keys" or "setup": tray, first start) in deckd's window, else in the browser, else as a
 /// notification with the address on the clipboard. Returns at once: a starting window must not pause the keys.
 /// `after_done` runs once "Done" was answered (deckd restarts there).
-pub fn open_page(make_api: impl FnOnce() -> server::ApiFn + Send + 'static, after_done: impl FnOnce() + Send + 'static) {
-    open_page_with(in_window_or_browser, make_api, move || {
+pub fn open_page(view: &'static str, make_api: impl FnOnce() -> server::ApiFn + Send + 'static,
+                 after_done: impl FnOnce() + Send + 'static) {
+    open_page_with(move |url| in_window_or_browser(url, view), make_api, move || {
         lock(&WINDOW).close();
         after_done();
     });
@@ -101,17 +102,17 @@ fn open_page_with(opener: impl Fn(&str) -> bool + Send + 'static, make_api: impl
     });
 }
 
-fn in_window_or_browser(url: &str) -> bool {
+fn in_window_or_browser(url: &str, view: &str) -> bool {
     let (shown, started) = {
         let mut w = lock(&WINDOW);
         let before = w.generation();
-        let shown = w.show(url, &window::spawn, WINDOW_WAIT);
+        let shown = w.show(url, view, &window::spawn, WINDOW_WAIT);
         (shown, (w.generation() != before).then(|| w.generation()))
     };
     if let Some(generation) = started {
         std::thread::spawn(move || watch(generation));
     }
-    shown || browser(url)
+    shown || browser(&format!("{url}#{view}"))
 }
 
 /// Lives as long as one window: when its process ends, the server goes too.
@@ -137,6 +138,15 @@ pub const SETUP_DONE: &str = "setup-done";
 /// Never for `--autostart` (Windows start) or `--restarted` (after "Done").
 pub fn opens_setup(deckd_dir: &std::path::Path, args: &[String]) -> bool {
     !args.iter().any(|a| a == "--autostart" || a == "--restarted") && !deckd_dir.join(SETUP_DONE).exists()
+}
+
+/// Which view a start of deckd opens by itself: "keys" after "Done", "setup" on a first start by hand.
+pub fn first_view(deckd_dir: &std::path::Path, args: &[String]) -> Option<&'static str> {
+    if args.iter().any(|a| a == "--open-keys") {
+        Some("keys")
+    } else {
+        opens_setup(deckd_dir, args).then_some("setup")
+    }
 }
 
 /// Opens the URL in the default browser.
@@ -209,6 +219,19 @@ mod tests {
         assert_eq!(a, b);
         assert!(matches!(a, Opened::Browser(ref u) if u.starts_with("http://127.0.0.1:") && u.contains("?t=")));
         assert_eq!(opened.borrow().len(), 2, "the browser is asked both times");
+    }
+
+    #[test]
+    fn first_start_view_is_setup() {
+        let dir = crate::profile::testutil::temp("first-view");
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(first_view(&dir, &args(&[])), Some("setup"));
+        assert_eq!(first_view(&dir, &args(&["--autostart"])), None);
+        assert_eq!(first_view(&dir, &args(&["--restarted", "--open-keys"])), Some("keys"), "after Done");
+        assert_eq!(first_view(&dir, &args(&["--restarted"])), None, "a restart that nobody asked a window for");
+        std::fs::write(dir.join(SETUP_DONE), "").unwrap();
+        assert_eq!(first_view(&dir, &args(&[])), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

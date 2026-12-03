@@ -79,6 +79,13 @@ impl Editor {
         }
     }
 
+    /// The action of the key at `page`/`slot` in the saved profile.
+    pub fn action_at(&self, page: &str, slot: &str) -> Option<String> {
+        let bytes = std::fs::read(self.dir.join(own::FILE)).ok()?;
+        let doc: Value = serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).ok()?;
+        doc["pages"][page]["keys"][slot]["action"].as_str().map(str::to_string)
+    }
+
     pub fn put(&mut self, body: &[u8]) -> (u16, String) {
         let Ok(v) = serde_json::from_slice::<Value>(body) else {
             return reply(400, json!({"error": "expected a JSON object"}));

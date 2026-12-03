@@ -152,3 +152,16 @@ describe("key settings", () => {
     expect(main(p, "2_2").action).toBe("com.ulanzi.ulanzideck.system.open");
   });
 });
+
+describe("test press", () => {
+  it("asks the service to run the key once, not for folders", async () => {
+    const { s } = setup(undefined, { "POST /api/editor/press": { ok: true } });
+    await open("1_0");
+    await fireEvent.click($("#s-test"));
+    await settle();
+    expect(s.posts("/api/editor/press")[0].body).toEqual({ page: "main", slot: "1_0" });
+    await fireEvent.click($(`[data-slot="0_0"]`));
+    await settle();
+    expect($("#s-test")).toBeNull();
+  });
+});
