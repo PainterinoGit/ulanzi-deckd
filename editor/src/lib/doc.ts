@@ -10,7 +10,8 @@ export type Key = {
   [other: string]: any;
 };
 export type Page = { name: string; keys: Record<string, Key>; [other: string]: any };
-export type Doc = { version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
+export type Clock = { view: "clock" | "stats" | "background"; hours12: boolean };
+export type Doc = { brightness?: number; clock?: Clock; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
 
 export type Field = {
   key: string;

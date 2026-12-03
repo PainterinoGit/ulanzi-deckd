@@ -10,6 +10,7 @@ pub struct MockDeck {
     pub shown: Vec<Vec<(KeyId, KeyView)>>,
     pub updated: Vec<Vec<(KeyId, KeyView)>>,
     pub brightness: Option<u8>,
+    pub display: Vec<String>,
     /// Next read() fails once, like an unplugged deck.
     pub fail_next: bool,
 }
@@ -33,7 +34,8 @@ impl Deck for MockDeck {
         self.brightness = Some(percent);
         Ok(())
     }
-    fn keep_alive(&mut self, _time_hms: &str) -> anyhow::Result<()> {
+    fn keep_alive(&mut self, data: &[u8]) -> anyhow::Result<()> {
+        self.display.push(String::from_utf8_lossy(data).into_owned());
         Ok(())
     }
 }

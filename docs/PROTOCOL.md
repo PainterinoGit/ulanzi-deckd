@@ -33,7 +33,7 @@ of continuation data without a header, padded with `00`. Incoming reports always
 | Handshake | `0x0003` | empty; **must come first**, the device ignores everything before it |
 | Set keys (whole page) | `0x0001` | ZIP, see below |
 | Update keys | `0x000d` | ZIP with the changed keys only |
-| Display data | `0x0006` | ASCII `"<mode>\|<cpu>\|<mem>\|HH:MM:SS\|<gpu>\|24H\|"`, mode `1` = clock |
+| Display data | `0x0006` | ASCII `"<mode>\|<cpu>\|<mem>\|HH:MM:SS\|<gpu>\|24H\|"`, mode `1` = clock. From strmdck, not in our capture: mode `0` = load and time, `2` = background; `12H` is a guess |
 | Brightness | `0x000a` | ASCII number, e.g. `"85"` |
 | Label style | `0x000b` | JSON `{"Align","Color"(int),"FontName","ShowTitle","Size","Weight"}` |
 | Unknown | `0x001a` | `"0"` (sent by Ulanzi Studio at start) |

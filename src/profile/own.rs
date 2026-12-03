@@ -1,5 +1,5 @@
 //! deckd's own profile: `profile.json` plus `icons/` in one folder, readable and editable by hand.
-use super::{KeyDef, Page, Profile};
+use super::{ClockCfg, KeyDef, Page, Profile};
 use anyhow::Context;
 use crate::key::{KeyId, SCREEN};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,8 @@ struct File {
     start_page: String,
     #[serde(default = "default_brightness")]
     brightness: u8,
+    #[serde(default)]
+    clock: ClockCfg,
     font: Value,
     pages: BTreeMap<String, FilePage>,
 }
@@ -70,7 +72,7 @@ pub fn save(dir: &Path, p: &Profile, source: &str) -> anyhow::Result<()> {
         pages.insert(id.clone(), FilePage { name: page.name.clone(), keys });
     }
     let file = File { version: VERSION, name: p.name.clone(), source: source.into(), start_page: p.start_page.clone(),
-        brightness: p.brightness, font: p.font.clone(), pages };
+        brightness: p.brightness, clock: p.clock, font: p.font.clone(), pages };
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(FILE), serde_json::to_string_pretty(&file)?)?;
     Ok(())
@@ -339,7 +341,7 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
         }
         pages.insert(id, Page { name: page.name, keys });
     }
-    Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), font: file.font })
+    Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), clock: file.clock, font: file.font })
 }
 
 /// A relative path that stays below the profile folder.
@@ -377,6 +379,7 @@ fn unknown_fields(input: &Value, known: &Value, at: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::ClockView;
     use crate::profile::testutil::temp;
     use std::path::PathBuf;
 
@@ -444,6 +447,21 @@ mod tests {
         assert_eq!(p.brightness, 80);
         assert_eq!(p.pages["a"].keys.values().next().unwrap().font["Align"], "top", "key without font uses the profile's");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clock_display_is_read_and_kept() {
+        let text = r#"{"version":1,"name":"n","start_page":"a","font":{},"clock":{"view":"stats","hours12":true},"pages":{"a":{}}}"#;
+        let dir = write("own-clock", text);
+        let p = load(&dir).unwrap();
+        assert_eq!((p.clock.view, p.clock.hours12), (ClockView::Stats, true));
+        save(&dir, &p, "").unwrap();
+        assert_eq!(load(&dir).unwrap().clock, p.clock);
+        let plain = write("own-noclock", r#"{"version":1,"name":"n","start_page":"a","font":{},"pages":{"a":{}}}"#);
+        assert_eq!(load(&plain).unwrap().clock, ClockCfg::default());
+        for d in [dir, plain] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]
