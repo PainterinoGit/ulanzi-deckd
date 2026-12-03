@@ -55,6 +55,7 @@ fn main() -> anyhow::Result<()> {
         // CLI errors also go to deckd.log: the release build may have no console to print them.
         Some("--twitch-login") => return twitch_login().inspect_err(|e| tracing::error!("twitch login: {e:#}")),
         Some("--discord-login") => return discord_login().inspect_err(|e| tracing::error!("discord login: {e:#}")),
+        Some("--import-profile") => return import_profile_cli().inspect_err(|e| tracing::error!("take over profile: {e:#}")),
         Some("--install") => return install_autostart(),
         Some("--uninstall") => {
             install::uninstall(install::RUN_KEY, &deckd_dir()?.join("ulanzi-run.txt"))?;
@@ -142,6 +143,16 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
             let exe = tray::ulanzi_exe(backup.as_deref());
             actions::WinOs::default().shell_open(&exe.to_string_lossy())
         }
+        // The question and the copying must not pause the keys.
+        TakeOverProfile => {
+            std::thread::spawn(|| {
+                if let Err(e) = take_over_from_tray() {
+                    tracing::warn!("take over profile: {e:#}");
+                    tray::notify("deckd", &format!("Take over failed: {e:#}"));
+                }
+            });
+            Ok(())
+        }
         OpenLog => std::env::var("LOCALAPPDATA").map_err(anyhow::Error::from)
             .and_then(|d| actions::WinOs::default().shell_open(&format!(r"{d}\deckd\deckd.log"))),
         ToggleDetailedLog => {
@@ -167,6 +178,38 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
     if let Err(e) = r {
         tracing::warn!("tray {cmd:?}: {e:#}");
         tray::notify("deckd", &format!("{e:#}"));
+    }
+    Ok(())
+}
+
+/// Writes deckd's own profile from the active Ulanzi one; the main loop notices the new file.
+fn take_over() -> anyhow::Result<profile::own::ImportReport> {
+    profile::own::import(&ulanzi_root()?, &deckd_dir()?)
+}
+
+fn take_over_from_tray() -> anyhow::Result<()> {
+    if profile::own_file(&deckd_dir()?).is_file() && !tray::ask("deckd", "Replace the deckd profile? The current one is backed up first.") {
+        return Ok(());
+    }
+    tray::notify("deckd", &take_over()?.summary());
+    Ok(())
+}
+
+fn import_profile_cli() -> anyhow::Result<()> {
+    if profile::own_file(&deckd_dir()?).is_file() {
+        let answer = prompt("A deckd profile exists; it is backed up first. Replace? [y/N]", false)?;
+        if !answer.eq_ignore_ascii_case("y") {
+            println!("Nothing changed.");
+            return Ok(());
+        }
+    }
+    let r = take_over()?;
+    println!("{}", r.summary());
+    if !r.missing.is_empty() {
+        println!("Keys without some icons (page/key): {}", r.missing.join(", "));
+    }
+    if let Some(b) = r.backup {
+        println!("Previous profile: {}", b.display());
     }
     Ok(())
 }
@@ -245,6 +288,8 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         quit_ulanzi: Box::new(|| guard::quit_with(&mut guard::UlanziProcs, std::time::Duration::from_secs(5))),
         on_copied: Box::new(|p| *COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)),
         make_report: Box::new(bug_report),
+        // The API already refused a replace that was not asked for.
+        import: Box::new(|_| take_over()),
         logins: Default::default(),
     })
 }
@@ -407,7 +452,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
     let mut ulanzi_was_running = false;
     let mut broken = profile::Broken::default();
     let mut looked = std::time::Instant::now();
-    let mut apply = |runner: &mut Runner, p: profile::Profile, s: profile::Source| {
+    let apply = |runner: &mut Runner, p: profile::Profile, s: profile::Source| {
         log_profile(&p, s);
         *look.borrow_mut() = (p.brightness, p.font.clone());
         runner.reload(p);

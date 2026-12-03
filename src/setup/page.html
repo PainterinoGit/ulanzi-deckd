@@ -142,6 +142,15 @@
       <p class="st" id="ulanzi-st" role="status"></p>
       <p class="hint" id="ulanzi-help" hidden><span data-t="ulanziHelp"></span> <a href="https://www.ulanzi.com" target="_blank" rel="noopener">ulanzi.com</a></p>
       <button class="secondary" id="quit-ulanzi" hidden data-t="quitUlanzi"></button>
+      <div id="import" hidden>
+        <p class="hint" id="import-hint"></p>
+        <div class="row"><button class="secondary" id="import-go"></button></div>
+        <div id="import-confirm" hidden>
+          <p class="hint" data-t="importConfirm"></p>
+          <div class="row"><button id="import-yes" data-t="importYes"></button><button class="secondary" id="import-no" data-t="importNo"></button></div>
+        </div>
+        <p class="st" id="import-st" role="status"></p>
+      </div>
     </div>
   </section>
 
@@ -251,6 +260,12 @@ const T = {
     ulanzi: "Ulanzi Studio", ulanziHelp: "Install Ulanzi Studio, set up your keys there, then quit it (also from the tray).",
     profileOk: "Profile “{0}” found ({1} pages).", profileNone: "No Ulanzi Studio profile found yet.",
     ulanziRunning: "Ulanzi Studio is running – deckd waits until it is closed.", quitUlanzi: "Quit Ulanzi Studio",
+    ownOk: "Using deckd's own profile “{0}” ({1} pages).", ownBroken: "profile.json has an error – see the log (tray icon → Open log).",
+    importGo: "Take over profile", importAgain: "Take over again …",
+    importHint: "Copies the active Ulanzi profile with its icons into deckd. After that deckd no longer needs Ulanzi Studio for your keys.",
+    importAgainHint: "Later changes made in Ulanzi Studio only arrive when you take the profile over again.",
+    importConfirm: "Replace the deckd profile? The current one is backed up first.", importYes: "Replace", importNo: "Cancel",
+    importRun: "Taking over …", importOk: "Taken over: {0} pages, {1} keys, {2} icons.", importMissing: "Without some icons: {0}",
     deck: "Deck", deckOk: "D200 connected.", deckOff: "No D200 found – plug it in.", deckWait: "Waiting for Ulanzi Studio to close.",
     autostart: "Start with Windows", autostartBox: "Start deckd with Windows", autostartHint: "Replaces Ulanzi Studio's autostart; switching it off restores it.",
     obsOk: "OBS connected.", obsOff: "OBS not reachable: start OBS and enable Tools → WebSocket Server Settings → Enable WebSocket server.",
@@ -275,6 +290,12 @@ const T = {
     ulanzi: "Ulanzi Studio", ulanziHelp: "Ulanzi Studio installieren, Tasten dort einrichten, dann beenden (auch im Infobereich).",
     profileOk: "Profil „{0}“ gefunden ({1} Seiten).", profileNone: "Noch kein Ulanzi-Studio-Profil gefunden.",
     ulanziRunning: "Ulanzi Studio läuft – deckd wartet, bis es beendet ist.", quitUlanzi: "Ulanzi Studio beenden",
+    ownOk: "deckd nutzt sein eigenes Profil „{0}“ ({1} Seiten).", ownBroken: "profile.json enthält einen Fehler – siehe Log (Symbol im Infobereich → Open log).",
+    importGo: "Profil übernehmen", importAgain: "Erneut übernehmen …",
+    importHint: "Kopiert das aktive Ulanzi-Profil samt Icons zu deckd. Danach braucht deckd für deine Tasten kein Ulanzi Studio mehr.",
+    importAgainHint: "Spätere Änderungen in Ulanzi Studio kommen erst an, wenn du das Profil erneut übernimmst.",
+    importConfirm: "Das deckd-Profil ersetzen? Das aktuelle wird vorher gesichert.", importYes: "Ersetzen", importNo: "Abbrechen",
+    importRun: "Wird übernommen …", importOk: "Übernommen: {0} Seiten, {1} Tasten, {2} Icons.", importMissing: "Ohne einige Icons: {0}",
     deck: "Deck", deckOk: "D200 verbunden.", deckOff: "Kein D200 gefunden – bitte einstecken.", deckWait: "Wartet, bis Ulanzi Studio beendet ist.",
     autostart: "Mit Windows starten", autostartBox: "deckd mit Windows starten", autostartHint: "Ersetzt den Autostart von Ulanzi Studio; Ausschalten stellt ihn wieder her.",
     obsOk: "OBS verbunden.", obsOff: "OBS nicht erreichbar: OBS starten und Werkzeuge → WebSocket-Servereinstellungen → WebSocket-Server aktivieren.",
@@ -352,6 +373,7 @@ function updateProgress() {
 }
 const stateOf = p => p.state === "ok" ? "ok" : p.state === "problem" ? "bad" : "todo";
 
+let ownProfile = false;
 let firstStatus = true, autostartBusy = false, detailedBusy = false, discordLoggedIn = false;
 // Already connected: the instructions fold away behind "Log in again" (opened stays open).
 const opened = { discord: false, twitch: false };
@@ -365,12 +387,17 @@ async function refresh() {
   let s;
   try { s = (await api("GET", "/api/status")).data; } catch { return; }
   const st = s.status, prof = s.profile, hasProfile = !!(prof || st.profile);
+  ownProfile = st.profile_source === "own";
   if (st.ulanzi_running) show($("ulanzi-st"), "wait", t("ulanziRunning"));
-  else if (hasProfile) show($("ulanzi-st"), "ok", t("profileOk", st.profile || "", st.pages));
+  else if (ownProfile && !st.profile) show($("ulanzi-st"), "bad", t("ownBroken"));
+  else if (hasProfile) show($("ulanzi-st"), "ok", t(ownProfile ? "ownOk" : "profileOk", st.profile || "", st.pages));
   else show($("ulanzi-st"), "bad", t("profileNone"));
+  $("import").hidden = !st.profile_source;
+  $("import-go").textContent = t(ownProfile ? "importAgain" : "importGo");
+  $("import-hint").textContent = t(ownProfile ? "importAgainHint" : "importHint");
   $("quit-ulanzi").hidden = !st.ulanzi_running;
   $("ulanzi-help").hidden = hasProfile;
-  setStep("s-ulanzi", st.ulanzi_running ? "wait" : hasProfile ? "ok" : "bad");
+  setStep("s-ulanzi", st.ulanzi_running ? "wait" : hasProfile && !(ownProfile && !st.profile) ? "ok" : "bad");
 
   if (st.ulanzi_running) { show($("deck-st"), "wait", t("deckWait")); setStep("s-deck", "wait"); }
   else { part($("deck-st"), st.deck, t("deckOk") + (st.firmware ? " Firmware " + st.firmware : ""), t("deckOff")); setStep("s-deck", stateOf(st.deck)); }
@@ -434,6 +461,25 @@ $("copy-redirect").onclick = async e => {
   setTimeout(() => { e.target.textContent = t("copy"); }, 1500);
 };
 $("quit-ulanzi").onclick = async e => { e.target.disabled = true; await api("POST", "/api/ulanzi/quit", {}).catch(() => {}); e.target.disabled = false; refresh(); };
+async function takeOver(replace) {
+  $("import-confirm").hidden = true;
+  $("import-go").disabled = true;
+  show($("import-st"), "wait", t("importRun"));
+  try {
+    const r = await api("POST", "/api/profile/import", { replace });
+    const d = r.data;
+    if (r.status === 409) { $("import-st").textContent = ""; $("import-confirm").hidden = false; }
+    else if (r.status !== 200) show($("import-st"), "bad", t("problem", d.error || r.status));
+    else show($("import-st"), "ok", t("importOk", d.pages, d.keys, d.icons) + (d.missing.length ? " " + t("importMissing", d.missing.join(", ")) : ""));
+  } catch (err) {
+    show($("import-st"), "bad", t("problem", err.message || err));
+  }
+  $("import-go").disabled = expired;
+  refresh();
+}
+$("import-go").onclick = () => { if (ownProfile) { $("import-confirm").hidden = false; $("import-yes").focus(); } else takeOver(false); };
+$("import-yes").onclick = () => takeOver(true);
+$("import-no").onclick = () => { $("import-confirm").hidden = true; $("import-go").focus(); };
 $("bugreport").onclick = async e => {
   e.target.disabled = true;
   $("bugreport-st").textContent = "";

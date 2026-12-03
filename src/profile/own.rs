@@ -91,6 +91,13 @@ pub struct ImportReport {
     pub backup: Option<PathBuf>,
 }
 
+impl ImportReport {
+    /// One line for the tray notice and the CLI.
+    pub fn summary(&self) -> String {
+        format!("Taken over: {} pages, {} icons ({} missing)", self.pages, self.icons, self.missing.len())
+    }
+}
+
 /// Takes the active Ulanzi profile over into `deckd_dir/profile`; an existing one is backed up first.
 /// Ulanzi's files are only read. Built aside and swapped in by renames, so no half profile can remain.
 pub fn import(ulanzi_root: &Path, deckd_dir: &Path) -> anyhow::Result<ImportReport> {
@@ -459,6 +466,12 @@ mod tests {
         assert_eq!(std::fs::read(&icons[0]).unwrap(), b"same picture");
         assert!(std::fs::read_to_string(d.join(DIR).join(FILE)).unwrap().contains("taken over"));
         clean([u, d]);
+    }
+
+    #[test]
+    fn report_summary() {
+        let r = ImportReport { pages: 7, keys: 40, icons: 12, missing: vec!["Main/0_0".into()], backup: None };
+        assert_eq!(r.summary(), "Taken over: 7 pages, 12 icons (1 missing)");
     }
 
     #[test]

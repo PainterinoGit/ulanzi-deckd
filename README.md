@@ -75,9 +75,23 @@ the setup page and confirm the code on twitch.tv.
 The same steps work without the page: `deckd --install` / `deckd --uninstall`, `deckd --discord-login`,
 `deckd --twitch-login` (reads the Client ID from `deckd.toml`).
 
+## Make deckd independent of Ulanzi Studio
+
+Take your profile over once: **Take over profile** on the setup page, tray icon → **Take over Ulanzi profile …**, or
+`deckd --import-profile`. deckd copies the active Ulanzi profile and every icon it uses into
+`%APPDATA%\deckd\profile\` (`profile.json` + `icons\`). From then on it uses only this folder: Ulanzi Studio can be
+uninstalled, and changes made there only arrive when you take the profile over again. Ulanzi's files are never written.
+
+- **Edit by hand** (until deckd has its own editor): change `profile.json`; the running deckd picks it up within a few
+  seconds. If the file has an error, the deck keeps the last good profile and the tray and log say why.
+- **Icons:** one entry per key state, as paths inside the profile folder (`icons/…`); `""` means no icon.
+- **Backups:** taking over again first moves the old folder to `%APPDATA%\deckd\profile-backup-<date>-<time>\`
+  (the newest 5 are kept). To go back, rename a backup to `profile`.
+- **Back to the Ulanzi profile:** rename or delete `profile.json`.
+
 ## Settings
 
-Most things come from your Ulanzi profile. A few deckd-only settings live in `%APPDATA%\deckd\deckd.toml`
+Most things come from your deck profile. A few deckd-only settings live in `%APPDATA%\deckd\deckd.toml`
 (all optional):
 
 ```toml
@@ -100,7 +114,7 @@ counts the people in voice channels of the server you are in.
 
 ## Day to day
 
-- **Change keys:** open Ulanzi Studio, edit, quit it completely (also from the tray). deckd releases the deck while
+- **Change keys** (as long as you have not taken the profile over): open Ulanzi Studio, edit, quit it completely (also from the tray). deckd releases the deck while
   Ulanzi Studio runs and shows your changes within a few seconds after it closes.
 - **Update deckd:** quit it from the tray, then start the new `deckd.exe`; with **Start with Windows** on, run `deckd.exe --install` once to replace the installed copy.
 - **Remove deckd:** `deckd --uninstall` (Ulanzi Studio starts with Windows again), then delete
@@ -164,7 +178,7 @@ Read its README first and follow it. Steps:
 ## Roadmap
 
 deckd is meant to replace Ulanzi Studio completely (own profile file, editor, device settings, plugins); firmware
-updates stay with Ulanzi Studio. Next step: taking the Ulanzi profile over into deckd's own file. See
+updates stay with Ulanzi Studio. Next step: an editor for keys and pages in the browser. See
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
 On a Mac? [ulanzi-deck-open](https://github.com/edufalcao/ulanzi-deck-open) is an open-source D200 app for macOS.

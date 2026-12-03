@@ -79,6 +79,8 @@ pub struct Api {
     pub on_copied: Box<dyn FnMut(PathBuf) + Send>,
     /// Builds the bug report zip and shows it; returns its path.
     pub make_report: Box<dyn FnMut() -> anyhow::Result<PathBuf> + Send>,
+    /// Takes the Ulanzi profile over; the flag allows replacing an own profile.
+    pub import: Box<dyn FnMut(bool) -> anyhow::Result<crate::profile::own::ImportReport> + Send>,
     pub logins: Logins,
 }
 
@@ -102,6 +104,17 @@ impl Api {
             // Only the file name goes back: the full path would show the user's folders.
             ("POST", "/api/bugreport") => (self.make_report)()
                 .map(|p| json!({"file": p.file_name().unwrap_or_default().to_string_lossy()})),
+            ("POST", "/api/profile/import") => match parsed() {
+                Some(v) => {
+                    let replace = v["replace"].as_bool().unwrap_or(false);
+                    if !replace && crate::profile::own_file(&self.paths.deckd_dir).is_file() {
+                        return (409, json!({"exists": true}).to_string());
+                    }
+                    (self.import)(replace).map(|r| json!({"pages": r.pages, "keys": r.keys, "icons": r.icons,
+                        "missing": r.missing, "backup": r.backup.is_some()}))
+                }
+                None => return bad_json(),
+            },
             ("POST", "/api/ulanzi/quit") => Ok(json!({"quit": (self.quit_ulanzi)()})),
             ("POST", "/api/discord/login") => match parsed() {
                 Some(v) => return self.discord_login(&v),
@@ -286,6 +299,7 @@ mod tests {
                 quit_ulanzi: Box::new(|| true),
                 on_copied: Box::new(|_| {}),
                 make_report: Box::new(|| anyhow::bail!("no report in tests")),
+                import: Box::new(|_| anyhow::bail!("no import in tests")),
                 logins: Logins::default(),
             }
         }
@@ -325,6 +339,32 @@ mod tests {
         let (code, v) = json(e.api().handle("POST", "/api/done", b"{}"));
         assert_eq!(code, 299);
         assert_eq!(v["removed"], serde_json::json!(["extra.x"]));
+    }
+
+    #[test]
+    fn import_route() {
+        let e = Env::new("imp");
+        let mut api = e.api();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        api.import = Box::new(move |replace| {
+            seen.lock().unwrap().push(replace);
+            Ok(crate::profile::own::ImportReport { pages: 7, keys: 40, icons: 2, missing: vec!["Main/0_0".into()], backup: None })
+        });
+        let (code, v) = json(api.handle("POST", "/api/profile/import", br#"{"replace":false}"#));
+        assert_eq!(code, 200);
+        assert_eq!(v, json!({"pages": 7, "keys": 40, "icons": 2, "missing": ["Main/0_0"], "backup": false}));
+        let own = crate::profile::own_file(&e.dir.join("cfg"));
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(own, "{}").unwrap();
+        let (code, v) = json(api.handle("POST", "/api/profile/import", br#"{"replace":false}"#));
+        assert_eq!((code, &v["exists"]), (409, &json!(true)));
+        assert_eq!(api.handle("POST", "/api/profile/import", br#"{"replace":true}"#).0, 200);
+        assert_eq!(*calls.lock().unwrap(), [false, true], "the refused request must not import");
+        api.import = Box::new(|_| anyhow::bail!("no Ulanzi profile"));
+        let (code, v) = json(api.handle("POST", "/api/profile/import", br#"{"replace":true}"#));
+        assert_eq!(code, 500);
+        assert!(v["error"].as_str().unwrap().contains("no Ulanzi"));
     }
 
     #[test]
