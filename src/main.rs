@@ -214,8 +214,25 @@ static STATUS: std::sync::OnceLock<status::Shared> = std::sync::OnceLock::new();
 /// deckd asks itself to restart after "Done" on the setup page (applies logins and settings).
 static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Profile facts for the setup page, which asks every second: the own profile is only read again when it changed.
+fn profile_info(dir: PathBuf, root: PathBuf) -> Box<dyn FnMut() -> Option<setup::api::ProfileInfo> + Send> {
+    let mut watch = profile::Watch::new(profile::own_file(&dir));
+    let mut own: Option<setup::api::ProfileInfo> = None;
+    Box::new(move || {
+        let changed = watch.changed();
+        let load = || profile::load_current(&dir, &root).ok().map(|(p, _, _)| setup::api::ProfileInfo::of(&p));
+        if !profile::own_file(&dir).is_file() {
+            own = None;
+            return load();
+        }
+        if changed || own.is_none() {
+            own = load();
+        }
+        own.clone()
+    })
+}
+
 fn setup_api() -> anyhow::Result<setup::api::Api> {
-    let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
     Ok(setup::api::Api {
         status: STATUS.get().cloned().unwrap_or_default(),
         paths: setup::api::Paths {
@@ -224,7 +241,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
             current_exe: std::env::current_exe()?,
             installed_exe: PathBuf::from(std::env::var("LOCALAPPDATA")?).join(r"deckd\deckd.exe"),
         },
-        profile: Box::new(move || profile::ulanzi::load_active(&root).ok().map(|p| setup::api::ProfileInfo::of(&p))),
+        profile: profile_info(deckd_dir()?, ulanzi_root()?),
         quit_ulanzi: Box::new(|| guard::quit_with(&mut guard::UlanziProcs, std::time::Duration::from_secs(5))),
         on_copied: Box::new(|p| *COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)),
         make_report: Box::new(bug_report),
@@ -234,9 +251,8 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
 
 /// Zip on the Desktop, shown in Explorer, issue form opened.
 fn bug_report() -> anyhow::Result<PathBuf> {
-    let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
     let status = STATUS.get().map(|s| s.lock().expect("status lock").clone()).unwrap_or_default();
-    let profile = profile::ulanzi::load_active(&root).ok();
+    let profile = profile::load_current(&deckd_dir()?, &ulanzi_root()?).ok().map(|(p, _, _)| p);
     let zip = report::create(&report::desktop()?, &PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd"),
         &deckd_dir()?.join("deckd.toml"), &status, profile.as_ref(),
         &report::Identity { profile: status.profile.clone().unwrap_or_default(), ..report::Identity::current() })?;
@@ -296,39 +312,77 @@ fn discord_login() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Waits (logging once) until Ulanzi Studio has saved a profile: a new user may install it after deckd.
-fn wait_for_profile(root: &std::path::Path, status: &status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>)
-    -> Result<profile::Profile, Exit> {
-    let mut logged = false;
+fn ulanzi_root() -> anyhow::Result<PathBuf> {
+    Ok(PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck"))
+}
+
+fn profile_error_notice(e: &str) {
+    tray::notify("deckd", &format!("Profile not loaded, deckd keeps the last good one: {e}"));
+}
+
+fn log_profile(p: &profile::Profile, source: profile::Source) {
+    tracing::info!("profile {:?}, {} pages", p.name, p.pages.len());
+    tracing::debug!("profile source: {source:?} ({} keys)", p.pages.values().map(|p| p.keys.len()).sum::<usize>());
+}
+
+/// Waits (logging each new reason once) for a profile that loads: a new user may install Ulanzi Studio
+/// after deckd, or the own profile.json is broken and there is no last good copy.
+fn wait_for_profile(dir: &std::path::Path, root: &std::path::Path, status: &status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>)
+    -> Result<(profile::Profile, profile::Source), Exit> {
+    let mut told = String::new();
     loop {
-        match profile::ulanzi::load_active(root) {
-            Ok(p) => return Ok(p),
+        match profile::load_current(dir, root) {
+            Ok((p, source, error)) => {
+                log_profile(&p, source);
+                if let Some(e) = error {
+                    tracing::warn!("profile.json not loaded, using the last good copy: {e:#}");
+                    profile_error_notice(&e.root_cause().to_string());
+                }
+                return Ok((p, source));
+            }
             Err(e) => {
-                if !logged {
-                    tracing::warn!("no Ulanzi Studio profile found ({e:#}). Install Ulanzi Studio, set up your keys and quit it; deckd waits");
-                    logged = true;
+                let own = profile::own_file(dir).is_file();
+                let why = format!("{e:#}");
+                if why != told {
+                    if own {
+                        tracing::warn!("profile.json not loaded and no last good copy ({why}); deckd waits");
+                        profile_error_notice(&e.root_cause().to_string());
+                    } else {
+                        tracing::warn!("no Ulanzi Studio profile found ({why}). Install Ulanzi Studio, set up your keys and quit it; deckd waits");
+                    }
+                    told = why;
                 }
                 let mut s = status.lock().expect("status lock");
                 s.profile = None;
+                s.profile_source = own.then_some(profile::Source::Own);
                 s.ulanzi_running = guard::ulanzi_running();
             }
         }
-        tray_wait(tray, std::time::Duration::from_secs(5))?;
+        tray_wait(tray, PROFILE_LOOK)?;
     }
 }
 
+/// How often profile.json is checked for changes.
+const PROFILE_LOOK: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) -> anyhow::Result<Exit> {
     config::set(config::load(&deckd_dir()?.join("deckd.toml")));
-    let root = PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck");
-    let profile = match wait_for_profile(&root, &status, tray) {
+    let (dir, root) = (deckd_dir()?, ulanzi_root()?);
+    // Before the first load, so a change made meanwhile is not missed.
+    let mut watch = profile::Watch::new(profile::own_file(&dir));
+    let (profile, mut source) = match wait_for_profile(&dir, &root, &status, tray) {
         Ok(p) => p,
         Err(exit) => return Ok(exit),
     };
-    tracing::info!("profile {:?}, {} pages", profile.name, profile.pages.len());
-    tracing::debug!("profile source: Ulanzi Studio ({} keys)", profile.pages.values().map(|p| p.keys.len()).sum::<usize>());
-    let (brightness, font) = (profile.brightness, profile.font.clone());
-    let mut open = move || -> anyhow::Result<Box<dyn device::Deck>> { Ok(Box::new(device::hid::open(brightness, &font)?)) };
+    // What the next device open sends; follows every reload.
+    let look = std::rc::Rc::new(std::cell::RefCell::new((profile.brightness, profile.font.clone())));
+    let current = look.clone();
+    let mut open = move || -> anyhow::Result<Box<dyn device::Deck>> {
+        let (brightness, font) = &*current.borrow();
+        Ok(Box::new(device::hid::open(*brightness, font)?))
+    };
 
+    // shortcut: mixer keys are collected once; a mixer key added by a hand edit shows its state after a restart.
     let mics: Vec<String> = profile.pages.values().flat_map(|p| p.keys.values())
         .filter(|k| k.action == "com.ulanzi.ulanzideck.obsstudio.audiomixer")
         .filter_map(|k| k.param["sourceuuid"].as_str().filter(|u| !u.is_empty()).map(str::to_string))
@@ -349,18 +403,45 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
     tracing::info!("Discord: {}", if discord.is_some() { "logged in" } else { "not logged in (deckd --discord-login)" });
     os.discord = Some(discord::client::DiscordClient::start(discord));
     let mut runner = Runner::new(profile, status.clone());
+    status.lock().expect("status lock").profile_source = Some(source);
     let mut ulanzi_was_running = false;
+    let mut broken = profile::Broken::default();
+    let mut looked = std::time::Instant::now();
+    let mut apply = |runner: &mut Runner, p: profile::Profile, s: profile::Source| {
+        log_profile(&p, s);
+        *look.borrow_mut() = (p.brightness, p.font.clone());
+        runner.reload(p);
+        status.lock().expect("status lock").profile_source = Some(s);
+    };
     loop {
         let ulanzi = guard::ulanzi_running();
-        if ulanzi_was_running && !ulanzi {
+        if ulanzi_was_running && !ulanzi && source == profile::Source::Ulanzi {
             tracing::info!("Ulanzi Studio closed: reloading profile");
             // The editor may have changed the profile: read it again before taking the deck back.
             match profile::ulanzi::load_active(&root) {
-                Ok(p) => runner.reload(p),
+                Ok(p) => apply(&mut runner, p, source),
                 Err(e) => tracing::warn!("profile reload failed, keeping the old one: {e:#}"),
             }
         }
         ulanzi_was_running = ulanzi;
+        // Hand edits and take-overs (tray, setup page, CLI) only write the file; this is where they take effect.
+        if looked.elapsed() >= PROFILE_LOOK {
+            looked = std::time::Instant::now();
+            let seen = watch.changed().then(|| match profile::load_current(&dir, &root) {
+                Ok((p, s, None)) => {
+                    source = s;
+                    apply(&mut runner, p, s);
+                    None
+                }
+                Ok((_, _, Some(e))) | Err(e) => {
+                    tracing::warn!("profile not loaded, keeping the old one: {e:#}");
+                    Some(e.root_cause().to_string())
+                }
+            });
+            if let Some(e) = broken.look(seen) {
+                profile_error_notice(&e);
+            }
+        }
         let pause = if runner.step(&mut open, ulanzi, &mut os, &local_hms) == Step::Wait { 2000 } else { 0 };
         if let Err(exit) = tray_wait(tray, std::time::Duration::from_millis(pause)) {
             tracing::info!("{exit:?} from the tray or setup page");

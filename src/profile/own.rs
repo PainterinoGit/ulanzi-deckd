@@ -1,5 +1,6 @@
 //! deckd's own profile: `profile.json` plus `icons/` in one folder, readable and editable by hand.
 use super::{KeyDef, Page, Profile};
+use anyhow::Context;
 use crate::key::{KeyId, SCREEN};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -222,8 +223,11 @@ pub fn load(dir: &Path) -> anyhow::Result<Profile> {
 pub fn load_with_fallback(dir: &Path) -> anyhow::Result<(Profile, Option<anyhow::Error>)> {
     match load_file(dir, &dir.join(FILE)) {
         Ok((p, text)) => {
-            if let Err(e) = std::fs::write(dir.join(LAST_GOOD), text) {
-                tracing::warn!("last good profile not saved: {e}");
+            let copy = dir.join(LAST_GOOD);
+            if std::fs::read_to_string(&copy).ok().as_deref() != Some(text.as_str()) {
+                if let Err(e) = std::fs::write(copy, text) {
+                    tracing::warn!("last good profile not saved: {e}");
+                }
             }
             Ok((p, None))
         }
@@ -235,8 +239,10 @@ pub fn load_with_fallback(dir: &Path) -> anyhow::Result<(Profile, Option<anyhow:
 }
 
 fn load_file(dir: &Path, path: &Path) -> anyhow::Result<(Profile, String)> {
-    let text = std::fs::read_to_string(path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
-    let p = parse(dir, text.trim_start_matches('\u{feff}')).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+    // The path is context only: a tray notice shows the root cause (line and column) without it.
+    let at = || path.display().to_string();
+    let text = std::fs::read_to_string(path).with_context(at)?;
+    let p = parse(dir, text.trim_start_matches('\u{feff}')).with_context(at)?;
     Ok((p, text))
 }
 
@@ -381,7 +387,7 @@ mod tests {
     #[test]
     fn missing_start_page_is_error() {
         let dir = write("own-start", r#"{"version":1,"name":"n","start_page":"gone","font":{},"pages":{"a":{}}}"#);
-        assert!(load(&dir).unwrap_err().to_string().contains("start_page"));
+        assert!(format!("{:#}", load(&dir).unwrap_err()).contains("start_page"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -402,7 +408,7 @@ mod tests {
     #[test]
     fn wrong_version_is_error() {
         let dir = write("own-version", &JSON.replace("\"version\": 1", "\"version\": 2"));
-        assert!(load(&dir).unwrap_err().to_string().contains("version"));
+        assert!(format!("{:#}", load(&dir).unwrap_err()).contains("version"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

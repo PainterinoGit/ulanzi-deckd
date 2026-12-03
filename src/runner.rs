@@ -26,6 +26,8 @@ pub struct Runner {
     pub nav: Navigator,
     deck: Option<Box<dyn Deck>>,
     last_alive: Instant,
+    /// A new profile was loaded: send brightness and page again.
+    redraw: bool,
     muted: Option<bool>,
     last_mute_poll: Option<Instant>,
     obs: ObsState,
@@ -172,18 +174,19 @@ impl Runner {
             let mut s = status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
-        Runner { profile, nav, deck: None, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
+        Runner { profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
                  discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
     }
 
-    /// New profile from disk (after the Ulanzi editor closed): start page, shown on the next connect.
+    /// New profile from disk: stays on the current page if it still exists, else the start page.
     pub fn reload(&mut self, profile: Profile) {
         {
             let mut s = self.status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
-        self.nav = Navigator::new(&profile.start_page);
+        self.nav.rebase(&profile.start_page, |p| profile.pages.contains_key(p));
         self.profile = profile;
+        self.redraw = true;
     }
 
     fn view(&self, def: &crate::profile::KeyDef) -> KeyView {
@@ -398,7 +401,14 @@ impl Runner {
             self.poll_mute(os);
             d.show_page(&self.page_views())?;
             self.deck = Some(d);
+            self.redraw = false;
             tracing::info!("deck connected after {:?}, page {}", t.elapsed(), self.nav.current());
+        }
+        if std::mem::take(&mut self.redraw) {
+            self.deck.as_mut().expect("connected").set_brightness(self.profile.brightness)?;
+            self.poll_mute(os);
+            let views = self.page_views();
+            self.deck.as_mut().expect("connected").show_page(&views)?;
         }
         let deck = self.deck.as_mut().expect("connected");
         let mut alive_due = self.last_alive.elapsed() >= KEEP_ALIVE;
@@ -684,6 +694,34 @@ mod tests {
     }
 
     #[test]
+    fn reload_keeps_existing_page_else_start() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        let start = r.nav.current().to_string();
+        mock.borrow_mut().input.push_back(key("0_0")); // into Apps
+        run(&mut r, &mock, &opens, false, 1);
+        let sub = r.nav.current().to_string();
+        let fresh = || crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        let mut edited = fresh();
+        edited.brightness = 33;
+        edited.pages.get_mut(&sub).unwrap().keys.values_mut().next().unwrap().title = "EDITED".into();
+        r.reload(edited);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(r.nav.current(), sub, "same page");
+        assert_eq!(*opens.borrow(), 1, "redrawn on the open connection");
+        assert!(mock.borrow().shown.last().unwrap().iter().any(|(_, v)| v.text == "EDITED"));
+        assert_eq!(mock.borrow().brightness, Some(33));
+        r.nav.back();
+        assert_eq!(r.nav.current(), start, "back still leads to the start page");
+        r.nav.open(&sub);
+        let mut gone = fresh();
+        gone.pages.remove(&sub);
+        r.reload(gone);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(r.nav.current(), start, "deleted page: start page");
+    }
+
+    #[test]
     fn reload_shows_new_profile() {
         let (mut r, mock, opens) = setup();
         run(&mut r, &mock, &opens, false, 1);
@@ -695,8 +733,10 @@ mod tests {
         edited.pages.get_mut(&start).unwrap().keys.get_mut(&KeyId::parse("0_0").unwrap()).unwrap().title = "Apps NEU".into();
         r.reload(edited);
         run(&mut r, &mock, &opens, false, 1); // editor closed: deckd takes over
-        assert_eq!(r.nav.current(), start, "back on the start page");
-        assert!(mock.borrow().shown.last().unwrap().iter().any(|(_, v)| v.text == "Apps NEU"));
+        assert_ne!(r.nav.current(), start, "stays on the page it was on");
+        r.nav.back();
+        run(&mut r, &mock, &opens, false, 1);
+        assert!(r.profile.pages[&start].keys.values().any(|d| d.title == "Apps NEU"));
     }
 
     #[test]

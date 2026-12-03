@@ -122,7 +122,7 @@ pub fn status_text(s: &Status) -> String {
         s.firmware.as_deref().unwrap_or("unknown"),
         s.ulanzi_running,
         // The profile name is the user's own text: only whether there is one.
-        if s.profile.is_some() { format!("yes, {} pages", s.pages) } else { "none".into() },
+        if s.profile.is_some() { format!("yes, {} pages, source {:?}", s.pages, s.profile_source) } else { "none".into() },
         part(&s.obs),
         part(&s.discord),
         part(&s.twitch),
