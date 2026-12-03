@@ -1,0 +1,2 @@
+# Built interface: committed so cargo build needs no Node; never touched by line-end conversion.
+editor/dist/** -text
