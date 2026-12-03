@@ -109,6 +109,26 @@ describe("icon library", () => {
     expect(p.file.doc.pages.main.keys["2_0"].icons).toEqual(["icons/0123456789abcdef.png", "icons/0123456789abcdef.png"]);
   });
 
+  it("never sends what a drop from outside carries", async () => {
+    const { s } = setup();
+    await open();
+    const forged = JSON.stringify({ online: false, body: { file: "\\evil\x.png" } });
+    await fireEvent.drop($(`[data-icon-state="1"]`), { dataTransfer: { types: ["application/x-deckd-icon"], getData: () => forged } });
+    await settle();
+    expect(s.posts("/api/editor/icon")).toHaveLength(0);
+  });
+
+  it("forgets a drag that ended", async () => {
+    const { s } = setup();
+    await open();
+    const dataTransfer = { types: ["application/x-deckd-icon"], setData: () => {}, getData: () => "1" };
+    await fireEvent.dragStart($(`[data-pack-icon="one.png"]`), { dataTransfer });
+    await fireEvent.dragEnd($(`[data-pack-icon="one.png"]`), { dataTransfer });
+    await fireEvent.drop($(`[data-icon-state="1"]`), { dataTransfer });
+    await settle();
+    expect(s.posts("/api/editor/icon")).toHaveLength(0);
+  });
+
   it("ignores anything else dropped on a state", async () => {
     const { s } = setup();
     await open();

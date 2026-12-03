@@ -3,7 +3,7 @@
   import { api } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
   import Downloads from "./Downloads.svelte";
-  import { ICON, iconPath, type Dragged } from "./drag";
+  import { endDrag, startDrag } from "./drag";
   import type { OnlineSet } from "./online";
 
   let { at, onpick, onclose }: { at: string; onpick: (ref: string, at: string) => void; onclose: () => void } = $props();
@@ -135,9 +135,6 @@
     else if (op === "take") chosen = pack!.replace(/^u:/, "o:");
     else if (!chosen.startsWith("online:") && !packs.some((p) => p.id === chosen && !p.hidden)) chosen = "all";
   }
-  function drag(e: DragEvent, dragged: Dragged) {
-    e.dataTransfer?.setData(ICON, JSON.stringify(dragged));
-  }
   /** Download, cancel and delete, from both tabs. */
   async function act(what: "download" | "cancel" | "delete", set: string) {
     error = "";
@@ -207,12 +204,12 @@
     {#if reason}<p class="st bad offline" role="alert">{t("unreachable", reason)}</p>{/if}
     <div class="icons">
       {#each local as i (`${i.pack}/${i.id}`)}
-        <button type="button" class="secondary" data-pack-icon={i.id} draggable="true" ondragstart={(e) => drag(e, { online: false, body: { pack: i.pack, id: i.id } })} title={i.name} aria-label={i.name} onclick={() => add("/api/editor/icon", { pack: i.pack, id: i.id })}>
+        <button type="button" class="secondary" data-pack-icon={i.id} draggable="true" ondragend={endDrag} ondragstart={(e) => startDrag(e, { online: false, body: { pack: i.pack, id: i.id } })} title={i.name} aria-label={i.name} onclick={() => add("/api/editor/icon", { pack: i.pack, id: i.id })}>
           {#if pictures[`${i.pack}/${i.id}`]}<img src={pictures[`${i.pack}/${i.id}`]} alt="" draggable="false" />{:else}{i.name}{/if}
         </button>
       {/each}
       {#each online as i (`${i.set}/${i.id}`)}
-        <button type="button" class="secondary" data-online-icon="{i.set}/{i.id}" draggable="true" ondragstart={(e) => drag(e, { online: true, body: { set: i.set, id: i.id, fg, bg: back } })} title="{i.id} ({i.set})" aria-label="{i.id} ({i.set})" onclick={() => add("/api/editor/online-icon", { set: i.set, id: i.id, fg, bg: back })}>
+        <button type="button" class="secondary" data-online-icon="{i.set}/{i.id}" draggable="true" ondragend={endDrag} ondragstart={(e) => startDrag(e, { online: true, body: { set: i.set, id: i.id, fg, bg: back } })} title="{i.id} ({i.set})" aria-label="{i.id} ({i.set})" onclick={() => add("/api/editor/online-icon", { set: i.set, id: i.id, fg, bg: back })}>
           {#if pictures[key(i.set, i.id)]}<img src={pictures[key(i.set, i.id)]} alt="" draggable="false" />{:else}{i.id}{/if}
         </button>
       {/each}

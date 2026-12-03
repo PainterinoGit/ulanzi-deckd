@@ -5,7 +5,7 @@
   import Icon from "../lib/Icon.svelte";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
-  import { ICON, iconPath, type Dragged } from "./drag";
+  import { dragged, ICON, iconPath } from "./drag";
   import Field from "./Field.svelte";
   import IconPicker from "./IconPicker.svelte";
 
@@ -46,12 +46,12 @@
   }
   let dropFailed = $state("");
   async function dropIcon(e: DragEvent, state: number) {
-    const held = e.dataTransfer?.getData(ICON);
-    if (!held) return;
+    const icon = dragged(e);
+    if (!icon) return;
     e.preventDefault();
-    const where = `${here}/${state}`, dragged: Dragged = JSON.parse(held);
+    const where = `${here}/${state}`;
     dropFailed = "";
-    const r = await api("POST", iconPath(dragged), dragged.body);
+    const r = await api("POST", iconPath(icon), icon.body);
     // The picker stays: the next state is often dragged right after.
     if (r.status === 200) setIcon(where, r.data.icon, false);
     else dropFailed = t("problem", r.data.error || r.status);

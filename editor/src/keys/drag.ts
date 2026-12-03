@@ -2,3 +2,12 @@
 export const ICON = "application/x-deckd-icon";
 export type Dragged = { online: boolean; body: object };
 export const iconPath = (d: Dragged) => (d.online ? "/api/editor/online-icon" : "/api/editor/icon");
+
+// What is dragged stays in here: drag data can come from any other page or program, so only its type is looked at.
+let held: Dragged | undefined;
+export function startDrag(e: DragEvent, dragged: Dragged) {
+  held = dragged;
+  e.dataTransfer?.setData(ICON, "1");
+}
+export const endDrag = () => (held = undefined);
+export const dragged = (e: DragEvent) => (e.dataTransfer?.types.includes(ICON) ? held : undefined);
