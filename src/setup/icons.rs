@@ -174,7 +174,7 @@ fn local_name(name: &str) -> String {
 }
 
 /// Reads a start tag behind its `<`: name, attributes, self-closing, bytes used. Attributes must be quoted.
-fn tag(s: &str) -> Option<(String, Vec<(String, String)>, bool, usize)> {
+pub(super) fn tag(s: &str) -> Option<(String, Vec<(String, String)>, bool, usize)> {
     let name_end = s.find(|c: char| c.is_whitespace() || c == '/' || c == '>')?;
     let name = &s[..name_end];
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || ":-_.".contains(c)) {
@@ -214,7 +214,12 @@ pub fn add_file(profile_dir: &Path, source: &Path) -> anyhow::Result<String> {
     // Before reading: a huge file never gets into memory.
     anyhow::ensure!(size <= MAX as u64, "the picture is larger than 2 MB");
     let ext = extension(source);
-    let bytes = clean(&std::fs::read(source).context("the file cannot be read")?, &ext)?;
+    add_bytes(profile_dir, &std::fs::read(source).context("the file cannot be read")?, &ext)
+}
+
+/// The same for a picture already in memory.
+pub fn add_bytes(profile_dir: &Path, bytes: &[u8], ext: &str) -> anyhow::Result<String> {
+    let bytes = clean(bytes, ext)?;
     let name = format!("{}.{ext}", own::hash16(&bytes));
     let dir = profile_dir.join("icons");
     std::fs::create_dir_all(&dir)?;

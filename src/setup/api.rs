@@ -82,6 +82,7 @@ pub struct Api {
     /// Takes the Ulanzi profile over; the flag allows replacing an own profile.
     pub import: Box<dyn FnMut(bool) -> anyhow::Result<crate::profile::own::ImportReport> + Send>,
     pub editor: super::editor::Editor,
+    pub online: super::online::Online,
     pub lists: super::lists::Lists,
     /// The native file chooser (replaced in tests).
     pub pick: Box<dyn FnMut(&str) -> anyhow::Result<Option<PathBuf>> + Send>,
@@ -92,6 +93,7 @@ pub struct Api {
 
 impl Api {
     pub fn handle(&mut self, method: &str, path: &str, body: &[u8]) -> (u16, String) {
+        self.online.touch();
         let parsed = || serde_json::from_slice::<serde_json::Value>(if body.is_empty() { b"{}" } else { body })
             .ok().filter(|v| v.is_object());
         let r = match (method, path) {
@@ -123,6 +125,11 @@ impl Api {
             ("POST", "/api/editor/icon") => return self.editor.add_icon(body),
             ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
             ("POST", "/api/editor/press") => return self.press(parsed()),
+            ("GET", "/api/editor/online") => Ok(self.online.state()),
+            ("POST", p) if p.starts_with("/api/editor/online-") => match parsed() {
+                Some(v) => return self.online_route(&p["/api/editor/online-".len()..], &v),
+                None => return bad_json(),
+            },
             ("GET", "/api/editor/profile") => {
                 let ulanzi = self.status.lock().expect("status lock").profile_source == Some(crate::profile::Source::Ulanzi);
                 return self.editor.get(ulanzi);
@@ -282,6 +289,64 @@ impl Api {
         Ok(json!({"autostart": true, "restart_from": moved.then(|| p.installed_exe.display().to_string())}))
     }
 
+    /// Everything about the online icon sets that is asked with a body.
+    fn online_route(&mut self, what: &str, v: &serde_json::Value) -> (u16, String) {
+        let failed = |code: u16, e: String| (code, json!({"error": e}).to_string());
+        let set = v["set"].as_str().unwrap_or_default();
+        if what != "cancel" && !super::online::SETS.iter().any(|s| s.id == set) {
+            return failed(400, "no such icon set".into());
+        }
+        let (fg, bg) = (v["fg"].as_str().unwrap_or_default(), v["bg"].as_str().unwrap_or_default());
+        if matches!(what, "data" | "icon") && !super::online::is_colours(fg, bg) {
+            return failed(400, "not a colour".into());
+        }
+        let ok = |v: serde_json::Value| (200, v.to_string());
+        match what {
+            "index" => match self.online.index(set) {
+                Ok(ids) => ok(json!({"icons": ids})),
+                Err(e) => failed(502, format!("{e:#}")),
+            },
+            "data" => {
+                use base64::Engine;
+                let ids: Vec<String> = v["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_string)).collect();
+                let pictures: std::collections::BTreeMap<String, String> = self.online.fetch(set, &ids).into_iter()
+                    .filter_map(|(id, svg)| {
+                        let svg = super::online::colour(&svg, fg, bg).ok()?;
+                        Some((id, format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))))
+                    })
+                    .collect();
+                ok(json!(pictures))
+            }
+            "icon" => {
+                // Before downloading: without an own profile there is nowhere to put it.
+                if !self.editor.has_profile() {
+                    return failed(409, "take the profile over first".into());
+                }
+                let id = v["id"].as_str().unwrap_or_default().to_string();
+                match self.online.fetch(set, std::slice::from_ref(&id)).remove(&id) {
+                    Some(svg) => match super::online::colour(&svg, fg, bg) {
+                        Ok(picture) => self.editor.add_picture(&picture),
+                        Err(e) => failed(502, format!("{e:#}")),
+                    },
+                    None => failed(502, "the icon cannot be downloaded".into()),
+                }
+            }
+            "download" => match self.online.start(set) {
+                Ok(()) => ok(json!({"started": true})),
+                Err(e) => failed(409, format!("{e:#}")),
+            },
+            "cancel" => {
+                self.online.cancel();
+                ok(json!({}))
+            }
+            "delete" => match self.online.remove(set) {
+                Ok(()) => ok(json!({})),
+                Err(e) => failed(409, format!("{e:#}")),
+            },
+            _ => failed(404, "not found".into()),
+        }
+    }
+
     fn done(&mut self, v: &serde_json::Value) -> anyhow::Result<()> {
         let mut c = crate::config::load_checked(&self.config_path()).map_err(anyhow::Error::msg)?;
         if let Some(f) = v["clock_folder"].as_str() {
@@ -342,6 +407,8 @@ mod tests {
                 editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile"), self.dir.join("packs")),
                 lists: crate::setup::lists::Lists { obs: Box::new(|| None), audio: Box::new(|| Ok(vec![])), discord: Default::default() },
                 pick: Box::new(|_| anyhow::bail!("no dialog in tests")),
+                online: crate::setup::online::Online::with(self.dir.join("icon-cache"), self.dir.join("icon-packs"),
+                    "http://127.0.0.1:9/".into(), "http://127.0.0.1:9/".into(), 1 << 20),
                 press: Box::new(|_, _| {}),
                 logins: Logins::default(),
             }
@@ -396,6 +463,36 @@ mod tests {
         assert_eq!((code, &v["path"]), (200, &json!(r"C:\\x.mp3")));
         assert!(json(api.handle("POST", "/api/editor/pick", br#"{"kind":"program"}"#)).1["path"].is_null(), "cancelled");
         assert_eq!(api.handle("POST", "/api/editor/pick", br#"{"kind":"secrets"}"#).0, 400);
+    }
+
+    #[test]
+    fn online_icons() {
+        let e = Env::new("on");
+        std::fs::create_dir_all(e.dir.join("icon-cache")).unwrap();
+        std::fs::write(e.dir.join("icon-cache/lucide-1.87.0-index.json"), r#"["airplay"]"#).unwrap();
+        std::fs::write(e.dir.join("icon-cache/lucide-1.87.0-airplay.svg"), r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M1 1"/></svg>"#).unwrap();
+        let mut api = e.api();
+        let mut post = |path: &str, body: serde_json::Value| json(api.handle("POST", &format!("/api/editor/{path}"), body.to_string().as_bytes()));
+        let one = serde_json::json!({"set": "lucide", "id": "airplay", "fg": "#ff0000", "bg": ""});
+        assert_eq!(post("online-index", serde_json::json!({"set": "lucide"})).1["icons"], serde_json::json!(["airplay"]));
+        assert_eq!(post("online-index", serde_json::json!({"set": "nope"})).0, 400);
+        let (_, d) = post("online-data", serde_json::json!({"set": "lucide", "ids": ["airplay"], "fg": "#ff0000", "bg": ""}));
+        assert!(d["airplay"].as_str().unwrap().starts_with("data:image/svg+xml;base64,"), "{d}");
+        assert_eq!(post("online-data", serde_json::json!({"set": "lucide", "ids": ["airplay"], "fg": "red"})).0, 400);
+        assert_eq!(post("online-icon", one.clone()).0, 409, "no own profile yet");
+        std::fs::create_dir_all(e.dir.join("cfg/profile")).unwrap();
+        std::fs::write(e.dir.join("cfg/profile/profile.json"), "{}").unwrap();
+        let (code, v) = post("online-icon", one);
+        assert_eq!(code, 200, "{v}");
+        let stored = std::fs::read_to_string(e.dir.join("cfg/profile").join(v["icon"].as_str().unwrap())).unwrap();
+        assert!(stored.contains(r##"stroke="#ff0000""##), "{stored}");
+        assert_eq!(post("online-icon", serde_json::json!({"set": "lucide", "id": "other", "fg": "#ff0000", "bg": ""})).0, 502);
+        assert_eq!(post("online-delete", serde_json::json!({"set": "lucide"})).0, 200);
+        assert_eq!(post("online-delete", serde_json::json!({"set": ".."})).0, 400);
+        assert_eq!(post("online-download", serde_json::json!({"set": "nope"})).0, 400);
+        assert_eq!(post("online-cancel", serde_json::json!({})).0, 200);
+        let (code, v) = json(api.handle("GET", "/api/editor/online", b""));
+        assert_eq!((code, v.as_array().unwrap().len(), &v[2]["licence"]), (200, 3, &serde_json::json!("CC0")));
     }
 
     #[test]

@@ -313,6 +313,11 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         make_report: Box::new(bug_report),
         editor: setup::editor::Editor::new(deckd_dir()?.join(profile::own::DIR),
             PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck\Icons")),
+        online: {
+            // Downloaded files are not settings: they stay on this machine.
+            let local = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd");
+            setup::online::Online::new(local.join("icon-cache"), local.join("icon-packs"))
+        },
         lists: setup::lists::Lists {
             obs: Box::new(obs::client::obs_config),
             audio: Box::new(actions::audio::render_devices),

@@ -38,6 +38,18 @@ impl Editor {
         reply(200, icons::packs(&self.packs))
     }
 
+    pub fn has_profile(&self) -> bool {
+        self.dir.join(own::FILE).is_file()
+    }
+
+    /// Takes a coloured online icon into the profile.
+    pub fn add_picture(&self, svg: &[u8]) -> (u16, String) {
+        match icons::add_bytes(&self.dir, svg, "svg") {
+            Ok(icon) => reply(200, json!({"icon": icon})),
+            Err(e) => reply(400, json!({"error": format!("{e:#}")})),
+        }
+    }
+
     /// `{"file": path}` or `{"pack", "id"}`: takes the picture into the profile.
     pub fn add_icon(&self, body: &[u8]) -> (u16, String) {
         let v: Value = serde_json::from_slice(body).unwrap_or_default();
