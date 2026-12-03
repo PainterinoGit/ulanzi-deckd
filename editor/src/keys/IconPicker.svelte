@@ -19,7 +19,8 @@
   const back = $derived(bgOn ? bg : "");
 
   // Names of the online sets, asked for one by one when first needed.
-  let names = $state<Record<string, string[]>>({});
+  // Raw: thousands of names per set, only ever replaced whole.
+  let names = $state.raw<Record<string, string[]>>({});
   let offline = $state<Record<string, string>>({});
   const asked = new Set<string>();
 
@@ -59,7 +60,7 @@
       asked.add(s.id);
       api("POST", "/api/editor/online-index", { set: s.id }).then((r) => {
         if (r.status === 200) {
-          names[s.id] = r.data.icons;
+          names = { ...names, [s.id]: r.data.icons };
           delete offline[s.id];
         } else offline[s.id] = r.data.error || String(r.status);
       }).catch(() => asked.delete(s.id));
@@ -124,7 +125,7 @@
     if (r.status !== 200) error = t("problem", r.data.error || r.status);
     if (what === "delete") {
       confirming = false;
-      delete names[set];
+      names = { ...names, [set]: [] };
       asked.delete(set);
     }
     await refresh();

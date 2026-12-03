@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 pub struct Set {
     pub id: &'static str,
@@ -31,6 +31,13 @@ const LIST_MAX: u64 = 4 * 1024 * 1024;
 /// Previews per request, and files downloaded side by side.
 const BATCH: usize = 8;
 const INDEX: &str = "index.json";
+/// No request from the window for this long: it is gone. Background tabs may only ask once a minute.
+const QUIET: Duration = Duration::from_secs(90);
+
+/// Name of a set on disk: a newer pinned version never reads older files.
+fn folder(set: &Set) -> String {
+    format!("{}-{}", set.id, set.package.rsplit('@').next().unwrap_or_default())
+}
 
 fn set(id: &str) -> anyhow::Result<&'static Set> {
     SETS.iter().find(|s| s.id == id).context("no such icon set")
@@ -99,9 +106,13 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
+    // A name of its own: a download that is still stopping may write the same file.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let tmp = path.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::write(&tmp, bytes)?;
-    own::rename_patiently(&tmp, path)
+    own::rename_patiently(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 fn read_index(path: &Path) -> Option<Vec<String>> {
@@ -122,11 +133,28 @@ fn locked(p: &Mutex<Progress>) -> MutexGuard<'_, Progress> {
     p.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Every file of `set` into `part`, then `part` becomes `target`. Files already there are kept.
-fn download(net: &Net, set: &Set, part: &Path, target: &Path, progress: &Mutex<Progress>, cancel: &AtomicBool) -> anyhow::Result<()> {
+/// Every version of `set` in `packs`, finished or not, except `keep`.
+fn remove_folders(packs: &Path, set: &Set, keep: Option<&str>) -> std::io::Result<()> {
+    let prefix = format!("{}-", set.id);
+    for entry in std::fs::read_dir(packs).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&prefix) && Some(name.as_str()) != keep {
+            match std::fs::remove_dir_all(entry.path()) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every file of `set` into `packs/…part`, which then becomes the set's folder. Files already there are kept.
+fn download(net: &Net, set: &Set, packs: &Path, progress: &Mutex<Progress>, cancel: &AtomicBool, gone: &(dyn Fn() -> bool + Sync)) -> anyhow::Result<()> {
+    let name = folder(set);
+    let (part, target) = (packs.join(format!("{name}.part")), packs.join(&name));
     let ids = net.list(set)?;
     locked(progress).total = ids.len();
-    std::fs::create_dir_all(part)?;
+    std::fs::create_dir_all(&part)?;
     let next = AtomicUsize::new(0);
     let failed: Mutex<Option<anyhow::Error>> = Mutex::new(None);
     let one = |id: &str| -> anyhow::Result<()> {
@@ -140,6 +168,9 @@ fn download(net: &Net, set: &Set, part: &Path, target: &Path, progress: &Mutex<P
     std::thread::scope(|s| {
         for _ in 0..BATCH {
             s.spawn(|| loop {
+                if gone() {
+                    cancel.store(true, Ordering::SeqCst);
+                }
                 if cancel.load(Ordering::SeqCst) || failed.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
                     return;
                 }
@@ -155,9 +186,17 @@ fn download(net: &Net, set: &Set, part: &Path, target: &Path, progress: &Mutex<P
         return Err(e);
     }
     if !cancel.load(Ordering::SeqCst) {
+        // A killed download may have left half files.
+        for entry in std::fs::read_dir(&part)?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "tmp")) {
+            let _ = std::fs::remove_file(entry.path());
+        }
         write(&part.join(INDEX), &serde_json::to_vec(&ids)?)?;
-        let _ = std::fs::remove_dir_all(target);
-        own::rename_patiently(part, target)?;
+        if target.exists() {
+            std::fs::remove_dir_all(&target).context("the old set cannot be removed")?;
+        }
+        own::rename_patiently(&part, &target)?;
+        // Older versions go; one held open by another program goes with the next download.
+        let _ = remove_folders(packs, set, Some(&name));
     }
     Ok(())
 }
@@ -173,6 +212,9 @@ pub struct Online {
     failed: bool,
     progress: Arc<Mutex<Progress>>,
     cancel: Arc<AtomicBool>,
+    /// When the window last asked anything.
+    seen: Arc<Mutex<Instant>>,
+    quiet: Duration,
 }
 
 impl Online {
@@ -181,7 +223,12 @@ impl Online {
     }
 
     pub(super) fn with(cache: PathBuf, packs: PathBuf, list_base: String, file_base: String, cap: u64) -> Self {
-        Online { net: Net::new(list_base, file_base), cache, packs, cap, failed: false, progress: Default::default(), cancel: Default::default() }
+        Online { net: Net::new(list_base, file_base), cache, packs, cap, failed: false, progress: Default::default(), cancel: Default::default(), seen: Arc::new(Mutex::new(Instant::now())), quiet: QUIET }
+    }
+
+    /// The window is still there.
+    pub fn touch(&self) {
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
     }
 
     fn note(&mut self, error: Option<&anyhow::Error>) {
@@ -193,8 +240,8 @@ impl Online {
 
     pub fn index(&mut self, id: &str) -> anyhow::Result<Vec<String>> {
         let set = set(id)?;
-        let cached = self.cache.join(format!("{id}-{INDEX}"));
-        if let Some(ids) = read_index(&self.packs.join(id).join(INDEX)).or_else(|| read_index(&cached)) {
+        let cached = self.cache.join(format!("{}-{INDEX}", folder(set)));
+        if let Some(ids) = read_index(&self.packs.join(folder(set)).join(INDEX)).or_else(|| read_index(&cached)) {
             return Ok(ids);
         }
         let ids = self.net.list(set);
@@ -212,11 +259,11 @@ impl Online {
         let Ok(set) = set(id) else { return found };
         let mut missing = Vec::new();
         for icon in ids.iter().filter(|i| valid(set, i)).take(BATCH) {
-            if let Ok(bytes) = std::fs::read(self.packs.join(set.id).join(file_name(icon))) {
+            if let Ok(bytes) = std::fs::read(self.packs.join(folder(set)).join(file_name(icon))) {
                 found.insert(icon.clone(), bytes);
                 continue;
             }
-            let path = self.cache.join(format!("{}-{}", set.id, file_name(icon)));
+            let path = self.cache.join(format!("{}-{}", folder(set), file_name(icon)));
             match std::fs::read(&path) {
                 Ok(bytes) => {
                     // Used now: it stays longer.
@@ -278,9 +325,11 @@ impl Online {
         }
         self.cancel = Arc::default();
         let (net, progress, cancel) = (self.net.clone(), self.progress.clone(), self.cancel.clone());
-        let (part, target) = (self.packs.join(format!("{id}.part")), self.packs.join(id));
+        self.touch();
+        let (packs, seen, quiet) = (self.packs.clone(), self.seen.clone(), self.quiet);
         std::thread::spawn(move || {
-            let r = download(&net, set, &part, &target, &progress, &cancel);
+            let gone = || seen.lock().unwrap_or_else(|e| e.into_inner()).elapsed() > quiet;
+            let r = download(&net, set, &packs, &progress, &cancel, &gone);
             let mut p = locked(&progress);
             p.running = false;
             if let Some(e) = r.err().filter(|_| !cancel.load(Ordering::SeqCst)) {
@@ -303,13 +352,7 @@ impl Online {
             let p = locked(&self.progress);
             anyhow::ensure!(!(p.running && p.set == set.id), "the download is still running");
         }
-        for dir in [self.packs.join(id), self.packs.join(format!("{id}.part"))] {
-            match std::fs::remove_dir_all(dir) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
-        }
-        Ok(())
+        Ok(remove_folders(&self.packs, set, None)?)
     }
 
     pub fn state(&self) -> Value {
@@ -317,7 +360,7 @@ impl Online {
         json!(SETS.iter().map(|s| {
             let mine = p.set == s.id;
             json!({"id": s.id, "name": s.name, "licence": s.licence,
-                "installed": self.packs.join(s.id).join(INDEX).is_file(),
+                "installed": self.packs.join(folder(s)).join(INDEX).is_file(),
                 "running": mine && p.running, "done": if mine { p.done } else { 0 }, "total": if mine { p.total } else { 0 },
                 "error": if mine { p.error.clone() } else { None }})
         }).collect::<Vec<_>>())
@@ -519,12 +562,12 @@ mod tests {
         };
         o.fetch("lucide", &ids(&["a"]));
         o.fetch("lucide", &ids(&["b"]));
-        age(&o, "lucide-a.svg", 100);
-        age(&o, "lucide-b.svg", 50);
+        age(&o, "lucide-1.87.0-a.svg", 100);
+        age(&o, "lucide-1.87.0-b.svg", 50);
         o.fetch("lucide", &ids(&["a"])); // read again: used just now
         o.fetch("lucide", &ids(&["c"]));
-        assert!(o.cache.join("lucide-a.svg").exists() && o.cache.join("lucide-c.svg").exists());
-        assert!(!o.cache.join("lucide-b.svg").exists());
+        assert!(o.cache.join("lucide-1.87.0-a.svg").exists() && o.cache.join("lucide-1.87.0-c.svg").exists());
+        assert!(!o.cache.join("lucide-1.87.0-b.svg").exists());
     }
 
     #[test]
@@ -556,8 +599,8 @@ mod tests {
         let s = wait(&o, "lucide");
         assert_eq!((&s["installed"], &s["done"], &s["total"], &s["error"]), (&json!(true), &json!(2), &json!(2), &Value::Null), "{s}");
         assert_eq!(o.state()[1]["installed"], false);
-        assert_eq!(files(&o.packs.join("lucide")), 3);
-        assert!(!o.packs.join("lucide.part").exists());
+        assert_eq!(files(&o.packs.join("lucide-1.87.0")), 3);
+        assert!(!o.packs.join("lucide-1.87.0.part").exists());
     }
 
     #[test]
@@ -581,7 +624,7 @@ mod tests {
         o.start("lucide").unwrap();
         let s = wait(&o, "lucide");
         assert!(s["installed"] == false && s["error"].as_str().unwrap().contains("404"), "{s}");
-        assert!(!o.packs.join("lucide").exists());
+        assert!(!o.packs.join("lucide-1.87.0").exists());
         f.broken.store(false, Ordering::SeqCst);
         o.start("lucide").unwrap();
         assert_eq!(wait(&o, "lucide")["installed"], true);
@@ -633,13 +676,51 @@ mod tests {
     }
 
     #[test]
+    fn writes_side_by_side_do_not_collide() {
+        let path = temp("online-write").join("a.svg");
+        std::thread::scope(|s| {
+            let running: Vec<_> = (0..8).map(|_| s.spawn(|| (0..30).try_for_each(|_| write(&path, b"x")))).collect();
+            for t in running {
+                t.join().unwrap().unwrap();
+            }
+        });
+        assert_eq!(files(path.parent().unwrap()), 1);
+    }
+
+    #[test]
+    fn versions_do_not_mix_and_leftovers_stay_out() {
+        let f = Fake::new();
+        let mut o = f.online("version", CAP);
+        let set = &SETS[0];
+        assert_eq!(folder(set), "lucide-1.87.0");
+        std::fs::create_dir_all(o.packs.join("lucide-0.1.0")).unwrap();
+        std::fs::create_dir_all(o.packs.join("lucide-1.87.0.part")).unwrap();
+        std::fs::write(o.packs.join("lucide-1.87.0.part/one.7.tmp"), b"half").unwrap();
+        o.start("lucide").unwrap();
+        wait(&o, "lucide");
+        assert_eq!((files(&o.packs.join(folder(set))), files(&o.packs)), (3, 1));
+        o.index("tabler").unwrap();
+        assert!(o.cache.join("tabler-3.55.0-index.json").exists());
+    }
+
+    #[test]
+    fn download_stops_when_the_page_is_silent() {
+        let f = Fake::new();
+        let mut o = f.online("silent", CAP);
+        o.quiet = Duration::ZERO;
+        o.start("lucide").unwrap();
+        let s = wait(&o, "lucide");
+        assert_eq!((&s["installed"], &s["error"]), (&json!(false), &Value::Null), "{s}");
+    }
+
+    #[test]
     fn remove_deletes_set() {
         let f = Fake::new();
         let mut o = f.online("remove", CAP);
         o.start("lucide").unwrap();
         wait(&o, "lucide");
         o.remove("lucide").unwrap();
-        assert!(!o.packs.join("lucide").exists());
+        assert!(!o.packs.join("lucide-1.87.0").exists());
         assert_eq!(o.state()[0]["installed"], false);
         assert!(o.remove("..").is_err());
     }

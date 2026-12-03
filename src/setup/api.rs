@@ -93,6 +93,7 @@ pub struct Api {
 
 impl Api {
     pub fn handle(&mut self, method: &str, path: &str, body: &[u8]) -> (u16, String) {
+        self.online.touch();
         let parsed = || serde_json::from_slice::<serde_json::Value>(if body.is_empty() { b"{}" } else { body })
             .ok().filter(|v| v.is_object());
         let r = match (method, path) {
@@ -468,8 +469,8 @@ mod tests {
     fn online_icons() {
         let e = Env::new("on");
         std::fs::create_dir_all(e.dir.join("icon-cache")).unwrap();
-        std::fs::write(e.dir.join("icon-cache/lucide-index.json"), r#"["airplay"]"#).unwrap();
-        std::fs::write(e.dir.join("icon-cache/lucide-airplay.svg"), r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M1 1"/></svg>"#).unwrap();
+        std::fs::write(e.dir.join("icon-cache/lucide-1.87.0-index.json"), r#"["airplay"]"#).unwrap();
+        std::fs::write(e.dir.join("icon-cache/lucide-1.87.0-airplay.svg"), r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M1 1"/></svg>"#).unwrap();
         let mut api = e.api();
         let mut post = |path: &str, body: serde_json::Value| json(api.handle("POST", &format!("/api/editor/{path}"), body.to_string().as_bytes()));
         let one = serde_json::json!({"set": "lucide", "id": "airplay", "fg": "#ff0000", "bg": ""});
