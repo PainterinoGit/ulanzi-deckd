@@ -22,6 +22,7 @@ mod setup;
 mod status;
 mod sysmon;
 mod tray;
+mod update;
 mod twitch;
 mod winio;
 mod window;
@@ -86,6 +87,7 @@ fn main() -> anyhow::Result<()> {
     let _ = STATUS.set(status.clone());
     status.lock().expect("status lock").setup_pending = !deckd_dir()?.join(setup::SETUP_DONE).exists();
     let tray = tray::start(status.clone(), || install::is_installed(install::RUN_KEY));
+    update::watch(update::Updater::new(&deckd_dir()?), |v| tray::notify("deckd", &format!("deckd {v} is available: Set up … → Update")));
     if let Some(view) = setup::first_view(&deckd_dir()?, &args) {
         let _ = on_tray(if view == "keys" { tray::TrayCmd::EditKeys } else { tray::TrayCmd::OpenSetup });
     }
@@ -328,6 +330,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         // The API already refused a replace that was not asked for.
         import: Box::new(|_| take_over()),
         logins: Default::default(),
+        update: update::Updater::new(&deckd_dir()?),
     })
 }
 

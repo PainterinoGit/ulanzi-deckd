@@ -293,7 +293,7 @@ mod tests {
         // Only plain links to the developer portals and icon stores may point outside.
         for (i, _) in lower.match_indices("href=\"http") {
             let link = &lower[i + 6..i + 60];
-            assert!(link.starts_with("https://discord.com/developers") || link.starts_with("https://dev.twitch.tv/") || link.starts_with("https://www.ulanzi.com") || link.starts_with("https://marketplace.elgato.com/") || link.starts_with("https://ugc.ulanzistudio.com/"), "{link}");
+            assert!(link.starts_with("https://discord.com/developers") || link.starts_with("https://dev.twitch.tv/") || link.starts_with("https://www.ulanzi.com") || link.starts_with("https://marketplace.elgato.com/") || link.starts_with("https://ugc.ulanzistudio.com/") || link.starts_with("https://github.com/settings/"), "{link}");
         }
     }
 

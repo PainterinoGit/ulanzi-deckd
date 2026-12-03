@@ -7,6 +7,7 @@
   import Device from "./Device.svelte";
   import type { Drafts } from "./drafts";
   import Step from "./Step.svelte";
+  import Update from "./Update.svelte";
 
   type Cls = "" | "ok" | "wait" | "bad";
   type Line = { cls: Cls; text: string };
@@ -314,6 +315,8 @@
   </Step>
 
   {#if store.doc}<Device {store} />{/if}
+
+  <Update {unsaved} />
 
   <Step id="s-help" n="?" extra>
     <h2>{t("help")}</h2>

@@ -89,15 +89,44 @@ pub struct Api {
     /// "Test: press key": hands a key (page, place) to the deck loop.
     pub press: Box<dyn FnMut(&str, crate::key::KeyId) + Send>,
     pub logins: Logins,
+    pub update: crate::update::Updater,
 }
 
 impl Api {
+    /// Swaps the running exe for the newest release and restarts into it (299, as after "Done").
+    fn install_update(&mut self) -> (u16, String) {
+        let exe = self.paths.current_exe.clone();
+        let done = self.update.check().and_then(|r| {
+            let r = r.ok_or_else(|| anyhow::anyhow!("there is no newer version"))?;
+            self.update.install(&r, &exe)?;
+            Ok(r.version)
+        });
+        match done {
+            Ok(version) => {
+                tracing::info!("deckd {version} installed, restarting");
+                (self.on_copied)(exe);
+                (299, json!({"ok": true, "version": version}).to_string())
+            }
+            Err(e) => {
+                tracing::warn!("update not installed: {e:#}");
+                (400, json!({"error": format!("{e:#}")}).to_string())
+            }
+        }
+    }
+
     pub fn handle(&mut self, method: &str, path: &str, body: &[u8]) -> (u16, String) {
         self.online.touch();
         let parsed = || serde_json::from_slice::<serde_json::Value>(if body.is_empty() { b"{}" } else { body })
             .ok().filter(|v| v.is_object());
         let r = match (method, path) {
             ("GET", "/api/status") => Ok(self.status_json()),
+            ("GET", "/api/update") => Ok(json!({"current": self.update.current(), "token": self.update.has_token()})),
+            ("POST", "/api/update/token") => match parsed().and_then(|v| v["token"].as_str().map(str::to_string)) {
+                Some(t) => self.update.set_token(&t).map(|()| json!({"token": self.update.has_token()})),
+                None => return bad_json(),
+            },
+            ("POST", "/api/update/check") => self.update.check().map(|r| json!({"latest": r.map(|r| r.version)})),
+            ("POST", "/api/update/install") => return self.install_update(),
             ("POST", "/api/autostart") => match parsed() {
                 Some(v) => self.autostart(v["on"].as_bool().unwrap_or(false)),
                 None => return bad_json(),
@@ -452,6 +481,7 @@ mod tests {
                 editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile"), self.dir.join("packs")),
                 lists: crate::setup::lists::Lists { obs: Box::new(|| None), audio: Box::new(|| Ok(vec![])), discord: Default::default() },
                 pick: Box::new(|_| anyhow::bail!("no dialog in tests")),
+                update: crate::update::Updater::with("http://127.0.0.1:9".into(), self.dir.join("update.bin"), "0.1.0"),
                 online: crate::setup::online::Online::with(self.dir.join("icon-cache"), self.dir.join("icon-packs"),
                     "http://127.0.0.1:9/".into(), "http://127.0.0.1:9/".into(), 1 << 20),
                 press: Box::new(|_, _| {}),
@@ -508,6 +538,20 @@ mod tests {
         assert_eq!((code, &v["path"]), (200, &json!(r"C:\\x.mp3")));
         assert!(json(api.handle("POST", "/api/editor/pick", br#"{"kind":"program"}"#)).1["path"].is_null(), "cancelled");
         assert_eq!(api.handle("POST", "/api/editor/pick", br#"{"kind":"secrets"}"#).0, 400);
+    }
+
+    #[test]
+    fn update_routes() {
+        let e = Env::new("update");
+        let mut api = e.api();
+        assert_eq!(json(api.handle("GET", "/api/update", b"")).1, serde_json::json!({"current": "0.1.0", "token": false}));
+        assert_eq!(json(api.handle("POST", "/api/update/token", br#"{"token":"abc"}"#)).1["token"], true);
+        let (code, v) = json(api.handle("GET", "/api/update", b""));
+        assert!(code == 200 && !v.to_string().contains("abc"), "the token never comes back: {v}");
+        assert_eq!(api.handle("POST", "/api/update/check", b"{}").0, 500, "nothing listens there");
+        let (code, v) = json(api.handle("POST", "/api/update/install", b"{}"));
+        assert!(code == 400 && v["error"].is_string(), "{v}");
+        assert_eq!(std::fs::read(e.dir.join("current.exe")).unwrap(), b"exe");
     }
 
     #[test]

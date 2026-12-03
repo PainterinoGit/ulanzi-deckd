@@ -10,6 +10,12 @@ when the editor closes.
 > **Unofficial.** deckd is not made by, affiliated with or endorsed by Ulanzi. It never writes firmware;
 > use Ulanzi Studio for firmware updates.
 
+## Updates
+
+In the setup, **Update** looks for a newer release, downloads it, checks its checksum and replaces `deckd.exe` (the old
+one stays as `deckd.prev.exe`). deckd also looks once a day and tells you in the tray. While the repository is private
+this needs a fine-grained GitHub token with read access to its contents.
+
 ## What works
 
 | Keys in your Ulanzi profile | Under deckd |
