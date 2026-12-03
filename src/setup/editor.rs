@@ -16,6 +16,8 @@ pub struct Editor {
     dir: PathBuf,
     backed_up: bool,
     pub library: Library,
+    /// The running repository download.
+    pub job: super::import::Job,
     /// Unused icons are removed once, before this session changes anything.
     cleaned: bool,
 }
@@ -33,7 +35,7 @@ impl Editor {
     pub fn new(profile_dir: PathBuf, packs: PathBuf) -> Self {
         // The library's own files sit beside the profile folder.
         let library = Library::new(packs, profile_dir.parent().unwrap_or(&profile_dir));
-        Editor { dir: profile_dir, backed_up: false, library, cleaned: false }
+        Editor { dir: profile_dir, backed_up: false, library, job: super::import::Job::new(), cleaned: false }
     }
 
     pub fn packs(&self) -> (u16, String) {

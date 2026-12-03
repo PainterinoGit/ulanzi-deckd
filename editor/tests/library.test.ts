@@ -31,7 +31,7 @@ function setup(packs = [pack("u:Obs", "OBS Pack", "ulanzi")], extra: Record<stri
   const p = profileFile(doc);
   const s = service({
     "GET /api/status": status(), "GET /api/editor/catalog": [action("test.two", {}, 2)],
-    "GET /api/editor/packs": packs, "GET /api/editor/online": [],
+    "GET /api/editor/packs": packs, "GET /api/editor/online": [], "GET /api/editor/library": { running: false, bytes: 0, error: null, added: null },
     "POST /api/editor/icon": { icon: "icons/0123456789abcdef.png" },
     ...p.routes, ...extra,
   });
@@ -67,11 +67,11 @@ describe("icon library", () => {
     expect($("#pack-delete").textContent).toContain("Ordner entfernen");
   });
 
-  it("copies or hides a Ulanzi pack and shows it again", async () => {
+  it("shows a Ulanzi pack as it is, and hides and shows it", async () => {
     const { s } = setup(undefined, { "POST /api/editor/library": { packs: [pack("u:Obs", "OBS Pack", "ulanzi", true)] } });
     await open();
     expect($("#pack-delete")).toBeNull();
-    expect($("#pack-take")).not.toBeNull();
+    expect($("#pack-take")).toBeNull();
     await click("#pack-hide");
     expect(ops(s)).toEqual([{ op: "hide", pack: "u:Obs" }]);
     expect(options()).toEqual(["all"]);
@@ -90,6 +90,49 @@ describe("icon library", () => {
     await click("#pack-delete-yes");
     expect(ops(s)).toEqual([{ op: "remove", pack: "o:Obs" }]);
     expect($<HTMLSelectElement>("#pack").value).toBe("all");
+  });
+
+  it("imports a pack file and selects it", async () => {
+    const { s } = setup(undefined, { "POST /api/editor/library": { added: "o:New", packs: [pack("o:New", "New", "own")] } });
+    await open();
+    await click("#tab-download");
+    await click("#pack-import");
+    expect(ops(s)).toEqual([{ op: "import" }]);
+    await click("#tab-library");
+    expect($<HTMLSelectElement>("#pack").value).toBe("o:New");
+  });
+
+  it("loads a pack from GitHub with progress, then lists it", async () => {
+    const { s } = setup(undefined, { "POST /api/editor/library": { added: null, packs: [] } });
+    await open();
+    await click("#tab-download");
+    expect($("a[href^='https://marketplace.elgato.com/']")).not.toBeNull();
+    expect($("a[href^='https://ugc.ulanzistudio.com/']")).not.toBeNull();
+    await fireEvent.input($("#repo-url"), { target: { value: "https://github.com/o/icons" } });
+    s.routes["GET /api/editor/library"] = { running: true, bytes: 3 * 1048576, error: null, added: null };
+    await click("#repo-go");
+    expect(ops(s)).toEqual([{ op: "github", url: "https://github.com/o/icons" }]);
+    expect($(".repo progress")).not.toBeNull();
+    expect($(".repo").textContent).toContain("3.0 MB");
+    s.routes["GET /api/editor/library"] = { running: false, bytes: 4, error: null, added: "o:icons" };
+    s.routes["GET /api/editor/packs"] = [pack("o:icons", "icons", "own")];
+    await vi.advanceTimersByTimeAsync(1100);
+    await settle();
+    expect($(".repo progress")).toBeNull();
+    await click("#tab-library");
+    expect($<HTMLSelectElement>("#pack").value).toBe("o:icons");
+    const before = s.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(s.calls.slice(before).filter((c) => c.path === "/api/editor/library")).toHaveLength(0);
+  });
+
+  it("shows why a pack was not loaded", async () => {
+    setup(undefined, { "POST /api/editor/library": [400, { error: "expected an address" }] });
+    await open();
+    await click("#tab-download");
+    await fireEvent.input($("#repo-url"), { target: { value: "x" } });
+    await click("#repo-go");
+    expect($(".picker").textContent).toContain("expected an address");
   });
 
   it("takes an icon dragged onto either state and stays open", async () => {

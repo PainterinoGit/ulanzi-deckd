@@ -2,6 +2,7 @@
 pub mod api;
 pub mod editor;
 pub mod icons;
+pub mod import;
 pub mod library;
 pub mod lists;
 pub mod login;
@@ -289,10 +290,10 @@ mod tests {
         for bad in ["src=\"http", "src='http", "@import", "url(http", "<link"] {
             assert!(!lower.contains(bad), "external resource: {bad}");
         }
-        // Only plain links to the developer portals may point outside.
+        // Only plain links to the developer portals and icon stores may point outside.
         for (i, _) in lower.match_indices("href=\"http") {
             let link = &lower[i + 6..i + 60];
-            assert!(link.starts_with("https://discord.com/developers") || link.starts_with("https://dev.twitch.tv/") || link.starts_with("https://www.ulanzi.com"), "{link}");
+            assert!(link.starts_with("https://discord.com/developers") || link.starts_with("https://dev.twitch.tv/") || link.starts_with("https://www.ulanzi.com") || link.starts_with("https://marketplace.elgato.com/") || link.starts_with("https://ugc.ulanzistudio.com/"), "{link}");
         }
     }
 

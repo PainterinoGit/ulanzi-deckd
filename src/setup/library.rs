@@ -1,4 +1,4 @@
-//! The icon library's local sources: Ulanzi Studio's packs (only read; deckd can copy or hide them), packs copied
+//! The icon library's local sources: Ulanzi Studio's packs (only read; deckd can hide them), packs imported
 //! into deckd, and folders linked by the user (only read).
 
 use super::icons;
@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const SETTINGS: &str = "icon-library.json";
-const OWN: &str = "icon-library";
+pub(super) const OWN: &str = "icon-library";
 /// A linked folder is read this deep, and this far: a whole drive chosen by mistake stays harmless.
 const DEPTH: usize = 3;
 const ICONS_MAX: usize = 3000;
@@ -64,6 +64,11 @@ fn scan(root: &Path) -> Vec<String> {
 }
 
 impl Library {
+    /// deckd's settings folder, where imported packs go.
+    pub fn base(&self) -> &Path {
+        &self.base
+    }
+
     pub fn new(ulanzi_packs: PathBuf, deckd_dir: &Path) -> Self {
         Library { ulanzi: ulanzi_packs, base: deckd_dir.to_path_buf() }
     }
@@ -157,27 +162,6 @@ impl Library {
         })
     }
 
-    /// Copies a Ulanzi pack into deckd and hides the original.
-    pub fn take(&self, pack: &str) -> anyhow::Result<()> {
-        let name = self.ulanzi_name(pack)?;
-        let (from, own_dir) = (self.ulanzi.join(name), self.base.join(OWN));
-        let to = own_dir.join(name);
-        anyhow::ensure!(from.is_dir(), "no such icon pack");
-        anyhow::ensure!(!to.exists(), "deckd already has a pack of this name");
-        // Beside the packs, not among them: a half copy is never listed.
-        let part = self.base.join(format!("{OWN}.part"));
-        let _ = std::fs::remove_dir_all(&part);
-        std::fs::create_dir_all(&part)?;
-        for e in std::fs::read_dir(&from)?.flatten() {
-            if e.file_type()?.is_file() && (icons::is_picture(&e.path()) || e.file_name() == "manifest.json") {
-                std::fs::copy(e.path(), part.join(e.file_name()))?;
-            }
-        }
-        std::fs::create_dir_all(&own_dir)?;
-        own::rename_patiently(&part, &to)?;
-        self.hide(pack, true)
-    }
-
     /// Deletes a pack of deckd's own, or unlinks a folder. Icons already on keys are copies and stay.
     pub fn remove(&self, pack: &str) -> anyhow::Result<()> {
         if let Some(name) = pack.strip_prefix("o:") {
@@ -224,18 +208,12 @@ mod tests {
     }
 
     #[test]
-    fn taken_pack_is_a_copy_that_can_be_deleted() {
-        let (l, d) = library("take");
-        l.take("u:Obs").unwrap();
-        let list = l.list();
-        let own = find(&list, "o:Obs");
-        assert_eq!((&own["name"], &own["kind"]), (&json!("OBS Pack"), &json!("own")));
-        assert_eq!(find(&list, "u:Obs")["hidden"], true);
-        assert!(l.take("u:Obs").is_err(), "already taken");
-        std::fs::remove_dir_all(d.join("ulanzi")).unwrap();
-        assert!(l.file("o:Obs", "one.png").unwrap().is_file());
-        l.remove("o:Obs").unwrap();
-        assert!(find(&l.list(), "o:Obs").is_null());
+    fn own_pack_can_be_deleted() {
+        let (l, d) = library("own");
+        put(d.join("deckd/icon-library/Mine/a.png"));
+        assert_eq!(find(&l.list(), "o:Mine")["kind"], "own");
+        l.remove("o:Mine").unwrap();
+        assert!(find(&l.list(), "o:Mine").is_null());
     }
 
     #[test]
