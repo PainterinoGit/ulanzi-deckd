@@ -604,6 +604,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the internet: cargo test real_sets -- --ignored"]
+    fn real_sets_answer() {
+        let d = temp("online-real");
+        let mut o = Online::new(d.join("cache"), d.join("packs"));
+        for s in &SETS {
+            let all = o.index(s.id).unwrap();
+            let some: Vec<String> = all.iter().take(8).cloned().collect();
+            let got = o.fetch(s.id, &some);
+            assert_eq!(got.len(), 8, "{}", s.id);
+            for svg in got.values() {
+                colour(svg, "#ffffff", "#000000").unwrap();
+            }
+        }
+        o.start("lucide").unwrap();
+        for _ in 0..1200 {
+            let s = o.state()[0].clone();
+            if s["running"] == false {
+                assert_eq!(s["installed"], true, "{s}");
+                println!("{s}");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("download too slow");
+    }
+
+    #[test]
     fn remove_deletes_set() {
         let f = Fake::new();
         let mut o = f.online("remove", CAP);

@@ -85,6 +85,10 @@ undoes it as long as the window is open. OBS scenes and sources, audio outputs a
 while those programs run. Icons come from your own files (PNG, JPG, GIF, SVG) or from the icon packs Ulanzi Studio
 downloaded. If `profile.json` is changed elsewhere meanwhile, the editor shows the new content instead of overwriting
 it; before the first change of a session a copy is kept as `profile.before-edit.json`.
+The icon chooser also searches the open sets Lucide (ISC), Tabler (MIT) and Simple Icons (CC0), colours them and
+copies the chosen one into your profile. They are fetched from jsDelivr only when you search or pick one (the search
+text is not sent); a whole set can be downloaded in the **Download** tab and deleted again. Brand logos remain
+trademarks of their owners.
 
 ## Make deckd independent of Ulanzi Studio
 
