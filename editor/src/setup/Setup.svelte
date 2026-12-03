@@ -3,8 +3,6 @@
   import { api, session } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
   import Status from "../lib/Status.svelte";
-  import type { Store } from "../lib/store.svelte";
-  import Device from "./Device.svelte";
   import type { Drafts } from "./drafts";
   import Step from "./Step.svelte";
   import Update from "./Update.svelte";
@@ -18,8 +16,7 @@
   let autostart = $state(false), autostartBusy = false;
   let detailed = $state(false), detailedBusy = false;
   // `unsaved`: changes in the keys view would be lost by the restart that "Done" brings.
-  let { drafts, store }: { drafts: Drafts; store: Store } = $props();
-  const unsaved = $derived(!!store.doc && store.dirty);
+  let { drafts, unsaved = false }: { drafts: Drafts; unsaved?: boolean } = $props();
   let clocks = $state<string[]>([]);
   let secret = $state("");
   // Already connected: the instructions fold away behind "Log in again" (opened stays open).
@@ -75,9 +72,6 @@
     try { v = (await api("GET", "/api/status")).data; } catch { return; }
     if (!v?.status) return;
     s = v;
-    // The device settings are part of the profile: loaded here too, and watched for changes made elsewhere.
-    // Only after the status answered, so a gone service still counts one failure per look.
-    (store.source === undefined ? store.load() : store.check()).catch(() => {});
     if (!autostartBusy) autostart = v.autostart;
     if (!detailedBusy) detailed = v.detailed_log;
     if (first) {
@@ -313,8 +307,6 @@
     <div class="field"><label for="clock">{t("clockLabel")}</label>
       <select id="clock" bind:value={drafts.clock}>{#each clocks as c}<option value={c}>{c}</option>{/each}</select></div>
   </Step>
-
-  {#if store.doc}<Device {store} />{/if}
 
   <Update {unsaved} />
 

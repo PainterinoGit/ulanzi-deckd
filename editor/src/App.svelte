@@ -58,7 +58,7 @@
   {#if view === "keys"}
     <Keys {store} />
   {:else}
-    <div class="scroll"><Setup {drafts} {store} /></div>
+    <div class="scroll"><Setup {drafts} unsaved={!!store.doc && store.dirty} /></div>
   {/if}
   {#if closing}
     <div class="veil">
