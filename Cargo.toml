@@ -1,6 +1,6 @@
 [package]
 name = "deckd"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Runs an Ulanzi D200 stream deck without Ulanzi Studio in the background (unofficial)"
 license = "MIT OR Apache-2.0"
