@@ -16,7 +16,7 @@ const key = (slot: string) => $<HTMLButtonElement>(`[data-slot="${slot}"]`);
 export function routes(p = profileFile()) {
   return {
     "GET /api/status": status(),
-    "GET /api/editor/catalog": [action("com.ulanzi.ulanzideck.system.open", { Path: "" }, 1), action("com.ulanzi.ulanzideck.page.folder", {}, 1), action("com.ulanzi.ulanzideck.page.back", {}, 1)],
+    "GET /api/editor/catalog": [action("com.ulanzi.ulanzideck.system.open", { Path: "" }, 1), action("com.ulanzi.ulanzideck.page.folder", {}, 1), action("com.ulanzi.ulanzideck.page.back", {}, 1), { ...action("x.pages", {}, 1), group: "pages" }],
     "GET /api/editor/packs": [],
     ...p.routes,
   };
@@ -83,6 +83,13 @@ describe("keys view", () => {
     await settle();
     expect(p.file.doc.pages.sub).toBeUndefined();
     expect(key("1_0").textContent).toContain("Pad");
+  });
+
+  it("names the action groups in one language", async () => {
+    await open(routes());
+    const names = [...document.querySelectorAll(".actions summary")].map((e) => e.textContent);
+    expect(names).toContain("System");
+    expect(names.join()).not.toContain("/");
   });
 
   it("offers the take-over while there is only the Ulanzi profile", async () => {

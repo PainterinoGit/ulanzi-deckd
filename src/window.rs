@@ -127,7 +127,7 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     // Hidden until the web view stands: without WebView2 no empty window flashes before the browser opens.
     let window = tao::window::WindowBuilder::new()
         .with_title("deckd")
-        .with_inner_size(tao::dpi::LogicalSize::new(900.0, 800.0))
+        .with_inner_size(tao::dpi::LogicalSize::new(1180.0, 820.0))
         .with_visible(false)
         .with_window_icon(icon(32))
         .with_taskbar_icon(icon(256))

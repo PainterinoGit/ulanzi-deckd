@@ -76,6 +76,16 @@ the setup page and confirm the code on twitch.tv.
 The same steps work without the page: `deckd --install` / `deckd --uninstall`, `deckd --discord-login`,
 `deckd --twitch-login` (reads the Client ID from `deckd.toml`).
 
+## Edit keys
+
+Tray icon → **Edit keys …** opens the editor in deckd's window (after the take-over below): the 13 keys, the pages
+and the settings of the selected key. Drag keys to move or swap them (Ctrl: copy), drag or click an action to add one,
+double-click a folder to open it. Every change is saved at once and shows on the deck within a few seconds; Ctrl+Z
+undoes it as long as the window is open. OBS scenes and sources, audio outputs and Discord devices are offered as lists
+while those programs run. Icons come from your own files (PNG, JPG, GIF, SVG) or from the icon packs Ulanzi Studio
+downloaded. If `profile.json` is changed elsewhere meanwhile, the editor shows the new content instead of overwriting
+it; before the first change of a session a copy is kept as `profile.before-edit.json`.
+
 ## Make deckd independent of Ulanzi Studio
 
 Take your profile over once: **Take over profile** on the setup page, tray icon → **Take over Ulanzi profile …**, or
@@ -83,7 +93,7 @@ Take your profile over once: **Take over profile** on the setup page, tray icon 
 `%APPDATA%\deckd\profile\` (`profile.json` + `icons\`). From then on it uses only this folder: Ulanzi Studio can be
 uninstalled, and changes made there only arrive when you take the profile over again. Ulanzi's files are never written.
 
-- **Edit by hand** (until deckd has its own editor): change `profile.json`; the running deckd picks it up within a few
+- **Edit by hand** (or use **Edit keys …**): change `profile.json`; the running deckd picks it up within a few
   seconds. If the file has an error, the deck keeps the last good profile and the tray and log say why.
 - **Icons:** one entry per key state, as paths inside the profile folder (`icons/…`); `""` means no icon.
 - **Backups:** taking over again first moves the old folder to `%APPDATA%\deckd\profile-backup-<date>-<time>\`
@@ -179,7 +189,7 @@ Read its README first and follow it. Steps:
 ## Roadmap
 
 deckd is meant to replace Ulanzi Studio completely (own profile file, editor, device settings, plugins); firmware
-updates stay with Ulanzi Studio. Next step: an editor for keys and pages in the deckd window. See
+updates stay with Ulanzi Studio. Next step: online icon sets in the editor. See
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
 On a Mac? [ulanzi-deck-open](https://github.com/edufalcao/ulanzi-deck-open) is an open-source D200 app for macOS.
@@ -189,6 +199,16 @@ On a Mac? [ulanzi-deck-open](https://github.com/edufalcao/ulanzi-deck-open) is a
 ```powershell
 cargo build --release   # target\release\deckd.exe
 cargo test
+```
+
+The window's interface is in `editor/` (Svelte). Its built form `editor/dist/` is committed and embedded in the exe,
+so building deckd needs no Node. After changing the interface (a Rust test notices a forgotten build):
+
+```powershell
+cd editor
+npm install
+npm test
+npm run build
 ```
 
 The USB protocol is described in [docs/PROTOCOL.md](docs/PROTOCOL.md).
