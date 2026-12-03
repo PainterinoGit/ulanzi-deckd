@@ -1,10 +1,12 @@
 //! The deck profile in memory, and where it comes from.
+pub mod own;
 pub mod ulanzi;
 
 use crate::key::KeyId;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+#[derive(Debug)]
 pub struct Profile {
     pub name: String,
     pub start_page: String,
@@ -14,7 +16,7 @@ pub struct Profile {
     pub font: serde_json::Value,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Page {
     /// Only for humans (and the later editor); references use the page IDs.
     pub name: String,
