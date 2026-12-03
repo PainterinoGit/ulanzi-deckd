@@ -81,6 +81,7 @@ pub struct Api {
     pub make_report: Box<dyn FnMut() -> anyhow::Result<PathBuf> + Send>,
     /// Takes the Ulanzi profile over; the flag allows replacing an own profile.
     pub import: Box<dyn FnMut(bool) -> anyhow::Result<crate::profile::own::ImportReport> + Send>,
+    pub editor: super::editor::Editor,
     pub logins: Logins,
 }
 
@@ -104,6 +105,11 @@ impl Api {
             // Only the file name goes back: the full path would show the user's folders.
             ("POST", "/api/bugreport") => (self.make_report)()
                 .map(|p| json!({"file": p.file_name().unwrap_or_default().to_string_lossy()})),
+            ("GET", "/api/editor/profile") => {
+                let ulanzi = self.status.lock().expect("status lock").profile_source == Some(crate::profile::Source::Ulanzi);
+                return self.editor.get(ulanzi);
+            }
+            ("PUT", "/api/editor/profile") => return self.editor.put(body),
             ("POST", "/api/profile/import") => match parsed() {
                 Some(v) => {
                     let replace = v["replace"].as_bool().unwrap_or(false);
@@ -300,6 +306,7 @@ mod tests {
                 on_copied: Box::new(|_| {}),
                 make_report: Box::new(|| anyhow::bail!("no report in tests")),
                 import: Box::new(|_| anyhow::bail!("no import in tests")),
+                editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile")),
                 logins: Logins::default(),
             }
         }

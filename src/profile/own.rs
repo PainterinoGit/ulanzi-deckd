@@ -189,7 +189,7 @@ fn hash16(bytes: &[u8]) -> String {
 
 /// A rename of a folder fails while anything holds a file in it open for a moment (a key redraw, a virus
 /// scanner on the freshly written icons), so it is tried for a second.
-fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
     for _ in 0..10 {
         match std::fs::rename(from, to) {
             // 5 = access denied, 32 = sharing violation.
@@ -294,12 +294,30 @@ fn load_file(dir: &Path, path: &Path) -> anyhow::Result<(Profile, String)> {
     Ok((p, text))
 }
 
-fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
+/// Version, shape and start page: what every profile document must satisfy.
+fn read(text: &str) -> anyhow::Result<(Value, File)> {
     let raw: Value = serde_json::from_str(text)?;
     anyhow::ensure!(raw["version"].as_u64() == Some(VERSION), "unsupported version {} (this deckd reads version {VERSION})", raw["version"]);
     // From the text, not from `raw`: errors then name line and column.
     let file: File = serde_json::from_str(text)?;
     anyhow::ensure!(file.pages.contains_key(&file.start_page), "start_page {:?} is not one of the pages", file.start_page);
+    Ok((raw, file))
+}
+
+/// Strict check of a document the editor wants to write: nothing `load` would have to skip.
+pub fn check(text: &str) -> anyhow::Result<()> {
+    let (_, file) = read(text)?;
+    for (slot, key) in file.pages.values().flat_map(|p| &p.keys) {
+        KeyId::parse(slot)?;
+        if let Some(bad) = key.icons.iter().find(|i| !i.is_empty() && !is_inside(i)) {
+            anyhow::bail!("icon {bad:?} is outside the profile folder");
+        }
+    }
+    Ok(())
+}
+
+fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
+    let (raw, file) = read(text)?;
     let unknown = unknown_fields(&raw, &serde_json::to_value(&file)?, "");
     if !unknown.is_empty() {
         tracing::warn!("profile.json: unknown fields ignored: {}", unknown.join(", "));
@@ -324,12 +342,17 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
     Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), font: file.font })
 }
 
+/// A relative path that stays below the profile folder.
+fn is_inside(rel: &str) -> bool {
+    Path::new(rel).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
 /// The icon path inside the profile folder; empty (= no icon) for "" and for anything pointing outside.
 fn inside(dir: &Path, rel: &str) -> PathBuf {
     if rel.is_empty() {
         return PathBuf::new();
     }
-    if Path::new(rel).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
+    if is_inside(rel) {
         dir.join(rel)
     } else {
         tracing::warn!("profile.json: icon {rel:?} is outside the profile folder, not used");

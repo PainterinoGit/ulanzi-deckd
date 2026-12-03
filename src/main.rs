@@ -297,6 +297,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         quit_ulanzi: Box::new(|| guard::quit_with(&mut guard::UlanziProcs, std::time::Duration::from_secs(5))),
         on_copied: Box::new(|p| *COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)),
         make_report: Box::new(bug_report),
+        editor: setup::editor::Editor::new(deckd_dir()?.join(profile::own::DIR)),
         // The API already refused a replace that was not asked for.
         import: Box::new(|_| take_over()),
         logins: Default::default(),

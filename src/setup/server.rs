@@ -63,7 +63,7 @@ pub fn check(method: &str, url: &str, headers: &[(String, String)], port: u16, t
         if !header(headers, "X-Deckd-Token").is_some_and(|t| same(t, token)) {
             return Err(403);
         }
-        if method == "POST" && !header(headers, "Content-Type").is_some_and(|c| c.starts_with("application/json")) {
+        if method != "GET" && !header(headers, "Content-Type").is_some_and(|c| c.starts_with("application/json")) {
             return Err(415);
         }
         return Ok(());
@@ -78,7 +78,10 @@ pub fn check(method: &str, url: &str, headers: &[(String, String)], port: u16, t
     Ok(()) // anything else: 404 from the router
 }
 
-const MAX_BODY: u64 = 64 * 1024;
+/// Largest request body: small orders, except the editor's whole profile document.
+fn body_limit(path: &str) -> u64 {
+    if path == "/api/editor/profile" { 4 * 1024 * 1024 } else { 64 * 1024 }
+}
 
 pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box<dyn FnOnce() + Send>) -> anyhow::Result<Server> {
     use tiny_http::{Header, Response};
@@ -123,7 +126,7 @@ pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box
                 Ok(()) if path.starts_with("/api/") => {
                     let mut req = req;
                     let mut body = Vec::new();
-                    let _ = std::io::Read::read_to_end(&mut std::io::Read::take(req.as_reader(), MAX_BODY), &mut body);
+                    let _ = std::io::Read::read_to_end(&mut std::io::Read::take(req.as_reader(), body_limit(&path)), &mut body);
                     let (code, json) = api(&method, &path, &body);
                     let done = code == 299;
                     let resp = Response::from_string(json)
@@ -274,6 +277,28 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err(), "port closed");
         assert!(!called.load(Ordering::SeqCst), "stopping is not \"Done\"");
+    }
+
+    #[test]
+    fn large_profile_body_is_accepted() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let s2 = seen.clone();
+        let api: ApiFn = Box::new(move |_, _, body| {
+            s2.lock().unwrap().push(body.len());
+            (200, "{}".into())
+        });
+        let s = start(api, "x", Duration::from_secs(5), Box::new(|| {})).unwrap();
+        let port = port_of(&s.url);
+        let token = s.url.split("?t=").nth(1).unwrap().to_string();
+        let body = "x".repeat(200 * 1024);
+        for path in ["/api/editor/profile", "/api/done"] {
+            let r = http(port, &format!("PUT {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Deckd-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()));
+            assert!(r.is_empty() || r.starts_with("HTTP/1.1 200"), "{}", &r[..r.len().min(80)]);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(*seen.lock().unwrap(), [200 * 1024, 64 * 1024]);
+        let hs = h(&[host(), ("X-Deckd-Token", T), ("Content-Type", "text/plain")]);
+        assert_eq!(check("PUT", "/api/editor/profile", &hs, 5000, T), Err(415), "PUT needs JSON like POST");
     }
 
     #[test]

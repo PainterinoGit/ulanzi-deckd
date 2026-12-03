@@ -1,5 +1,6 @@
 //! Setup page: a local web page that guides through the first start (see docs/superpowers/specs).
 pub mod api;
+pub mod editor;
 pub mod login;
 pub mod server;
 pub mod window;
