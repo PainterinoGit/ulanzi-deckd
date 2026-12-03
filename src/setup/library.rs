@@ -95,9 +95,15 @@ impl Library {
     pub fn list(&self) -> Value {
         let s = self.settings().unwrap_or_default();
         let mut all = Vec::new();
+        // A pack of deckd's own stands for the Ulanzi pack of the same folder name: never both.
+        let own_names: Vec<String> = icons::packs(&self.base.join(OWN)).as_array().into_iter().flatten()
+            .filter_map(|p| p["id"].as_str().map(str::to_string)).collect();
         for (kind, prefix, root) in [("ulanzi", "u:", self.ulanzi.clone()), ("own", "o:", self.base.join(OWN))] {
             for mut pack in icons::packs(&root).as_array().cloned().unwrap_or_default() {
                 let name = pack["id"].as_str().unwrap_or_default().to_string();
+                if kind == "ulanzi" && own_names.contains(&name) {
+                    continue;
+                }
                 pack["hidden"] = json!(kind == "ulanzi" && s.hidden.contains(&name));
                 pack["id"] = json!(format!("{prefix}{name}"));
                 pack["kind"] = json!(kind);
@@ -214,6 +220,16 @@ mod tests {
         assert_eq!(find(&l.list(), "o:Mine")["kind"], "own");
         l.remove("o:Mine").unwrap();
         assert!(find(&l.list(), "o:Mine").is_null());
+    }
+
+    #[test]
+    fn a_pack_deckd_has_itself_is_not_listed_twice() {
+        let (l, d) = library("twice");
+        put(d.join("deckd/icon-library/Obs/one.png"));
+        let list = l.list();
+        assert!(find(&list, "u:Obs").is_null() && !find(&list, "o:Obs").is_null(), "{list}");
+        l.remove("o:Obs").unwrap();
+        assert!(!find(&l.list(), "u:Obs").is_null());
     }
 
     #[test]

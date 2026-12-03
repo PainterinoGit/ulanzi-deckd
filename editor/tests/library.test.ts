@@ -42,7 +42,11 @@ async function open() {
   render(App);
   await settle();
   await click(`[data-slot="2_0"]`);
-  await click(`[data-icon-state="0"] .choose`);
+  await click(`[data-icon-state="0"] .edit`);
+}
+async function add(what: "file" | "folder") {
+  await click("#add");
+  await click(`#add-${what}`);
 }
 const ops = (s: ReturnType<typeof setup>["s"]) => s.posts("/api/editor/library").map((c) => c.body);
 
@@ -61,7 +65,8 @@ describe("icon library", () => {
   it("links a folder and selects it", async () => {
     const { s } = setup(undefined, { "POST /api/editor/library": { added: "f:1", packs: [pack("u:Obs", "OBS Pack", "ulanzi"), pack("f:1", "mine", "folder")] } });
     await open();
-    await click("#add-folder");
+    expect($("#add-folder")).toBeNull();
+    await add("folder");
     expect(ops(s)).toEqual([{ op: "add-folder" }]);
     expect($<HTMLSelectElement>("#pack").value).toBe("f:1");
     expect($("#pack-delete").textContent).toContain("Ordner entfernen");
@@ -92,14 +97,34 @@ describe("icon library", () => {
     expect($<HTMLSelectElement>("#pack").value).toBe("all");
   });
 
-  it("imports a pack file and selects it", async () => {
+  it("adds a pack file through the add button and selects it", async () => {
     const { s } = setup(undefined, { "POST /api/editor/library": { added: "o:New", packs: [pack("o:New", "New", "own")] } });
     await open();
-    await click("#tab-download");
-    await click("#pack-import");
-    expect(ops(s)).toEqual([{ op: "import" }]);
-    await click("#tab-library");
+    await add("file");
+    expect(ops(s)).toEqual([{ op: "add-file" }]);
+    expect($("#add-file")).toBeNull();
     expect($<HTMLSelectElement>("#pack").value).toBe("o:New");
+  });
+
+  it("puts an added picture on the state being edited", async () => {
+    const { p } = setup(undefined, { "POST /api/editor/library": { icon: "icons/aaaaaaaaaaaaaaaa.png" } });
+    await open();
+    await add("file");
+    await click("#save");
+    expect(p.file.doc.pages.main.keys["2_0"].icons).toEqual(["icons/aaaaaaaaaaaaaaaa.png"]);
+  });
+
+  it("opens the editor of a state by clicking its icon", async () => {
+    setup();
+    location.hash = "#keys";
+    render(App);
+    await settle();
+    await click(`[data-slot="2_0"]`);
+    expect($(`[data-icon-state="1"] .edit`).textContent).toContain("Bearbeiten");
+    await click(`[data-icon-state="1"] button.preview`);
+    expect($(".picker")).not.toBeNull();
+    expect($(`[data-icon-state="1"]`).classList.contains("editing")).toBe(true);
+    expect($(`[data-icon-state="0"]`).classList.contains("editing")).toBe(false);
   });
 
   it("loads a pack from GitHub with progress, then lists it", async () => {

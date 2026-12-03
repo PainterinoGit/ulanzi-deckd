@@ -42,7 +42,7 @@ async function open() {
   await settle();
   await fireEvent.click($(`[data-slot="1_0"]`));
   await settle();
-  await fireEvent.click($(`[data-icon-state="0"] .choose`));
+  await fireEvent.click($(`[data-icon-state="0"] .edit`));
   await settle();
 }
 async function choose(value: string) {
