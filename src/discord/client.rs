@@ -506,6 +506,21 @@ impl DiscordClient {
     }
 }
 
+/// Connection errors already in the log. The pipe is retried every few seconds, so a Discord that keeps
+/// refusing would otherwise fill the log with the same lines.
+#[derive(Default)]
+struct Seen(std::collections::HashSet<String>);
+
+impl Seen {
+    fn first_time(&mut self, error: &str) -> bool {
+        self.0.insert(error.to_string())
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 fn worker(auth: Option<Auth>, rx: Receiver<Input>, tx: Sender<Input>, out: Sender<DiscordEvent>) {
     let Some(mut auth) = auth else {
         for i in rx.iter() {
@@ -517,6 +532,7 @@ fn worker(auth: Option<Auth>, rx: Receiver<Input>, tx: Sender<Input>, out: Sende
     };
     let mut conn = 0;
     let mut logged_offline = false;
+    let mut errors = Seen::default();
     loop {
         if let Some((r, w)) = connect_pipe() {
             conn += 1;
@@ -526,10 +542,18 @@ fn worker(auth: Option<Auth>, rx: Receiver<Input>, tx: Sender<Input>, out: Sende
             let mut s = Session::new(w, &rx, &out, conn);
             match s.login(&mut auth).and_then(|_| {
                 tracing::info!("Discord: connected");
+                errors.clear();
                 s.serve()
             }) {
                 Ok(()) => tracing::info!("Discord: disconnected"),
-                Err(e) => tracing::warn!("Discord: {e:#}"),
+                Err(e) => {
+                    let e = format!("{e:#}");
+                    if errors.first_time(&e) {
+                        tracing::warn!("Discord: {e} (retrying every {} s, logged once)", RETRY.as_secs());
+                    } else {
+                        tracing::debug!("Discord: {e}");
+                    }
+                }
             }
             let _ = out.send(DiscordEvent::Disconnected);
             logged_offline = false;
@@ -553,6 +577,16 @@ fn worker(auth: Option<Auth>, rx: Receiver<Input>, tx: Sender<Input>, out: Sende
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn a_repeating_connection_error_is_logged_once() {
+        let mut seen = Seen::default();
+        let logged: Vec<bool> = ["at capacity", "did not answer", "at capacity", "did not answer", "at capacity"]
+            .iter().map(|e| seen.first_time(e)).collect();
+        assert_eq!(logged, [true, true, false, false, false], "also when two errors alternate");
+        seen.clear();
+        assert!(seen.first_time("at capacity"), "after a good connection it is news again");
+    }
 
     /// Writer that hands every frame to the fake Discord.
     struct ToFake(Sender<Vec<u8>>);
