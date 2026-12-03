@@ -17,6 +17,7 @@ ryu-js = "1.0.4"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"
+tao = "0.38"
 tiny_http = "0.12"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
 tracing = "0.1.44"
@@ -27,6 +28,7 @@ windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_C
 windows-core = "0.101.0"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Com", "Win32_System_Console", "Win32_Security", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Time", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 winreg = "0.56.0"
+wry = "0.58"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [[bin]]
