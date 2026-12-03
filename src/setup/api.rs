@@ -294,7 +294,8 @@ impl Api {
         Ok(json!({"autostart": true, "restart_from": moved.then(|| p.installed_exe.display().to_string())}))
     }
 
-    /// `{"op": "add-folder"|"import"|"remove"|"hide"|"show", "pack"}`: answers the new list of local sources.
+    /// `{"op": "add-folder"|"add-file"|"remove"|"hide"|"show", "pack"}`: answers the new list of local sources;
+    /// an added picture is answered with its place in the profile instead.
     /// `{"op": "github", "url"}` starts a download, "cancel" stops it.
     fn library(&mut self, v: &serde_json::Value) -> (u16, String) {
         let pack = v["pack"].as_str().unwrap_or_default();
@@ -306,7 +307,10 @@ impl Api {
                 Err(e) => Err(e),
             },
             "remove" => self.editor.library.remove(pack),
-            "import" => match (self.pick)("pack") {
+            "add-file" => match (self.pick)("add") {
+                Ok(Some(path)) if super::icons::is_picture(&path) => {
+                    return self.editor.add_icon(json!({"file": path}).to_string().as_bytes());
+                }
                 Ok(Some(path)) => super::import::file(&path, self.editor.library.base()).map(|id| added = Some(id)),
                 Ok(None) => Ok(()),
                 Err(e) => Err(e),
@@ -533,11 +537,18 @@ mod tests {
         std::io::Write::write_all(&mut w, b"\x89PNG\r\n\x1a\n1").unwrap();
         w.finish().unwrap();
         api.pick = Box::new(move |kind| {
-            assert_eq!(kind, "pack");
+            assert_eq!(kind, "add");
             Ok(Some(file.clone()))
         });
-        let (code, v) = json(api.handle("POST", "/api/editor/library", br#"{"op":"import"}"#));
+        let (code, v) = json(api.handle("POST", "/api/editor/library", br#"{"op":"add-file"}"#));
         assert_eq!((code, &v["added"]), (200, &serde_json::json!("o:My Pack")), "{v}");
+        let picture = e.dir.join("p.png");
+        std::fs::write(&picture, b"\x89PNG\r\n\x1a\n1").unwrap();
+        std::fs::create_dir_all(e.dir.join("cfg/profile")).unwrap();
+        std::fs::write(e.dir.join("cfg/profile/profile.json"), "{}").unwrap();
+        api.pick = Box::new(move |_| Ok(Some(picture.clone())));
+        let (code, v) = json(api.handle("POST", "/api/editor/library", br#"{"op":"add-file"}"#));
+        assert!(code == 200 && v["icon"].as_str().unwrap().starts_with("icons/"), "a picture goes onto the key: {v}");
         assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"github","url":"https://evil.example/a/b"}"#).0, 400);
         assert_eq!(json(api.handle("GET", "/api/editor/library", b"")).1["running"], false);
     }

@@ -2,14 +2,12 @@
   import { t } from "../lib/i18n";
   import type { Job } from "./online";
 
-  let { job, onfile, onrepo, oncancel }: { job: Job; onfile: () => void; onrepo: (url: string) => void; oncancel: () => void } = $props();
+  let { job, onrepo, oncancel }: { job: Job; onrepo: (url: string) => void; oncancel: () => void } = $props();
   let url = $state("");
 </script>
 
 <section class="more">
   <h3>{t("morePacks")}</h3>
-  <div class="row"><button type="button" class="secondary" id="pack-import" onclick={onfile}>{t("importFile")}</button></div>
-  <p class="hint">{t("importFileHint")}</p>
   <div class="repo">
     <div class="field"><label for="repo-url">{t("repoLabel")}</label><input type="text" id="repo-url" placeholder="https://github.com/…" bind:value={url} /></div>
     {#if job.running}

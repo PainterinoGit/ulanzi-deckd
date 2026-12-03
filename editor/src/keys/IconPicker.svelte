@@ -16,7 +16,7 @@
   let search = $state("");
   let pictures = $state<Record<string, string>>({});
   let error = $state("");
-  let confirming = $state(false);
+  let confirming = $state(false), adding = $state(false);
   let fg = $state("#ffffff"), bg = $state("#000000"), bgOn = $state(false);
   const back = $derived(bgOn ? bg : "");
 
@@ -119,11 +119,6 @@
     if (r.status === 200) done(r.data.icon, where);
     else error = t("problem", r.data.error || r.status);
   }
-  async function ownFile() {
-    const asked = [at, onpick] as const;
-    const r = await api("POST", "/api/editor/pick", { kind: "image" });
-    if (r.data.path) await add("/api/editor/icon", { file: r.data.path }, asked);
-  }
   let job = $state.raw<Job>({ running: false, bytes: 0, error: null, added: null });
   async function askJob() {
     const r = await api("GET", "/api/editor/library");
@@ -148,16 +143,20 @@
     await askJob();
   }
   /** Linking, importing, hiding and removing local sources. */
-  async function manage(op: "add-folder" | "import" | "remove" | "hide" | "show" | "cancel", pack?: string) {
+  async function manage(op: "add-folder" | "add-file" | "remove" | "hide" | "show" | "cancel", pack?: string) {
     error = "";
     confirming = false;
+    adding = false;
+    // The dialog may stay open while another key is picked: a picture still goes where it was asked for.
+    const [where, done] = [at, onpick];
     const r = await api("POST", "/api/editor/library", pack ? { op, pack } : { op });
     if (r.status !== 200) return void (error = t("problem", r.data.error || r.status));
     if (op === "cancel") return askJob();
+    if (r.data.icon) return done(r.data.icon, where);
     packs = r.data.packs;
     // A removed source's pictures must not answer for a new one of the same name.
     if (op === "remove") for (const k of Object.keys(pictures)) if (k.startsWith(`${pack}/`)) delete pictures[k];
-    if (r.data.added) chosen = r.data.added;
+    if (r.data.added) (chosen = r.data.added), (tab = "library");
     else if (!chosen.startsWith("online:") && !packs.some((p) => p.id === chosen && !p.hidden)) chosen = "all";
   }
   /** Download, cancel and delete, from both tabs. */
@@ -176,9 +175,15 @@
 
 <div class="picker" role="dialog" aria-label={t("icon")}>
   <div class="row">
-    <button type="button" id="own-file" onclick={ownFile}>{t("ownFile")}</button>
+    <button type="button" id="add" aria-expanded={adding} onclick={() => (adding = !adding)}>{t("add")} ▾</button>
     <button type="button" class="secondary" id="picker-close" onclick={onclose}>{t("close")}</button>
   </div>
+  {#if adding}
+    <div class="menu">
+      <button type="button" class="secondary" id="add-file" onclick={() => manage("add-file")}>{t("addFile")}</button>
+      <button type="button" class="secondary" id="add-folder" onclick={() => manage("add-folder")}>{t("addFolder")}</button>
+    </div>
+  {/if}
   <div class="tabs2" role="tablist">
     <button type="button" role="tab" class="secondary" id="tab-library" aria-selected={tab === "library"} onclick={() => (tab = "library")}>{t("library")}</button>
     <button type="button" role="tab" class="secondary" id="tab-download" aria-selected={tab === "download"} onclick={() => (tab = "download")}>{t("download")}</button>
@@ -186,7 +191,7 @@
   {#if error}<p class="st bad" role="alert">{error}</p>{/if}
   {#if tab === "download"}
     <Downloads {sets} {act} />
-    <Import {job} onfile={() => manage("import")} onrepo={fromGitHub} oncancel={() => manage("cancel")} />
+    <Import {job} onrepo={fromGitHub} oncancel={() => manage("cancel")} />
   {:else}
     <div class="field"><label for="pack">{t("source")}</label>
       <select id="pack" bind:value={chosen} onchange={pickSource}>
@@ -241,7 +246,6 @@
     </div>
     {#if !local.length && !online.length}<p class="hint">{t(chosen === "all" && search.trim().length < 2 ? "typeToSearch" : "nothingFound")}</p>{/if}
     {#if local.length || online.length}<p class="hint">{t("dragHint")}</p>{/if}
-    <div class="row"><button type="button" class="secondary" id="add-folder" onclick={() => manage("add-folder")}>{t("addFolderSource")}</button></div>
     {#each packs.filter((p) => p.hidden) as p (p.id)}
       <div class="row" data-hidden={p.id}><span class="hint">{t("hiddenPack", p.name)}</span>
         <button type="button" class="secondary" onclick={() => manage("show", p.id)}>{t("showPack")}</button></div>

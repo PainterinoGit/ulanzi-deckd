@@ -143,7 +143,7 @@ describe("key settings", () => {
     const { p, s } = setup();
     await open("2_0");
     expect(document.querySelectorAll("[data-icon-state]")).toHaveLength(2);
-    await fireEvent.click($(`[data-icon-state="1"] .choose`));
+    await fireEvent.click($(`[data-icon-state="1"] .edit`));
     await settle();
     await fireEvent.click($(`[data-pack-icon="one.png"]`));
     await settle();
@@ -190,7 +190,7 @@ describe("answers that arrive late", () => {
     expect(main(p, "1_0").param.Path).toBe("C:\late.exe");
     expect(main(p, "2_0").param.Path).toBeUndefined();
 
-    await fireEvent.click($(`[data-icon-state="1"] .choose`));
+    await fireEvent.click($(`[data-icon-state="1"] .edit`));
     await settle();
     await fireEvent.click($(`[data-pack-icon="one.png"]`));
     await fireEvent.click($(`[data-slot="1_0"]`));
@@ -252,7 +252,7 @@ describe("small things", () => {
     const icons = Array.from({ length: 60 }, (_, i) => ({ id: `${i}.png`, name: `${i}` }));
     const { s } = setup(undefined, { "GET /api/editor/packs": [{ id: "Big", name: "Big", icons }] });
     await open("1_0");
-    await fireEvent.click($(`[data-icon-state="0"] .choose`));
+    await fireEvent.click($(`[data-icon-state="0"] .edit`));
     for (let i = 0; i < 6; i++) await settle();
     const asked = s.posts("/api/editor/icon-data").filter((c) => c.body.pack);
     expect(asked.flatMap((c) => c.body.ids)).toHaveLength(60);

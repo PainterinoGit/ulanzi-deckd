@@ -68,8 +68,7 @@ fn filter(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "program" => "Programs and files\0*.exe;*.lnk;*.bat;*.cmd;*.url\0All files\0*.*\0\0",
         "sound" => "Sound files\0*.mp3;*.wav;*.ogg;*.flac\0All files\0*.*\0\0",
-        "image" => "Pictures\0*.png;*.jpg;*.jpeg;*.gif;*.svg\0\0",
-        "pack" => "Icon packs\0*.streamDeckIconPack;*.zip\0All files\0*.*\0\0",
+        "add" => "Pictures and icon packs\0*.png;*.jpg;*.jpeg;*.gif;*.svg;*.zip;*.streamDeckIconPack\0\0",
         _ => return None,
     })
 }

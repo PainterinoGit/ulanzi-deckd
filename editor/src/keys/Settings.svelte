@@ -109,12 +109,12 @@
       <div class="iconslot"><div class="preview"><img src={known.drawn.icon} alt="" /></div><p class="hint">{t("drawnHint")}</p></div>
     {:else}
       {#each Array(states) as _, i}
-        <div class="iconslot" data-icon-state={i} role="group" ondragover={(e) => e.dataTransfer?.types.includes(ICON) && e.preventDefault()} ondrop={(e) => dropIcon(e, i)}>
-          <div class="preview">{#if icons[key.icons?.[i]]}<img src={icons[key.icons[i]]} alt="" />{/if}</div>
+        <div class="iconslot" class:editing={picking === i} data-icon-state={i} role="group" ondragover={(e) => e.dataTransfer?.types.includes(ICON) && e.preventDefault()} ondrop={(e) => dropIcon(e, i)}>
+          <button type="button" class="preview" aria-label="{t('edit')} {states > 1 ? t('iconState', i + 1) : ''}" onclick={() => (picking = i)}>{#if icons[key.icons?.[i]]}<img src={icons[key.icons[i]]} alt="" draggable="false" />{/if}</button>
           <div class="grow">
             {#if states > 1}<span class="hint">{t("iconState", i + 1)}</span>{/if}
             <div class="pair">
-              <button type="button" class="secondary choose" onclick={() => (picking = i)}>{t("choose")}</button>
+              <button type="button" class="secondary edit" onclick={() => (picking = i)}>{t("edit")}</button>
               {#if key.icons?.[i]}<button type="button" class="secondary drop icon" aria-label={t("remove")} title={t("remove")} onclick={() => setIcon(`${here}/${i}`, "")}><Icon name="trash" /></button>{/if}
             </div>
           </div>
