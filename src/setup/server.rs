@@ -1,6 +1,6 @@
 //! Local web server for the setup page: 127.0.0.1 only, random port, a token per start,
 //! Host/Origin checks so no other website or program can drive it.
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -11,11 +11,23 @@ pub type ApiFn = Box<dyn FnMut(&str, &str, &[u8]) -> (u16, String) + Send>;
 pub struct Server {
     pub url: String,
     alive: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    /// Weak: the serving thread owns the listener, so the port closes when that thread ends.
+    srv: Weak<tiny_http::Server>,
 }
 
 impl Server {
     pub fn running(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+
+    /// Ends the server without "Done": the port closes shortly after.
+    pub fn stop(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(srv) = self.srv.upgrade() {
+            srv.unblock();
+        }
     }
 }
 
@@ -72,6 +84,10 @@ pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box
     use tiny_http::{Header, Response};
     let srv = tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("setup server: {e}"))?;
     let port = srv.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| anyhow::anyhow!("setup server: no port"))?;
+    let srv = Arc::new(srv);
+    let weak = Arc::downgrade(&srv);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
     let token = new_token();
     let url = format!("http://127.0.0.1:{port}/?t={token}");
     let alive = Arc::new(AtomicBool::new(true));
@@ -80,7 +96,7 @@ pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box
     std::thread::spawn(move || {
         let mut after_done = Some(after_done);
         let mut last = std::time::Instant::now();
-        loop {
+        while !stopped.load(Ordering::SeqCst) {
             let left = idle.saturating_sub(last.elapsed());
             let req = match srv.recv_timeout(left) {
                 Ok(Some(r)) => r,
@@ -132,7 +148,7 @@ pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box
         flag.store(false, Ordering::SeqCst);
         // `srv` drops here: the port closes.
     });
-    Ok(Server { url, alive })
+    Ok(Server { url, alive, stop, srv: weak })
 }
 
 #[cfg(test)]
@@ -244,6 +260,20 @@ mod tests {
         assert!(s.running(), "polled every 100 ms: still alive after 1 s");
         std::thread::sleep(Duration::from_millis(700));
         assert!(!s.running());
+    }
+
+    #[test]
+    fn stop_closes_the_port() {
+        let api: ApiFn = Box::new(|_, _, _| (200, "{}".into()));
+        let called = Arc::new(AtomicBool::new(false));
+        let c2 = called.clone();
+        let s = start(api, "x", Duration::from_secs(60), Box::new(move || c2.store(true, Ordering::SeqCst))).unwrap();
+        let port = port_of(&s.url);
+        s.stop();
+        assert!(!s.running(), "not offered for reuse any more");
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err(), "port closed");
+        assert!(!called.load(Ordering::SeqCst), "stopping is not \"Done\"");
     }
 
     #[test]

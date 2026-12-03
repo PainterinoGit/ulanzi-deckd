@@ -48,7 +48,8 @@ If you own another Ulanzi deck and want to help, open an issue.
 1. Set up your keys in Ulanzi Studio.
 2. Download `deckd.exe` from the releases (or build it, see below) and double-click it.
    Windows may warn about an unknown publisher (the exe is not code-signed): **More info → Run anyway**.
-3. A deckd icon appears in the tray and the **setup page** opens in your browser. It shows what deckd found and
+3. A deckd icon appears in the tray and the **setup page** opens in a deckd window (in your browser if the
+   Windows WebView2 runtime is missing; closing the window leaves nothing extra running). It shows what deckd found and
    guides through the rest, top to bottom:
    - quit Ulanzi Studio (button on the page), so deckd can take over the deck;
    - **Start with Windows** (replaces Ulanzi Studio's autostart; switching it off restores it);
@@ -167,7 +168,7 @@ Set up deckd (https://github.com/PainterinoGit/ulanzi-deckd) for my Ulanzi D200 
 Read its README first and follow it. Steps:
 1. Check that Ulanzi Studio is installed and that my keys are set up there.
 2. Download the latest deckd.exe from the GitHub releases (or build it with cargo if I prefer) and start it.
-   It shows a tray icon and opens its setup page in my browser.
+   It shows a tray icon and opens its setup window.
 3. Walk me through the setup page section by section and explain what each step does. For Discord,
    help me create the Discord app as the page describes. Never ask me to paste a Client Secret,
    token or password into the chat: I type the secret into the setup page myself.
@@ -178,7 +179,7 @@ Read its README first and follow it. Steps:
 ## Roadmap
 
 deckd is meant to replace Ulanzi Studio completely (own profile file, editor, device settings, plugins); firmware
-updates stay with Ulanzi Studio. Next step: an editor for keys and pages in the browser. See
+updates stay with Ulanzi Studio. Next step: an editor for keys and pages in the deckd window. See
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
 On a Mac? [ulanzi-deck-open](https://github.com/edufalcao/ulanzi-deck-open) is an open-source D200 app for macOS.

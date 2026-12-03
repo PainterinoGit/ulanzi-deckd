@@ -23,6 +23,7 @@ mod sysmon;
 mod tray;
 mod twitch;
 mod winio;
+mod window;
 
 use runner::{Runner, Step};
 use std::path::PathBuf;
@@ -34,6 +35,10 @@ fn local_hms() -> String {
 }
 
 fn main() -> anyhow::Result<()> {
+    // The window process: before the log is opened, because only the service writes it.
+    if std::env::args().nth(1).as_deref() == Some("--editor") {
+        window::run();
+    }
     let log_dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd");
     log::init(&log_dir, false)?;
     tracing::info!("deckd {} on {}", env!("CARGO_PKG_VERSION"), log::windows_version());
