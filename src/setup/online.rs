@@ -335,9 +335,13 @@ fn is_colour(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+pub fn is_colours(fg: &str, bg: &str) -> bool {
+    is_colour(fg) && (bg.is_empty() || is_colour(bg))
+}
+
 /// A 24×24 icon as the picture of a key: 196×196, symbol in `fg`, background `bg` ("" = transparent).
 pub fn colour(svg: &[u8], fg: &str, bg: &str) -> anyhow::Result<Vec<u8>> {
-    anyhow::ensure!(is_colour(fg) && (bg.is_empty() || is_colour(bg)), "not a colour");
+    anyhow::ensure!(is_colours(fg, bg), "not a colour");
     let clean = String::from_utf8(icons::clean(svg, "svg")?)?;
     let (_, attributes, closed, used) = icons::tag(clean.strip_prefix('<').context("not an SVG picture")?).context("not an SVG picture")?;
     let get = |name: &str| attributes.iter().find(|(k, _)| k == name).map(|(_, v)| v.replace('"', "&quot;"));
