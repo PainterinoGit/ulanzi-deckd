@@ -12,16 +12,15 @@ export type Key = {
 export type Page = { name: string; keys: Record<string, Key>; [other: string]: any };
 export type Doc = { version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
 
-export type Text = { en: string; de: string };
 export type Field = {
   key: string;
-  label: Text;
+  label: string;
   type: "text" | "url" | "program" | "sound" | "hotkey" | "choice" | "list" | "number";
-  options?: { value: string; label: Text }[];
+  options?: { value: string; label: string }[];
   list?: string;
   also?: Record<string, string>;
 };
-export type Action = { id: string; group: string; name: Text; states: number; fields: Field[]; defaults: Record<string, any>; example: Record<string, any>; display: boolean };
+export type Action = { id: string; group: string; name: string; states: number; fields: Field[]; defaults: Record<string, any>; example: Record<string, any>; display: boolean; drawn?: { icon: string; title: string } };
 
 export const FOLDER = "com.ulanzi.ulanzideck.page.folder";
 export const BACK = "com.ulanzi.ulanzideck.page.back";
@@ -72,12 +71,12 @@ function newKey(doc: Doc, action: string, title: string, param: Record<string, a
   return { action, title, param: structuredClone(param), font: structuredClone(doc.font), icons: [] };
 }
 
-export function addKey(doc: Doc, page: string, slot: string, action: Action, lang: "en" | "de"): Doc {
-  return pasteKey(doc, page, slot, newKey(doc, action.id, action.name[lang], action.defaults));
+export function addKey(doc: Doc, page: string, slot: string, action: Action): Doc {
+  return pasteKey(doc, page, slot, newKey(doc, action.id, action.name, action.defaults));
 }
 
 /** A folder key and the page it opens, with a Back key on the first place. */
-export function addFolder(doc: Doc, page: string, slot: string, name: string, back = "Back"): { doc: Doc; page: string } {
+export function addFolder(doc: Doc, page: string, slot: string, name: string, back = "Zurück"): { doc: Doc; page: string } {
   const id = crypto.randomUUID();
   const next = edit(doc, (d) => {
     d.pages[id] = { name, keys: { "0_0": newKey(doc, BACK, back, {}) } };

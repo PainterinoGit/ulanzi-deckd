@@ -1,4 +1,4 @@
-// The document being edited: loaded from the service, saved after every change, one save at a time.
+// The document being edited: loaded from the service, written back only when the user saves.
 import { api } from "./api.svelte";
 import type { Doc } from "./doc";
 
@@ -6,14 +6,18 @@ export function createStore() {
   let source = $state<"own" | "ulanzi" | null | undefined>(undefined);
   // Raw: documents are never changed in place, only replaced.
   let doc = $state.raw<Doc | null>(null);
+  /** The document as the file has it: anything else is unsaved. */
+  let saved = $state.raw<Doc | null>(null);
   let page = $state("");
+  /** The file changed elsewhere and the new content was taken. */
   let conflict = $state(false);
+  /** The file changed elsewhere while there are unsaved changes: the user decides. */
+  let external = $state(false);
   let error = $state("");
   let saving = $state(false);
   let past = $state.raw<Doc[]>([]);
   let future = $state.raw<Doc[]>([]);
   let rev = "";
-  let dirty = false;
   let running: Promise<void> | null = null;
 
   function show(next: Doc | null) {
@@ -27,12 +31,12 @@ export function createStore() {
     error = v.error ?? "";
     past = [];
     future = [];
-    show(v.doc ?? null);
+    external = false;
+    saved = v.doc ?? null;
+    show(saved);
   }
 
-  async function load() {
-    take((await api("GET", "/api/editor/profile")).data);
-  }
+  const read = async () => (await api("GET", "/api/editor/profile")).data;
 
   /** The window waits for this before it ends. */
   function busy(on: boolean) {
@@ -40,23 +44,20 @@ export function createStore() {
     (window as any).__deckdBusy = on;
   }
 
-  async function writeAll() {
+  async function write() {
+    const sent = doc;
     busy(true);
     try {
-      while (dirty) {
-        dirty = false;
-        const r = await api("PUT", "/api/editor/profile", { rev, doc });
-        if (r.status === 200) {
-          rev = r.data.rev;
-          error = "";
-        } else if (r.status === 409) {
-          // Changed by hand or by a take-over: theirs stays, ours is gone, and we say so.
-          dirty = false;
-          conflict = true;
-          await load();
-        } else {
-          error = r.data.error || String(r.status);
-        }
+      const r = await api("PUT", "/api/editor/profile", { rev, doc: sent });
+      if (r.status === 200) {
+        rev = r.data.rev;
+        saved = sent;
+        error = "";
+        external = false;
+      } else if (r.status === 409) {
+        external = true;
+      } else {
+        error = r.data.error || String(r.status);
       }
     } catch (e: any) {
       error = e.message || String(e);
@@ -67,55 +68,70 @@ export function createStore() {
   }
 
   function save(): Promise<void> {
-    dirty = true;
-    return (running ??= writeAll());
+    if (running) return running;
+    if (!doc || doc === saved) return Promise.resolve();
+    return (running = write());
   }
 
   return {
     get source() { return source; },
     get doc() { return doc; },
     get page() { return page; },
+    get dirty() { return doc !== saved; },
     get conflict() { return conflict; },
+    get external() { return external; },
     get error() { return error; },
     get saving() { return saving; },
     get canUndo() { return past.length > 0; },
     get canRedo() { return future.length > 0; },
-    load,
-    /** Resolves once everything changed so far is saved (or refused). */
-    settled: () => running ?? Promise.resolve(),
+    async load() {
+      take(await read());
+    },
+    save,
+    /** Saves over what changed elsewhere: only after the user said so. */
+    async overwrite() {
+      rev = (await read()).rev ?? "";
+      await save();
+    },
+    /** Back to what the file has now. */
+    async discard() {
+      take(await read());
+      conflict = false;
+    },
     open(id: string) {
       if (doc?.pages[id]) page = id;
     },
-    change(next: Doc): Promise<void> {
-      if (!doc || next === doc) return Promise.resolve();
+    change(next: Doc) {
+      if (!doc || next === doc) return;
       past = [...past.slice(-99), doc];
       future = [];
       conflict = false;
       show(next);
-      return save();
     },
-    undo(): Promise<void> {
+    undo() {
       const back = past.at(-1);
-      if (!back || !doc) return Promise.resolve();
+      if (!back || !doc) return;
       past = past.slice(0, -1);
       future = [...future, doc];
       show(back);
-      return save();
     },
-    redo(): Promise<void> {
+    redo() {
       const again = future.at(-1);
-      if (!again || !doc) return Promise.resolve();
+      if (!again || !doc) return;
       future = future.slice(0, -1);
       past = [...past, doc];
       show(again);
-      return save();
     },
     /** The regular look for changes made elsewhere. */
     async check() {
       if (running) return;
       const seen = rev;
-      const v = (await api("GET", "/api/editor/profile")).data;
-      if (running || rev !== seen || (v.rev ?? "") === rev && (v.source ?? null) === source) return;
+      const v = await read();
+      if (running || rev !== seen || ((v.rev ?? "") === rev && (v.source ?? null) === source)) return;
+      if (doc !== saved) {
+        external = true;
+        return;
+      }
       const had = !!doc;
       take(v);
       if (had) conflict = true;

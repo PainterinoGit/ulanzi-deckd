@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api } from "../lib/api.svelte";
-  import { BACK, FOLDER, pageTree, updateKey, type Action, type Key } from "../lib/doc";
-  import { lang, t } from "../lib/i18n";
+  import { BACK, deleteKey, FOLDER, pageTree, updateKey, type Action, type Key } from "../lib/doc";
+  import { t } from "../lib/i18n";
+  import Icon from "../lib/Icon.svelte";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
   import Field from "./Field.svelte";
@@ -34,10 +35,7 @@
   let tried = $state("");
   async function test() {
     tried = "";
-    const asked = { page: store.page, slot: selected };
-    // What was just typed is what gets tried.
-    await store.settled();
-    const r = await api("POST", "/api/editor/press", asked);
+    const r = await api("POST", "/api/editor/press", { page: store.page, slot: selected });
     if (r.status !== 200) tried = t("problem", r.data.error || r.status);
   }
 
@@ -60,15 +58,16 @@
 </script>
 
 {#if key}
-  <section class="settings" aria-label={t("keyTitle", selected)}>
-    <h2>{t("keyTitle", selected)}</h2>
+  <section class="settings panel" aria-label={t("keyTitle", selected)}>
+    <div class="head">
+      <h2>{known ? known.name : key.action}</h2>
+      <button type="button" class="secondary icon" id="s-delete" aria-label={t("delete")} title="{t('delete')} (Entf)" onclick={() => store.change(deleteKey(store.doc!, store.page, selected))}><Icon name="trash" /></button>
+    </div>
     {#if known && known.id !== FOLDER && known.id !== BACK}
       <div class="field"><label for="s-action">{t("action")}</label>
         <select id="s-action" value={key.action} onchange={(e) => setAction(e.currentTarget.value)}>
-          {#each catalog.filter((a) => a.id !== FOLDER) as a}<option value={a.id}>{a.name[lang]}</option>{/each}
+          {#each catalog.filter((a) => a.id !== FOLDER) as a}<option value={a.id}>{a.name}</option>{/each}
         </select></div>
-    {:else}
-      <p><strong>{known ? known.name[lang] : key.action}</strong></p>
     {/if}
 
     {#if key.action === FOLDER}
@@ -76,7 +75,7 @@
         <select id="s-page" value={key.param?.ProfileUUID} onchange={(e) => { const to = e.currentTarget.value; change((k) => void (k.param = { ...k.param, ProfileUUID: to })); }}>
           {#each pageTree(store.doc!) as p}<option value={p.id}>{store.doc!.pages[p.id].name || p.id.slice(0, 8)}</option>{/each}
         </select></div>
-      <div class="row"><button type="button" class="secondary" id="open-folder" onclick={() => store.open(key.param.ProfileUUID)}>{t("openFolder")}</button></div>
+      <div class="row"><button type="button" class="secondary wide" id="open-folder" onclick={() => store.open(key.param.ProfileUUID)}>{t("openFolder")}</button></div>
     {:else if known}
       {#each known.fields as f (selected + store.page + key.action + f.key)}
         <Field field={f} param={key.param} at={here} onchange={(patch, where) => changeAt(where ?? here, (k) => void (k.param = { ...k.param, ...patch }))} />
@@ -87,28 +86,38 @@
     {/if}
 
     {#if testable}
-      <div class="row"><button type="button" class="secondary" id="s-test" onclick={test}>{t("testKey")}</button></div>
+      <div class="row"><button type="button" class="secondary wide" id="s-test" disabled={store.dirty} onclick={test}>{t("testKey")}</button></div>
+      {#if store.dirty}<p class="hint">{t("saveFirstTest")}</p>{/if}
       {#if tried}<p class="st bad" role="alert">{tried}</p>{/if}
     {/if}
 
-    <div class="field"><label for="s-title">{t("title2")}</label><input type="text" id="s-title" value={key.title} onchange={(e) => { const v = e.currentTarget.value; change((k) => void (k.title = v)); }} /></div>
-    <label class="switch"><input type="checkbox" id="s-show" role="switch" checked={look.ShowTitle !== false} onchange={(e) => font("ShowTitle", e.currentTarget.checked)} /> <span>{t("showTitle")}</span></label>
-    <div class="row three">
-      <label>{t("align")}<select id="s-align" value={look.Align ?? "bottom"} onchange={(e) => font("Align", e.currentTarget.value)}>
-        <option value="top">{t("alignTop")}</option><option value="middle">{t("alignMiddle")}</option><option value="bottom">{t("alignBottom")}</option></select></label>
-      <label>{t("size")}<input type="number" id="s-size" min="4" max="40" value={look.Size ?? 10} onchange={(e) => e.currentTarget.value && font("Size", Number(e.currentTarget.value))} /></label>
-      <label>{t("colour")}<input type="color" id="s-colour" value={colour} onchange={(e) => font("Color", parseInt(e.currentTarget.value.slice(1), 16))} /></label>
-    </div>
-
     <h3>{t("icon")}</h3>
-    {#each Array(states) as _, i}
-      <div class="iconslot" data-icon-state={i}>
-        <div class="preview">{#if icons[key.icons?.[i]]}<img src={icons[key.icons[i]]} alt="" />{/if}</div>
-        {#if states > 1}<span>{t("iconState", i + 1)}</span>{/if}
-        <button type="button" class="secondary choose" onclick={() => (picking = i)}>{t("choose")}</button>
-        {#if key.icons?.[i]}<button type="button" class="secondary drop" onclick={() => setIcon(`${here}/${i}`, "")}>{t("remove")}</button>{/if}
+    {#if known?.drawn}
+      <div class="iconslot"><div class="preview"><img src={known.drawn.icon} alt="" /></div><p class="hint">{t("drawnHint")}</p></div>
+    {:else}
+      {#each Array(states) as _, i}
+        <div class="iconslot" data-icon-state={i}>
+          <div class="preview">{#if icons[key.icons?.[i]]}<img src={icons[key.icons[i]]} alt="" />{/if}</div>
+          <div class="grow">
+            {#if states > 1}<span class="hint">{t("iconState", i + 1)}</span>{/if}
+            <div class="pair">
+              <button type="button" class="secondary choose" onclick={() => (picking = i)}>{t("choose")}</button>
+              {#if key.icons?.[i]}<button type="button" class="secondary drop icon" aria-label={t("remove")} title={t("remove")} onclick={() => setIcon(`${here}/${i}`, "")}><Icon name="trash" /></button>{/if}
+            </div>
+          </div>
+        </div>
+      {/each}
+      {#if picking !== null}{#key picking}<IconPicker at="{here}/{picking}" onpick={(ref, where) => setIcon(where, ref)} onclose={() => (picking = null)} />{/key}{/if}
+
+      <h3>{t("title2")}</h3>
+      <div class="field"><label class="sr-only" for="s-title">{t("title2")}</label><input type="text" id="s-title" value={key.title} onchange={(e) => { const v = e.currentTarget.value; change((k) => void (k.title = v)); }} /></div>
+      <label class="switch"><input type="checkbox" id="s-show" role="switch" checked={look.ShowTitle !== false} onchange={(e) => font("ShowTitle", e.currentTarget.checked)} /> <span>{t("showTitle")}</span></label>
+      <div class="three">
+        <label>{t("align")}<select id="s-align" value={look.Align ?? "bottom"} onchange={(e) => font("Align", e.currentTarget.value)}>
+          <option value="top">{t("alignTop")}</option><option value="middle">{t("alignMiddle")}</option><option value="bottom">{t("alignBottom")}</option></select></label>
+        <label>{t("size")}<input type="number" id="s-size" min="4" max="40" value={look.Size ?? 10} onchange={(e) => e.currentTarget.value && font("Size", Number(e.currentTarget.value))} /></label>
+        <label>{t("colour")}<input type="color" id="s-colour" value={colour} onchange={(e) => font("Color", parseInt(e.currentTarget.value.slice(1), 16))} /></label>
       </div>
-    {/each}
-    {#if picking !== null}{#key picking}<IconPicker at="{here}/{picking}" onpick={(ref, where) => setIcon(where, ref)} onclose={() => (picking = null)} />{/key}{/if}
+    {/if}
   </section>
 {/if}

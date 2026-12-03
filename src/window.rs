@@ -13,12 +13,25 @@ const DATA_LIMIT: u64 = 50 * 1024 * 1024;
 /// Resource ID of deckd's logo in the exe (see build.rs).
 const ICON: u16 = 1;
 
-/// A closing window waits this long at most for the page to finish saving.
+/// A closing window waits this long at most for the page to answer or to finish saving.
 const CLOSE_LIMIT: Duration = Duration::from_secs(3);
 
-/// `busy`: the page's last answer to `window.__deckdBusy === true`, None while there is none.
-fn may_exit(busy: Option<&str>, waited: Duration) -> bool {
-    waited >= CLOSE_LIMIT || busy.is_some_and(|b| b != "true")
+#[derive(Debug, PartialEq)]
+enum Close {
+    Exit,
+    /// Ask the page again shortly.
+    Again,
+    /// The page is asking the user about unsaved changes.
+    Stay,
+}
+
+/// `answer`: what `window.__deckdClose()` last said (as JSON), None while there is nothing.
+fn after_answer(answer: Option<&str>, waited: Duration) -> Close {
+    match answer {
+        Some("\"ask\"") => Close::Stay,
+        Some("\"wait\"") | None if waited < CLOSE_LIMIT => Close::Again,
+        _ => Close::Exit,
+    }
 }
 
 /// WebView2 failure kinds after which the window can only show a dead page: the browser (0) or the
@@ -33,8 +46,10 @@ pub enum Line {
     /// To the front, on this view if one is named.
     Show(Option<&'static str>),
     Close,
-    /// Not an order: the page's answer to "are you still saving?".
-    Busy(String),
+    /// Not an order: the page's answer to "may the window close?".
+    Answer(String),
+    /// Not an order: the page says the user is done with it.
+    Leave,
 }
 
 /// One order from the service; None = stdin ended, so the service is gone.
@@ -143,6 +158,7 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
         .with_taskbar_icon(icon(256))
         .build(&events)?;
     let mut context = WebContext::new(Some(data));
+    let from_page = events.create_proxy();
     let (inside, popup) = (origin.clone(), origin);
     let route = |url: &str, origin: &str| {
         let nav = navigation(url, origin);
@@ -153,6 +169,11 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     };
     let view = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(&url)
+        .with_ipc_handler(move |message| {
+            if message.body() == "close" {
+                let _ = from_page.send_event(Line::Leave);
+            }
+        })
         // InPrivate: neither the page's token nor a growing cache stays on disk.
         .with_incognito(true)
         .with_navigation_handler(move |u| route(&u, &inside))
@@ -184,52 +205,64 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     std::io::stdout().flush()?;
 
     let mut close_at: Option<Instant> = None;
+    // Since when the page is being asked, and what it said last.
     let mut closing: Option<Instant> = None;
-    let mut busy: Option<String> = None;
+    let mut answer: Option<String> = None;
     let answers = ask;
     events.run(move |event, _, flow| {
         const LOOK: Duration = Duration::from_millis(100);
-        // Leaving a text field saves it; the window is gone for the user at once and ends when the save is.
-        let begin = |closing: &mut Option<Instant>| {
-            if closing.is_none() {
-                *closing = Some(Instant::now());
-                window.set_visible(false);
-                let _ = view.evaluate_script("document.activeElement?.blur()");
-            }
-        };
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => begin(&mut closing),
-            Event::UserEvent(Line::Show(to)) if closing.is_none() => {
+            // Leaving a text field first, so what was typed counts; then the page is asked until it knows.
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                if closing.is_none() {
+                    (closing, answer) = (Some(Instant::now()), None);
+                    let _ = view.evaluate_script("document.activeElement?.blur()");
+                }
+            }
+            Event::UserEvent(Line::Show(to)) => {
                 if let Some(to) = to {
                     let _ = view.evaluate_script(&format!("document.activeElement?.blur(); location.hash='{to}'"));
                 }
                 window.set_minimized(false);
                 window.set_focus();
             }
+            // The service is done with the window (after "Done", or it quits): no question can be answered then.
             Event::UserEvent(Line::Close) => {
                 close_at.get_or_insert_with(|| Instant::now() + CLOSE_DELAY);
             }
-            Event::UserEvent(Line::Busy(answer)) => busy = Some(answer),
+            Event::UserEvent(Line::Leave) => {
+                *flow = ControlFlow::Exit;
+                return;
+            }
+            Event::UserEvent(Line::Answer(a)) => answer = Some(a),
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                if close_at.is_some_and(|at| at <= Instant::now()) {
+                    *flow = ControlFlow::Exit;
+                    return;
+                }
                 if let Some(since) = closing {
-                    if may_exit(busy.as_deref(), since.elapsed()) {
-                        *flow = ControlFlow::Exit;
-                        return;
+                    match after_answer(answer.as_deref(), since.elapsed()) {
+                        Close::Exit => {
+                            *flow = ControlFlow::Exit;
+                            return;
+                        }
+                        Close::Stay => closing = None,
+                        Close::Again => {
+                            answer = None;
+                            let answers = answers.clone();
+                            let _ = view.evaluate_script_with_callback("window.__deckdClose ? window.__deckdClose() : 'close'", move |a| {
+                                let _ = answers.send_event(Line::Answer(a));
+                            });
+                        }
                     }
-                    let answers = answers.clone();
-                    let _ = view.evaluate_script_with_callback("window.__deckdBusy === true", move |a| {
-                        let _ = answers.send_event(Line::Busy(a));
-                    });
-                } else if close_at.is_some_and(|at| at <= Instant::now()) {
-                    begin(&mut closing);
                 }
             }
             _ => {}
         }
-        *flow = match (closing, close_at) {
-            (Some(_), _) => ControlFlow::WaitUntil(Instant::now() + LOOK),
-            (None, Some(at)) => ControlFlow::WaitUntil(at),
-            (None, None) => ControlFlow::Wait,
+        let next = closing.map(|_| Instant::now() + LOOK);
+        *flow = match next.into_iter().chain(close_at).min() {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
         };
     })
 }
@@ -280,13 +313,16 @@ mod tests {
     }
 
     #[test]
-    fn closing_waits_for_a_running_save_but_not_for_ever() {
+    fn closing_follows_the_pages_answer() {
         let s = Duration::from_millis;
-        assert!(may_exit(Some("false"), s(0)), "nothing to save");
-        assert!(may_exit(Some("null"), s(0)), "a page without an editor");
-        assert!(!may_exit(Some("true"), s(100)), "still saving");
-        assert!(!may_exit(None, s(100)), "no answer yet");
-        assert!(may_exit(Some("true"), CLOSE_LIMIT) && may_exit(None, CLOSE_LIMIT), "never stuck");
+        // evaluate_script answers in JSON.
+        assert_eq!(after_answer(Some("\"close\""), s(0)), Close::Exit, "nothing unsaved");
+        assert_eq!(after_answer(Some("\"ask\""), s(0)), Close::Stay, "the page asks the user");
+        assert_eq!(after_answer(Some("\"wait\""), s(100)), Close::Again, "a save is on its way");
+        assert_eq!(after_answer(None, s(100)), Close::Again, "no answer yet");
+        assert_eq!(after_answer(Some("null"), s(0)), Close::Exit, "a page without an editor");
+        assert_eq!(after_answer(None, CLOSE_LIMIT), Close::Exit, "a dead page never keeps the window");
+        assert_eq!(after_answer(Some("\"wait\""), CLOSE_LIMIT), Close::Exit);
     }
 
     #[test]

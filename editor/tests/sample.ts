@@ -17,7 +17,7 @@ export function sample(): Doc {
 }
 
 export const action = (id: string, defaults: Record<string, unknown>, states: number, fields: any[] = []): Action =>
-  ({ id, group: "system", name: { en: "Name en", de: "Name de" }, states, fields, defaults, example: defaults, display: false });
+  ({ id, group: "system", name: "Name", states, fields, defaults, example: defaults, display: false });
 
 /** A fake profile file behind the service routes. */
 export function profileFile(doc: Doc = sample()) {
