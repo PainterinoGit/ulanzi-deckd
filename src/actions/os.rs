@@ -124,7 +124,8 @@ impl Os for WinOs {
         let dir_ptr = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
         let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), dir_ptr, SW_SHOWNORMAL) };
         // ShellExecute returns a value > 32 on success.
-        anyhow::ensure!(r as isize > 32, "ShellExecute {target:?} failed: {}", r as isize);
+        // Not the target: an address may carry a token, and the log goes into bug reports.
+        anyhow::ensure!(r as isize > 32, "ShellExecute failed: {}", r as isize);
         Ok(())
     }
 
