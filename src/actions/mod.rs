@@ -69,7 +69,7 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
             let page = p("ProfileUUID");
             if !has_page(page) {
                 // An empty page has no Back key: the user would be stuck until deckd restarts.
-                tracing::warn!("folder {:?} points to missing page {page:?}", key.title);
+                tracing::warn!("a folder key points to missing page {page:?}");
                 return Outcome::Ignored;
             }
             nav.open(page);
@@ -108,7 +108,7 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
                     uuid => json!({"inputUuid": uuid}),
                 }),
                 other => {
-                    tracing::info!("no handler for OBS {other} ({})", key.title);
+                    tracing::info!("no handler for OBS {other}");
                     return Outcome::Ignored;
                 }
             };
@@ -120,19 +120,19 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
                 Ok(())
             }
             None => {
-                tracing::info!("Discord {} ({}): nothing to do with these settings", &a[DISCORD.len()..], key.title);
+                tracing::info!("Discord {}: nothing to do with these settings", &a[DISCORD.len()..]);
                 return Outcome::Ignored;
             }
         },
         other => {
-            tracing::info!("no handler for {other} ({})", key.title);
+            tracing::info!("no handler for {other}");
             return Outcome::Ignored;
         }
     };
     match result {
         Ok(()) => Outcome::Done,
         Err(e) => {
-            tracing::warn!("{} ({}): {e:#}", key.action, key.title);
+            tracing::warn!("{}: {e:#}", key.action);
             Outcome::Ignored
         }
     }
@@ -142,6 +142,34 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+
+    #[test]
+    fn log_has_no_key_titles() {
+        #[derive(Clone, Default)]
+        struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let b2 = buf.clone();
+        let sub = tracing_subscriber::fmt().with_writer(move || b2.clone()).with_ansi(false).finish();
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        tracing::subscriber::with_default(sub, || {
+            for action in ["com.ulanzi.ulanzideck.page.folder", "com.ulanzi.ulanzideck.obsstudio.nothing", "com.ulanzi.ulanzideck.system.hotkey", "x.unknown"] {
+                let key = KeyDef { action: action.into(), param: serde_json::json!({}), title: "SecretTitle".into(), font: serde_json::json!({}), icons: vec![] };
+                press(&key, &mut Navigator::new("a".into()), &mut FakeOs::default(), &|_| false);
+            }
+        });
+        let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("x.unknown"), "{log}");
+        assert!(!log.contains("SecretTitle"), "key titles are user text: {log}");
+    }
 
     #[derive(Default)]
     struct FakeOs {

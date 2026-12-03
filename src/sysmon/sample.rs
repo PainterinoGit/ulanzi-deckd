@@ -73,6 +73,17 @@ fn net_bytes() -> Option<(u64, u64)> {
     Some((rx, tx))
 }
 
+/// NVIDIA's library by its full path: by name alone, a planted nvml.dll beside deckd.exe would be loaded.
+fn load_nvml() -> Option<nvml_wrapper::Nvml> {
+    let mut dir = [0u16; 260];
+    let len = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(dir.as_mut_ptr(), dir.len() as u32) } as usize;
+    if len == 0 || len >= dir.len() {
+        return None;
+    }
+    let path = std::path::PathBuf::from(String::from_utf16_lossy(&dir[..len])).join("nvml.dll");
+    nvml_wrapper::Nvml::builder().lib_path(path.as_os_str()).init().ok()
+}
+
 #[derive(Default)]
 pub struct Sampler {
     cpu: Option<(u64, u64)>,
@@ -93,7 +104,7 @@ impl Sampler {
             (m.netdown, m.netup) = (rate(self.rx, (rx, now)), rate(self.tx, (tx, now)));
             (self.rx, self.tx) = (Some((rx, now)), Some((tx, now)));
         }
-        let nvml = self.nvml.get_or_insert_with(|| nvml_wrapper::Nvml::init().ok());
+        let nvml = self.nvml.get_or_insert_with(load_nvml);
         if let Some(dev) = nvml.as_ref().and_then(|n| n.device_by_index(0).ok()) {
             m.gpu = dev.utilization_rates().ok().map(|u| u.gpu as f64);
             m.gputemp = dev.temperature(nvml_wrapper::enum_wrappers::device::TemperatureSensor::Gpu).ok().map(|t| t as f64);
@@ -108,6 +119,12 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "needs an NVIDIA GPU: cargo test nvml_loads -- --ignored"]
+    fn nvml_loads_from_system32() {
+        assert!(load_nvml().is_some());
+    }
     use std::time::Duration;
 
     #[test]

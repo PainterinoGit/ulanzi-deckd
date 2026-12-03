@@ -122,6 +122,8 @@ pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box
                 Err(code) => Response::from_string(r#"{"error":"forbidden"}"#).with_status_code(code),
                 Ok(()) if path == "/" && method == "GET" => Response::from_string(page)
                     .with_header(h("Content-Type", "text/html; charset=utf-8"))
+                    // The page is one file: nothing from elsewhere, nothing to elsewhere, never inside another page.
+                    .with_header(h("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"))
                     .with_header(h("Set-Cookie", &format!("deckd={token}; HttpOnly; SameSite=Strict; Path=/"))),
                 Ok(()) if path.starts_with("/api/") => {
                     let mut req = req;
@@ -241,6 +243,7 @@ mod tests {
         assert!(page.starts_with("HTTP/1.1 200") && page.contains("hello"), "{page}");
         assert!(page.to_lowercase().contains("set-cookie: deckd="), "{page}");
         assert!(page.to_lowercase().contains("httponly"));
+        assert!(page.contains("default-src 'none'") && page.contains("frame-ancestors 'none'") && page.contains("connect-src 'self'"), "{page}");
         let denied = http(port, &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
         assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
         let api_ok = http(port, &format!("GET /api/status?x=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Deckd-Token: {token}\r\nConnection: close\r\n\r\n"));
