@@ -130,6 +130,20 @@ describe("online icons", () => {
     expect(all("[data-online-icon]")).toHaveLength(40);
   });
 
+  it("does not ask for failed previews again until the source is chosen again", async () => {
+    const { s } = setup({ "POST /api/editor/online-data": {} });
+    await open();
+    await choose("online:lucide");
+    for (const text of ["s", "st", "sta"]) await search(text);
+    await fireEvent.change($("#icon-fg"), { target: { value: "#00ff00" } });
+    await settle();
+    expect(s.posts("/api/editor/online-data")).toHaveLength(1);
+    expect($(".offline").textContent).toContain("Vorschau");
+    await choose("all");
+    await choose("online:lucide");
+    expect(s.posts("/api/editor/online-data").length).toBeGreaterThan(1);
+  });
+
   it("puts a late pick on the key it was picked for", async () => {
     let answer!: (v: unknown) => void;
     const { p } = setup({ "POST /api/editor/online-icon": () => new Promise((r) => (answer = r)) });

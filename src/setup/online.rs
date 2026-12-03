@@ -617,17 +617,19 @@ mod tests {
                 colour(svg, "#ffffff", "#000000").unwrap();
             }
         }
-        o.start("lucide").unwrap();
-        for _ in 0..1200 {
-            let s = o.state()[0].clone();
-            if s["running"] == false {
-                assert_eq!(s["installed"], true, "{s}");
-                println!("{s}");
-                return;
+        for (i, s) in SETS.iter().enumerate() {
+            o.start(s.id).unwrap();
+            let mut state = o.state()[i].clone();
+            for _ in 0..6000 {
+                if state["running"] == false {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                state = o.state()[i].clone();
             }
-            std::thread::sleep(Duration::from_millis(100));
+            println!("{state}");
+            assert_eq!(state["installed"], true, "{state}");
         }
-        panic!("download too slow");
     }
 
     #[test]

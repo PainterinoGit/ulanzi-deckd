@@ -82,11 +82,14 @@
     }
   }
   async function fetchOnline(set: string, ids: string[], colours: { fg: string; bg: string }, stale: () => boolean) {
-    for (let i = 0; i < ids.length && !stale(); i += 8) {
+    for (let i = 0; i < ids.length && !stale() && !offline[set]; i += 8) {
       const r = await api("POST", "/api/editor/online-data", { set, ids: ids.slice(i, i + 8), ...colours });
       const got = r.status === 200 ? Object.entries(r.data) : [];
-      // Nothing at all: offline. One timeout is enough.
-      if (!got.length) return;
+      // Nothing at all: offline. One timeout is enough, until the source is chosen again.
+      if (!got.length) {
+        offline[set] = r.data.error || t("noPreviews");
+        return;
+      }
       for (const [id, url] of got) pictures[`${set}/${id}|${colours.fg}|${colours.bg}`] = url as string;
     }
   }
