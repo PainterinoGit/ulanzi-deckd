@@ -5,7 +5,13 @@ use windows_sys::Win32::Foundation::HANDLE;
 pub struct OverlappedFile {
     handle: HANDLE,
     event: HANDLE,
+    /// How long a write may take before it counts as failed.
+    write_timeout_ms: u32,
 }
+
+const WRITE_TIMEOUT_MS: u32 = 5000;
+/// How long Windows gets to confirm that it gave up an operation.
+const CANCEL_WAIT_MS: u32 = 2000;
 
 // The handle and event are only used through &mut self; sending them to another thread is fine.
 unsafe impl Send for OverlappedFile {}
@@ -32,7 +38,7 @@ impl OverlappedFile {
             anyhow::bail!("open {path} failed: {}", std::io::Error::last_os_error());
         }
         match new_event() {
-            Ok(event) => Ok(OverlappedFile { handle, event }),
+            Ok(event) => Ok(OverlappedFile { handle, event, write_timeout_ms: WRITE_TIMEOUT_MS }),
             Err(e) => {
                 unsafe { CloseHandle(handle) };
                 Err(e)
@@ -48,7 +54,7 @@ impl OverlappedFile {
         let ok = unsafe { DuplicateHandle(GetCurrentProcess(), self.handle, GetCurrentProcess(), &mut handle, 0, 0, DUPLICATE_SAME_ACCESS) };
         anyhow::ensure!(ok != 0, "DuplicateHandle failed: {}", std::io::Error::last_os_error());
         match new_event() {
-            Ok(event) => Ok(OverlappedFile { handle, event }),
+            Ok(event) => Ok(OverlappedFile { handle, event, write_timeout_ms: WRITE_TIMEOUT_MS }),
             Err(e) => {
                 unsafe { CloseHandle(handle) };
                 Err(e)
@@ -60,27 +66,37 @@ impl OverlappedFile {
         self.handle
     }
 
-    /// Starts `op` overlapped and waits up to `timeout_ms` (u32::MAX = forever); Ok(0) on timeout.
-    fn io(&mut self, timeout_ms: u32, op: impl FnOnce(HANDLE, *mut windows_sys::Win32::System::IO::OVERLAPPED) -> i32) -> anyhow::Result<usize> {
+    /// Starts `op` overlapped on a buffer and waits up to `timeout_ms` (u32::MAX = forever); Ok(0) on timeout.
+    /// Never waits longer than that: when Windows cannot even cancel (a device that stopped answering), the
+    /// buffer and the operation's record are given up for good and an error is returned.
+    fn io(&mut self, timeout_ms: u32, buf: &mut Vec<u8>,
+          op: impl FnOnce(HANDLE, &mut [u8], *mut windows_sys::Win32::System::IO::OVERLAPPED) -> i32) -> anyhow::Result<usize> {
         use windows_sys::Win32::Foundation::*;
         use windows_sys::Win32::System::IO::*;
         use windows_sys::Win32::System::Threading::{ResetEvent, WaitForSingleObject};
-        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+        // On the heap: Windows may keep writing to both after this call returned (see the end).
+        let mut ov: Box<OVERLAPPED> = Box::new(unsafe { std::mem::zeroed() });
         ov.hEvent = self.event;
         unsafe { ResetEvent(self.event) };
-        if op(self.handle, &mut ov) == 0 {
+        if op(self.handle, buf, &mut *ov) == 0 {
             let err = unsafe { GetLastError() };
             if err != ERROR_IO_PENDING {
                 anyhow::bail!("I/O failed: {}", std::io::Error::from_raw_os_error(err as i32));
             }
             if unsafe { WaitForSingleObject(self.event, timeout_ms) } == WAIT_TIMEOUT {
                 // Data arriving during the cancel still completes and is returned below.
-                unsafe { CancelIoEx(self.handle, &ov) };
+                unsafe { CancelIoEx(self.handle, &*ov) };
+                if unsafe { WaitForSingleObject(self.event, CANCEL_WAIT_MS) } == WAIT_TIMEOUT {
+                    std::mem::forget(std::mem::take(buf));
+                    std::mem::forget(ov);
+                    // The event stays signalled by that operation one day: this handle gets a fresh one.
+                    self.event = new_event()?;
+                    anyhow::bail!("I/O timed out and could not be cancelled (device not answering)");
+                }
             }
         }
         let mut n = 0u32;
-        // Waits for the cancel to finish too: `ov` and the buffer must outlive the operation.
-        if unsafe { GetOverlappedResult(self.handle, &ov, &mut n, 1) } == 0 {
+        if unsafe { GetOverlappedResult(self.handle, &*ov, &mut n, 1) } == 0 {
             match unsafe { GetLastError() } {
                 ERROR_OPERATION_ABORTED => return Ok(0),
                 ERROR_MORE_DATA => {} // message-mode pipe: the rest comes with the next read
@@ -90,13 +106,13 @@ impl OverlappedFile {
         Ok(n as usize)
     }
 
-    pub fn write_all(&mut self, buf: &[u8]) -> anyhow::Result<()> {
+    pub fn write_all(&mut self, data: &[u8]) -> anyhow::Result<()> {
         use windows_sys::Win32::Storage::FileSystem::WriteFile;
         let mut done = 0;
-        while done < buf.len() {
-            let rest = &buf[done..];
-            let n = self.io(u32::MAX, |h, ov| unsafe { WriteFile(h, rest.as_ptr(), rest.len() as u32, std::ptr::null_mut(), ov) })?;
-            anyhow::ensure!(n > 0, "write returned 0 bytes");
+        while done < data.len() {
+            let mut rest = data[done..].to_vec();
+            let n = self.io(self.write_timeout_ms, &mut rest, |h, b, ov| unsafe { WriteFile(h, b.as_ptr(), b.len() as u32, std::ptr::null_mut(), ov) })?;
+            anyhow::ensure!(n > 0, "write timed out: nothing is taking the data");
             done += n;
         }
         Ok(())
@@ -104,8 +120,10 @@ impl OverlappedFile {
 
     pub fn read_timeout(&mut self, buf: &mut [u8], timeout_ms: u32) -> anyhow::Result<usize> {
         use windows_sys::Win32::Storage::FileSystem::ReadFile;
-        let (ptr, len) = (buf.as_mut_ptr(), buf.len() as u32);
-        self.io(timeout_ms, |h, ov| unsafe { ReadFile(h, ptr, len, std::ptr::null_mut(), ov) })
+        let mut own = vec![0u8; buf.len()];
+        let n = self.io(timeout_ms, &mut own, |h, b, ov| unsafe { ReadFile(h, b.as_mut_ptr(), b.len() as u32, std::ptr::null_mut(), ov) })?;
+        buf[..n].copy_from_slice(&own[..n]);
+        Ok(n)
     }
 }
 
@@ -138,6 +156,28 @@ impl Drop for OverlappedFile {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    /// A deck that stops taking data (seen after the PC dozed off) must not hold the deck loop for ever.
+    #[test]
+    fn write_gives_up_when_nothing_is_taken() {
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+        use windows_sys::Win32::System::Pipes::*;
+        let name = format!(r"\\.\pipe\deckd-test-full-{}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // A server that never reads: its buffer fills and the write cannot finish.
+        let server = unsafe { CreateNamedPipeW(wide.as_ptr(), PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE, 1, 16, 16, 0, std::ptr::null()) };
+        assert_ne!(server, windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE);
+        let mut w = OverlappedFile::open(&name).unwrap();
+        w.write_timeout_ms = 300;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = w.write_all(&[7u8; 1 << 20]);
+            tx.send(r.map_err(|e| e.to_string())).unwrap();
+        });
+        let r = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the write never came back");
+        assert!(r.unwrap_err().contains("timed out"));
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(server) };
+    }
 
     /// The bug this module fixes: a reader blocked on the pipe must not block a writer on the same pipe.
     #[test]
