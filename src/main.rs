@@ -145,7 +145,11 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
         }
         // The question and the copying must not pause the keys.
         TakeOverProfile => {
-            std::thread::spawn(|| {
+            static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            // A second click while the question is open must not take over twice.
+            let Some(claim) = tray::claim(&BUSY) else { return Ok(()) };
+            std::thread::spawn(move || {
+                let _claim = claim;
                 if let Err(e) = take_over_from_tray() {
                     tracing::warn!("take over profile: {e:#}");
                     tray::notify("deckd", &format!("Take over failed: {e:#}"));
@@ -480,7 +484,12 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
                 }
                 Ok((_, _, Some(e))) | Err(e) => {
                     tracing::warn!("profile not loaded, keeping the old one: {e:#}");
-                    Some(e.root_cause().to_string())
+                    let (why, gone) = profile::explain(&dir, &e);
+                    if gone {
+                        // Nothing on disk backs the keys any more: neither tray nor page may say otherwise.
+                        status.lock().expect("status lock").profile_source = None;
+                    }
+                    Some(why)
                 }
             });
             if let Some(e) = broken.look(seen) {

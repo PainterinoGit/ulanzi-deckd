@@ -260,7 +260,7 @@ const T = {
     ulanzi: "Ulanzi Studio", ulanziHelp: "Install Ulanzi Studio, set up your keys there, then quit it (also from the tray).",
     profileOk: "Profile “{0}” found ({1} pages).", profileNone: "No Ulanzi Studio profile found yet.",
     ulanziRunning: "Ulanzi Studio is running – deckd waits until it is closed.", quitUlanzi: "Quit Ulanzi Studio",
-    ownOk: "Using deckd's own profile “{0}” ({1} pages).", ownBroken: "profile.json has an error – see the log (tray icon → Open log).",
+    ownOk: "Using deckd's own profile “{0}” ({1} pages).", ownBroken: "profile.json has an error – see the log (tray icon → Open log).", profileGone: "The profile file is gone. The deck keeps “{0}” until deckd restarts.",
     importGo: "Take over profile", importAgain: "Take over again …",
     importHint: "Copies the active Ulanzi profile with its icons into deckd. After that deckd no longer needs Ulanzi Studio for your keys.",
     importAgainHint: "Later changes made in Ulanzi Studio only arrive when you take the profile over again.",
@@ -290,7 +290,7 @@ const T = {
     ulanzi: "Ulanzi Studio", ulanziHelp: "Ulanzi Studio installieren, Tasten dort einrichten, dann beenden (auch im Infobereich).",
     profileOk: "Profil „{0}“ gefunden ({1} Seiten).", profileNone: "Noch kein Ulanzi-Studio-Profil gefunden.",
     ulanziRunning: "Ulanzi Studio läuft – deckd wartet, bis es beendet ist.", quitUlanzi: "Ulanzi Studio beenden",
-    ownOk: "deckd nutzt sein eigenes Profil „{0}“ ({1} Seiten).", ownBroken: "profile.json enthält einen Fehler – siehe Log (Symbol im Infobereich → Open log).",
+    ownOk: "deckd nutzt sein eigenes Profil „{0}“ ({1} Seiten).", ownBroken: "profile.json enthält einen Fehler – siehe Log (Symbol im Infobereich → Open log).", profileGone: "Die Profildatei fehlt. Das Deck behält „{0}“, bis deckd neu startet.",
     importGo: "Profil übernehmen", importAgain: "Erneut übernehmen …",
     importHint: "Kopiert das aktive Ulanzi-Profil samt Icons zu deckd. Danach braucht deckd für deine Tasten kein Ulanzi Studio mehr.",
     importAgainHint: "Spätere Änderungen in Ulanzi Studio kommen erst an, wenn du das Profil erneut übernimmst.",
@@ -390,6 +390,7 @@ async function refresh() {
   ownProfile = st.profile_source === "own";
   if (st.ulanzi_running) show($("ulanzi-st"), "wait", t("ulanziRunning"));
   else if (ownProfile && !st.profile) show($("ulanzi-st"), "bad", t("ownBroken"));
+  else if (st.profile && !st.profile_source) show($("ulanzi-st"), "bad", t("profileGone", st.profile));
   else if (hasProfile) show($("ulanzi-st"), "ok", t(ownProfile ? "ownOk" : "profileOk", st.profile || "", st.pages));
   else show($("ulanzi-st"), "bad", t("profileNone"));
   $("import").hidden = !st.profile_source;
@@ -397,7 +398,8 @@ async function refresh() {
   $("import-hint").textContent = t(ownProfile ? "importAgainHint" : "importHint");
   $("quit-ulanzi").hidden = !st.ulanzi_running;
   $("ulanzi-help").hidden = hasProfile;
-  setStep("s-ulanzi", st.ulanzi_running ? "wait" : hasProfile && !(ownProfile && !st.profile) ? "ok" : "bad");
+  const backed = hasProfile && !(ownProfile && !st.profile) && !(st.profile && !st.profile_source);
+  setStep("s-ulanzi", st.ulanzi_running ? "wait" : backed ? "ok" : "bad");
 
   if (st.ulanzi_running) { show($("deck-st"), "wait", t("deckWait")); setStep("s-deck", "wait"); }
   else { part($("deck-st"), st.deck, t("deckOk") + (st.firmware ? " Firmware " + st.firmware : ""), t("deckOff")); setStep("s-deck", stateOf(st.deck)); }

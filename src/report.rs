@@ -1,5 +1,5 @@
 //! "Create bug report …": one zip with logs, status, a profile summary and deckd.toml, personal data replaced.
-use crate::profile::Profile;
+use crate::profile::{Profile, Source};
 use crate::status::{Part, Status};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -122,7 +122,16 @@ pub fn status_text(s: &Status) -> String {
         s.firmware.as_deref().unwrap_or("unknown"),
         s.ulanzi_running,
         // The profile name is the user's own text: only whether there is one.
-        if s.profile.is_some() { format!("yes, {} pages, source {:?}", s.pages, s.profile_source) } else { "none".into() },
+        if s.profile.is_some() {
+            let from = match s.profile_source {
+                Some(Source::Own) => "deckd's own",
+                Some(Source::Ulanzi) => "from Ulanzi Studio",
+                None => "file gone",
+            };
+            format!("yes, {} pages, {from}", s.pages)
+        } else {
+            "none".into()
+        },
         part(&s.obs),
         part(&s.discord),
         part(&s.twitch),
@@ -292,6 +301,16 @@ mod tests {
         let t = r"C:\users\jane\AppData\Local\deckd\deckd.log on DESKTOP-ab12 by jane";
         assert_eq!(redact(t, &fake()), r"<localappdata>\deckd\deckd.log on <pc> by <user>");
         assert_eq!(redact(r"C:\Users\Jane\Desktop\x.zip", &fake()), r"<home>\Desktop\x.zip");
+    }
+
+    #[test]
+    fn status_names_the_profile_source_in_words() {
+        let mut s = crate::status::Status { profile: Some("P".into()), pages: 3, profile_source: Some(crate::profile::Source::Own), ..Default::default() };
+        assert!(status_text(&s).contains("profile: yes, 3 pages, deckd's own\n"), "{}", status_text(&s));
+        s.profile_source = Some(crate::profile::Source::Ulanzi);
+        assert!(status_text(&s).contains("profile: yes, 3 pages, from Ulanzi Studio\n"), "{}", status_text(&s));
+        s.profile_source = None;
+        assert!(status_text(&s).contains("profile: yes, 3 pages, file gone\n"), "{}", status_text(&s));
     }
 
     #[test]

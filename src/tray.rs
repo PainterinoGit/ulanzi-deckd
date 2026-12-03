@@ -258,6 +258,19 @@ pub fn hwnd() -> HWND {
     HWND_TRAY.load(Ordering::SeqCst)
 }
 
+/// Held while something runs that must not run twice; released on drop.
+pub struct Claim(&'static std::sync::atomic::AtomicBool);
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+pub fn claim(busy: &'static std::sync::atomic::AtomicBool) -> Option<Claim> {
+    (!busy.swap(true, Ordering::SeqCst)).then(|| Claim(busy))
+}
+
 /// Yes/No question; blocks the calling thread, so not for the deck loop.
 pub fn ask(title: &str, text: &str) -> bool {
     let (title, text) = (wide(title), wide(text));
@@ -309,6 +322,15 @@ mod tests {
         let m = menu_items(&Status::default(), false, false);
         let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::ToggleDetailedLog)).unwrap();
         assert_eq!(m[i + 1], (Some(TrayCmd::BugReport), "Create bug report …".to_string(), false));
+    }
+
+    #[test]
+    fn only_one_claim_at_a_time() {
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let first = claim(&BUSY).expect("free");
+        assert!(claim(&BUSY).is_none(), "second click while the question is open");
+        drop(first);
+        assert!(claim(&BUSY).is_some());
     }
 
     #[test]

@@ -30,6 +30,16 @@ pub fn load_current(deckd_dir: &Path, ulanzi_root: &Path) -> anyhow::Result<(Pro
     }
 }
 
+/// Why a changed profile did not load, and whether `profile.json` itself is gone.
+pub fn explain(deckd_dir: &Path, error: &anyhow::Error) -> (String, bool) {
+    if own_file(deckd_dir).is_file() {
+        (error.root_cause().to_string(), false)
+    } else {
+        // The error would only name a missing Ulanzi file, which is not what the user did.
+        ("profile.json is gone and there is no Ulanzi Studio profile".into(), true)
+    }
+}
+
 /// Tray notice for a profile that did not load; `running`: the deck still shows an earlier one.
 pub fn error_notice(error: &str, running: bool) -> String {
     if running {
@@ -169,6 +179,20 @@ mod tests {
         assert_eq!(b.look(Some(Some("worse".into()))), Some("worse".into()), "second error in a row");
         assert_eq!(b.look(Some(Some("next".into()))), None, "after a notice the next save may be halfway again");
         assert_eq!(b.look(None), Some("next".into()));
+    }
+
+    #[test]
+    fn deleted_own_file_without_ulanzi_is_explained() {
+        let d = temp("gone");
+        let err = load_current(&d, &d.join("no-ulanzi")).unwrap_err();
+        let (why, gone) = explain(&d, &err);
+        assert!(gone && why.contains("profile.json is gone") && !why.contains("no-ulanzi"), "{why}");
+        std::fs::create_dir_all(own_file(&d).parent().unwrap()).unwrap();
+        std::fs::write(own_file(&d), "{ broken").unwrap();
+        let err = load_current(&d, &d.join("no-ulanzi")).unwrap_err();
+        let (why, gone) = explain(&d, &err);
+        assert!(!gone && why.contains("line"), "{why}");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

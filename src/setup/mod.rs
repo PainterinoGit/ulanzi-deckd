@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn page_has_import() {
-        for s in ["/api/profile/import", "Take over profile", "Profil übernehmen", "profile_source"] {
+        for s in ["/api/profile/import", "Take over profile", "Profil übernehmen", "profile_source", "profileGone"] {
             assert!(PAGE.contains(s), "missing {s}");
         }
         assert!(!PAGE.contains("confirm("), "no blocking browser dialog");

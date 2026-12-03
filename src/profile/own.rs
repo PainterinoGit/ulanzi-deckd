@@ -108,6 +108,7 @@ pub fn import(ulanzi_root: &Path, deckd_dir: &Path) -> anyhow::Result<ImportRepo
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let profile = super::ulanzi::load_active(ulanzi_root)?;
     std::fs::create_dir_all(deckd_dir)?;
+    remove_leftovers(deckd_dir, LEFTOVER_AGE);
     let tmp = deckd_dir.join(format!("{DIR}.tmp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let done = build(&tmp, profile).and_then(|mut report| {
@@ -124,6 +125,24 @@ pub fn import(ulanzi_root: &Path, deckd_dir: &Path) -> anyhow::Result<ImportRepo
         tracing::warn!("profile taken over without some icons: {}", report.missing_ids.join(", "));
     }
     Ok(report)
+}
+
+/// A temp folder this old belongs to no running import (one takes seconds).
+const LEFTOVER_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Deletes temp folders of imports that were killed halfway.
+fn remove_leftovers(deckd_dir: &Path, older_than: std::time::Duration) {
+    let prefix = format!("{DIR}.tmp-");
+    for e in std::fs::read_dir(deckd_dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_prefix(&prefix).is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()));
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > older_than);
+        if ours && old && e.path().is_dir() {
+            if let Err(err) = std::fs::remove_dir_all(e.path()) {
+                tracing::warn!("leftover {} not deleted: {err}", e.path().display());
+            }
+        }
+    }
 }
 
 fn build(dir: &Path, mut p: Profile) -> anyhow::Result<ImportReport> {
@@ -637,6 +656,21 @@ mod tests {
         assert!(log.contains("gap/2_1") && log.contains("9_9"), "{log}");
         assert!(!log.contains("SecretServer"), "page names are user text: {log}");
         clean([u, d]);
+    }
+
+    #[test]
+    fn leftover_temp_folders_are_removed_once_old() {
+        let d = temp("imp-tmp");
+        for n in ["profile.tmp-1", "profile.tmp-mine", "profile-backup-mine"] {
+            std::fs::create_dir_all(d.join(n)).unwrap();
+        }
+        remove_leftovers(&d, std::time::Duration::from_secs(3600));
+        assert!(d.join("profile.tmp-1").exists(), "a fresh one may belong to an import still running");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        remove_leftovers(&d, std::time::Duration::from_millis(10));
+        assert!(!d.join("profile.tmp-1").exists());
+        assert!(d.join("profile.tmp-mine").exists() && d.join("profile-backup-mine").exists(), "only folders deckd named");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

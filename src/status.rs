@@ -62,6 +62,9 @@ impl Status {
                 Part::Off => {}
             }
         }
+        if self.profile_source == Some(Source::Own) {
+            parts.push("own profile".into());
+        }
         parts.join(" · ")
     }
 }
@@ -102,7 +105,7 @@ mod tests {
         assert!(s.summary().contains("OBS ✗"), "problems go first: {}", s.summary());
         s.profile_source = Some(Source::Own);
         s.obs = Part::Ok;
-        assert_eq!(s.summary(), "Deck connected · OBS ✓");
+        assert_eq!(s.summary(), "Deck connected · OBS ✓ · own profile");
     }
 
     #[test]
