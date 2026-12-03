@@ -261,6 +261,9 @@ fn deckd_dir() -> anyhow::Result<PathBuf> {
 const TWITCH_API: &str = "https://api.twitch.tv/helix";
 pub(crate) const TWITCH_ID: &str = "https://id.twitch.tv/oauth2";
 
+/// Discord's audio devices: filled by the deck loop, offered by the editor.
+static DEVICES: std::sync::LazyLock<setup::lists::DiscordDevices> = std::sync::LazyLock::new(Default::default);
+
 /// Shared with the tray and the setup page.
 static STATUS: std::sync::OnceLock<status::Shared> = std::sync::OnceLock::new();
 
@@ -299,6 +302,12 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         on_copied: Box::new(|p| *COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)),
         make_report: Box::new(bug_report),
         editor: setup::editor::Editor::new(deckd_dir()?.join(profile::own::DIR)),
+        lists: setup::lists::Lists {
+            obs: Box::new(obs::client::obs_config),
+            audio: Box::new(actions::audio::render_devices),
+            discord: DEVICES.clone(),
+        },
+        pick: Box::new(setup::lists::pick),
         // The API already refused a replace that was not asked for.
         import: Box::new(|_| take_over()),
         logins: Default::default(),
@@ -459,6 +468,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
     tracing::info!("Discord: {}", if discord.is_some() { "logged in" } else { "not logged in (deckd --discord-login)" });
     os.discord = Some(discord::client::DiscordClient::start(discord));
     let mut runner = Runner::new(profile, status.clone());
+    runner.devices = DEVICES.clone();
     status.lock().expect("status lock").profile_source = Some(source);
     let mut ulanzi_was_running = false;
     let mut broken = profile::Broken::default();

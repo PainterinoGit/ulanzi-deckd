@@ -162,6 +162,31 @@ fn session(url: &str, pw: Option<&str>, mute_inputs: &[String], commands: &Recei
     }
 }
 
+/// One short connection for the editor: the `responseData` of each request, in order. A list is wanted now or
+/// not at all, so every step has the handshake limit.
+pub fn query(connect: &ConnectInfo, requests: &[&str]) -> anyhow::Result<Vec<Value>> {
+    let (url, pw) = connect().ok_or_else(|| anyhow::anyhow!("OBS WebSocket is off"))?;
+    let mut ws = open(&url).ok_or_else(|| anyhow::anyhow!("OBS not reachable"))?;
+    let send = |ws: &mut Ws, v: Value| ws.send(tungstenite::Message::text(v.to_string()));
+    let next = |ws: &mut Ws| read(ws).ok().flatten().ok_or_else(|| anyhow::anyhow!("OBS did not answer"));
+    let hello = next(&mut ws)?;
+    send(&mut ws, proto::identify(&hello, pw.as_deref()))?;
+    anyhow::ensure!(next(&mut ws)?["op"] == 2, "OBS rejected the connection");
+    let end = std::time::Instant::now() + HANDSHAKE;
+    requests.iter().enumerate().map(|(i, kind)| {
+        let id = format!("q{i}");
+        send(&mut ws, proto::request(&id, kind, serde_json::json!({})))?;
+        while std::time::Instant::now() < end {
+            let m = next(&mut ws)?;
+            if m["op"] == 7 && m["d"]["requestId"] == id.as_str() {
+                anyhow::ensure!(m["d"]["requestStatus"]["result"] == true, "OBS refused {kind}");
+                return Ok(m["d"]["responseData"].clone());
+            }
+        }
+        anyhow::bail!("OBS did not answer {kind}")
+    }).collect()
+}
+
 /// Next JSON text message. Ok(None) = read timeout; Err(close code) = connection closed.
 fn read(ws: &mut Ws) -> Result<Option<Value>, Option<u16>> {
     use tungstenite::{Error, Message};
@@ -241,6 +266,40 @@ mod tests {
         assert!(ev.contains(&ObsEvent::Connected));
         c.send("ToggleRecord", json!({}));
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn query_returns_scene_list() {
+        let (l, url) = server();
+        let srv = std::thread::spawn(move || {
+            let mut ws = tungstenite::accept(l.accept().unwrap().0).unwrap();
+            ws.send(Message::text(json!({"op": 0, "d": {"rpcVersion": 1}}).to_string())).unwrap();
+            read_json(&mut ws);
+            ws.send(Message::text(json!({"op": 2, "d": {}}).to_string())).unwrap();
+            let r = read_json(&mut ws);
+            assert_eq!(r["d"]["requestType"], "GetSceneList");
+            // An event in between must not be taken for the answer.
+            ws.send(Message::text(json!({"op": 5, "d": {"eventType": "CurrentProgramSceneChanged", "eventData": {}}}).to_string())).unwrap();
+            ws.send(Message::text(json!({"op": 7, "d": {"requestType": "GetSceneList", "requestId": r["d"]["requestId"],
+                "requestStatus": {"result": true, "code": 100}, "responseData": {"scenes": [{"sceneName": "Intro"}]}}}).to_string())).unwrap();
+            let _ = ws.read();
+        });
+        let connect: ConnectInfo = Box::new(move || Some((url.clone(), None)));
+        let r = query(&connect, &["GetSceneList"]).unwrap();
+        assert_eq!(r[0]["scenes"][0]["sceneName"], "Intro");
+        srv.join().unwrap();
+    }
+
+    #[test]
+    fn query_without_obs_is_error_quickly() {
+        let t = Instant::now();
+        let off: ConnectInfo = Box::new(|| None);
+        assert!(query(&off, &["GetSceneList"]).is_err());
+        let (l, url) = server(); // accepts, never answers
+        let silent: ConnectInfo = Box::new(move || Some((url.clone(), None)));
+        assert!(query(&silent, &["GetSceneList"]).is_err());
+        assert!(t.elapsed() < Duration::from_secs(6), "{:?}", t.elapsed());
+        drop(l);
     }
 
     #[test]

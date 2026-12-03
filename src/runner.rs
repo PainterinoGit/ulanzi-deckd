@@ -41,6 +41,8 @@ pub struct Runner {
     last_error: Option<String>,
     /// What works right now, for the tray and the setup page.
     pub status: crate::status::Shared,
+    /// Discord's audio devices, for the editor.
+    pub devices: crate::setup::lists::DiscordDevices,
     /// How often the dashboard samples while it is on screen.
     pub dash_poll: Duration,
     last_sample: Option<Instant>,
@@ -174,7 +176,7 @@ impl Runner {
             let mut s = status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
-        Runner { profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
+        Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
                  discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default() }
     }
 
@@ -298,6 +300,14 @@ impl Runner {
                 }
             }
             for e in &discord {
+                let mut devices = self.devices.lock().unwrap_or_else(|p| p.into_inner());
+                match e {
+                    crate::discord::client::DiscordEvent::Voice(v) => {
+                        (devices.inputs, devices.outputs) = (v.inputs.clone(), v.outputs.clone());
+                    }
+                    crate::discord::client::DiscordEvent::Disconnected => *devices = Default::default(),
+                    _ => {}
+                }
                 match e {
                     crate::discord::client::DiscordEvent::Connected => s.discord = Part::Ok,
                     crate::discord::client::DiscordEvent::Disconnected => s.discord = Part::Off,
@@ -719,6 +729,19 @@ mod tests {
         r.reload(gone);
         run(&mut r, &mock, &opens, false, 1);
         assert_eq!(r.nav.current(), start, "deleted page: start page");
+    }
+
+    #[test]
+    fn discord_devices_come_from_voice_settings() {
+        use crate::discord::client::{DiscordEvent, Voice};
+        let (mut r, _, _) = setup();
+        let v = Voice { outputs: vec![("k".into(), "Headset".into())], inputs: vec![("m".into(), "Mic".into())], ..Default::default() };
+        r.apply_events(vec![], vec![DiscordEvent::Voice(v)]).ok();
+        assert_eq!(r.devices.lock().unwrap().outputs[0].1, "Headset");
+        assert_eq!(r.devices.lock().unwrap().inputs[0].0, "m");
+        r.apply_events(vec![], vec![DiscordEvent::Disconnected]).ok();
+        assert!(r.devices.lock().unwrap().outputs.is_empty(), "Discord gone: nothing to offer");
+        assert!(!serde_json::to_string(&*r.status.lock().unwrap()).unwrap().contains("Headset"), "device names stay out of the status");
     }
 
     #[test]

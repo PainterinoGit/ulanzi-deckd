@@ -82,6 +82,9 @@ pub struct Api {
     /// Takes the Ulanzi profile over; the flag allows replacing an own profile.
     pub import: Box<dyn FnMut(bool) -> anyhow::Result<crate::profile::own::ImportReport> + Send>,
     pub editor: super::editor::Editor,
+    pub lists: super::lists::Lists,
+    /// The native file chooser (replaced in tests).
+    pub pick: Box<dyn FnMut(&str) -> anyhow::Result<Option<PathBuf>> + Send>,
     pub logins: Logins,
 }
 
@@ -106,6 +109,14 @@ impl Api {
             ("POST", "/api/bugreport") => (self.make_report)()
                 .map(|p| json!({"file": p.file_name().unwrap_or_default().to_string_lossy()})),
             ("GET", "/api/editor/catalog") => Ok(json!(crate::catalog::catalog())),
+            ("GET", p) if p.starts_with("/api/editor/list/") => match self.lists.get(&p["/api/editor/list/".len()..]) {
+                Some(v) => Ok(v),
+                None => return (404, json!({"error": "no such list"}).to_string()),
+            },
+            ("POST", "/api/editor/pick") => match parsed().and_then(|v| v["kind"].as_str().map(str::to_string)) {
+                Some(kind) if super::lists::is_pick_kind(&kind) => (self.pick)(&kind).map(|p| json!({"path": p})),
+                _ => return (400, json!({"error": "unknown file kind"}).to_string()),
+            },
             ("GET", "/api/editor/profile") => {
                 let ulanzi = self.status.lock().expect("status lock").profile_source == Some(crate::profile::Source::Ulanzi);
                 return self.editor.get(ulanzi);
@@ -308,6 +319,8 @@ mod tests {
                 make_report: Box::new(|| anyhow::bail!("no report in tests")),
                 import: Box::new(|_| anyhow::bail!("no import in tests")),
                 editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile")),
+                lists: crate::setup::lists::Lists { obs: Box::new(|| None), audio: Box::new(|| Ok(vec![])), discord: Default::default() },
+                pick: Box::new(|_| anyhow::bail!("no dialog in tests")),
                 logins: Logins::default(),
             }
         }
@@ -347,6 +360,20 @@ mod tests {
         let (code, v) = json(e.api().handle("POST", "/api/done", b"{}"));
         assert_eq!(code, 299);
         assert_eq!(v["removed"], serde_json::json!(["extra.x"]));
+    }
+
+    #[test]
+    fn list_and_pick_routes() {
+        let e = Env::new("ls");
+        let mut api = e.api();
+        assert_eq!(api.handle("GET", "/api/editor/list/nothing", b"").0, 404);
+        let (code, v) = json(api.handle("GET", "/api/editor/list/obs.scenes", b""));
+        assert_eq!((code, &v["error"]), (200, &json!("obs")));
+        api.pick = Box::new(|kind| Ok((kind == "sound").then(|| PathBuf::from(r"C:\\x.mp3"))));
+        let (code, v) = json(api.handle("POST", "/api/editor/pick", br#"{"kind":"sound"}"#));
+        assert_eq!((code, &v["path"]), (200, &json!(r"C:\\x.mp3")));
+        assert!(json(api.handle("POST", "/api/editor/pick", br#"{"kind":"program"}"#)).1["path"].is_null(), "cancelled");
+        assert_eq!(api.handle("POST", "/api/editor/pick", br#"{"kind":"secrets"}"#).0, 400);
     }
 
     #[test]
