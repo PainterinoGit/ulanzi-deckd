@@ -122,6 +122,10 @@ impl Api {
                 _ => return (400, json!({"error": "unknown file kind"}).to_string()),
             },
             ("GET", "/api/editor/packs") => return self.editor.packs(),
+            ("POST", "/api/editor/library") => match parsed() {
+                Some(v) => return self.library(&v),
+                None => return bad_json(),
+            },
             ("POST", "/api/editor/icon") => return self.editor.add_icon(body),
             ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
             ("POST", "/api/editor/press") => return self.press(parsed()),
@@ -287,6 +291,28 @@ impl Api {
             (self.on_copied)(p.installed_exe.clone());
         }
         Ok(json!({"autostart": true, "restart_from": moved.then(|| p.installed_exe.display().to_string())}))
+    }
+
+    /// `{"op": "add-folder"|"remove"|"take"|"hide"|"show", "pack"}`: answers the new list of local sources.
+    fn library(&mut self, v: &serde_json::Value) -> (u16, String) {
+        let pack = v["pack"].as_str().unwrap_or_default();
+        let mut added = None;
+        let done = match v["op"].as_str().unwrap_or_default() {
+            "add-folder" => match (self.pick)("folder") {
+                Ok(Some(path)) => self.editor.library.add_folder(&path).map(|id| added = Some(id)),
+                Ok(None) => Ok(()),
+                Err(e) => Err(e),
+            },
+            "remove" => self.editor.library.remove(pack),
+            "take" => self.editor.library.take(pack),
+            "hide" => self.editor.library.hide(pack, true),
+            "show" => self.editor.library.hide(pack, false),
+            _ => return (400, json!({"error": "unknown operation"}).to_string()),
+        };
+        match done {
+            Ok(()) => (200, json!({"packs": self.editor.library.list(), "added": added}).to_string()),
+            Err(e) => (400, json!({"error": format!("{e:#}")}).to_string()),
+        }
     }
 
     /// Everything about the online icon sets that is asked with a body.
@@ -463,6 +489,29 @@ mod tests {
         assert_eq!((code, &v["path"]), (200, &json!(r"C:\\x.mp3")));
         assert!(json(api.handle("POST", "/api/editor/pick", br#"{"kind":"program"}"#)).1["path"].is_null(), "cancelled");
         assert_eq!(api.handle("POST", "/api/editor/pick", br#"{"kind":"secrets"}"#).0, 400);
+    }
+
+    #[test]
+    fn library_routes() {
+        let e = Env::new("libr");
+        let mine = e.dir.join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("a.png"), b"\x89PNG\r\n\x1a\n1").unwrap();
+        let mut api = e.api();
+        let chosen = mine.clone();
+        api.pick = Box::new(move |kind| {
+            assert_eq!(kind, "folder");
+            Ok(Some(chosen.clone()))
+        });
+        let (code, v) = json(api.handle("POST", "/api/editor/library", br#"{"op":"add-folder"}"#));
+        assert_eq!(code, 200, "{v}");
+        let id = v["added"].as_str().unwrap().to_string();
+        let (_, d) = json(api.handle("POST", "/api/editor/icon-data", serde_json::json!({"pack": id, "ids": ["a.png"]}).to_string().as_bytes()));
+        assert!(d["a.png"].as_str().unwrap().starts_with("data:image/png"), "{d}");
+        let (code, v) = json(api.handle("POST", "/api/editor/library", serde_json::json!({"op": "remove", "pack": id}).to_string().as_bytes()));
+        assert_eq!((code, &v["packs"]), (200, &serde_json::json!([])));
+        assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"remove","pack":"u:x"}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/editor/library", br#"{"op":"format"}"#).0, 400);
     }
 
     #[test]

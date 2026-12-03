@@ -5,6 +5,7 @@
   import Icon from "../lib/Icon.svelte";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
+  import { dragged, ICON, iconPath } from "./drag";
   import Field from "./Field.svelte";
   import IconPicker from "./IconPicker.svelte";
 
@@ -43,10 +44,22 @@
     const next = catalog.find((a) => a.id === id);
     if (next) change((k) => ((k.action = id), (k.param = structuredClone(next.defaults))));
   }
+  let dropFailed = $state("");
+  async function dropIcon(e: DragEvent, state: number) {
+    const icon = dragged(e);
+    if (!icon) return;
+    e.preventDefault();
+    const where = `${here}/${state}`;
+    dropFailed = "";
+    const r = await api("POST", iconPath(icon), icon.body);
+    // The picker stays: the next state is often dragged right after.
+    if (r.status === 200) setIcon(where, r.data.icon, false);
+    else dropFailed = t("problem", r.data.error || r.status);
+  }
   /** `where`: "page/slot/state". */
-  function setIcon(where: string, ref: string) {
+  function setIcon(where: string, ref: string, done = true) {
     const state = Number(where.split("/")[2]);
-    if (where === `${here}/${picking}`) picking = null;
+    if (done && where === `${here}/${picking}`) picking = null;
     changeAt(where, (k) => {
       const list = [...(k.icons ?? [])];
       while (list.length <= state) list.push("");
@@ -96,7 +109,7 @@
       <div class="iconslot"><div class="preview"><img src={known.drawn.icon} alt="" /></div><p class="hint">{t("drawnHint")}</p></div>
     {:else}
       {#each Array(states) as _, i}
-        <div class="iconslot" data-icon-state={i}>
+        <div class="iconslot" data-icon-state={i} role="group" ondragover={(e) => e.dataTransfer?.types.includes(ICON) && e.preventDefault()} ondrop={(e) => dropIcon(e, i)}>
           <div class="preview">{#if icons[key.icons?.[i]]}<img src={icons[key.icons[i]]} alt="" />{/if}</div>
           <div class="grow">
             {#if states > 1}<span class="hint">{t("iconState", i + 1)}</span>{/if}
@@ -107,6 +120,7 @@
           </div>
         </div>
       {/each}
+      {#if dropFailed}<p class="st bad" role="alert">{dropFailed}</p>{/if}
       {#if picking !== null}{#key picking}<IconPicker at="{here}/{picking}" onpick={(ref, where) => setIcon(where, ref)} onclose={() => (picking = null)} />{/key}{/if}
 
       <h3>{t("title2")}</h3>

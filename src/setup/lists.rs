@@ -73,12 +73,36 @@ fn filter(kind: &str) -> Option<&'static str> {
     })
 }
 
+/// The Windows folder chooser; None = cancelled.
+fn pick_folder() -> anyhow::Result<Option<PathBuf>> {
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::*;
+    // SAFETY: plain COM calls on this thread; the returned name is freed after copying.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR)?;
+        let owner = HWND(windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as _);
+        if let Err(e) = dialog.Show(Some(owner)) {
+            return if e.code() == ERROR_CANCELLED.to_hresult() { Ok(None) } else { Err(e.into()) };
+        }
+        let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = name.to_string();
+        CoTaskMemFree(Some(name.0 as _));
+        Ok(Some(PathBuf::from(path?)))
+    }
+}
+
 pub fn is_pick_kind(kind: &str) -> bool {
     filter(kind).is_some()
 }
 
 /// The Windows "open file" dialog above the window that has the focus; None = cancelled.
 pub fn pick(kind: &str) -> anyhow::Result<Option<PathBuf>> {
+    if kind == "folder" {
+        return pick_folder();
+    }
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let filter: Vec<u16> = filter(kind).ok_or_else(|| anyhow::anyhow!("unknown file kind"))?.encode_utf16().collect();
     let mut file = [0u16; 4096];

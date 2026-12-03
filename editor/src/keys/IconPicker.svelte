@@ -3,10 +3,11 @@
   import { api } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
   import Downloads from "./Downloads.svelte";
+  import { endDrag, startDrag } from "./drag";
   import type { OnlineSet } from "./online";
 
   let { at, onpick, onclose }: { at: string; onpick: (ref: string, at: string) => void; onclose: () => void } = $props();
-  type Pack = { id: string; name: string; icons: { id: string; name: string }[] };
+  type Pack = { id: string; name: string; kind: "ulanzi" | "own" | "folder"; hidden: boolean; icons: { id: string; name: string }[] };
   let packs = $state.raw<Pack[]>([]);
   let sets = $state.raw<OnlineSet[]>([]);
   let tab = $state<"library" | "download">("library");
@@ -30,7 +31,9 @@
   const online = $derived(reached.flatMap((s) =>
     (names[s.id] ?? []).filter(matches).slice(0, chosen === "all" ? Math.floor(48 / reached.length) : 48).map((id) => ({ set: s.id, id }))));
   // Not hundreds of pictures at once: the search narrows them down.
-  const local = $derived(packs.filter((p) => chosen === "all" || chosen === p.id)
+  const shown = $derived(packs.filter((p) => !p.hidden));
+  const mine = $derived(shown.find((p) => p.id === chosen));
+  const local = $derived(shown.filter((p) => chosen === "all" || chosen === p.id)
     .flatMap((p) => p.icons.filter((i) => matches(i.name)).map((i) => ({ pack: p.id, ...i }))).slice(0, 120 - online.length));
   const selected = $derived(sets.find((s) => chosen === `online:${s.id}`));
   const reason = $derived(reached.map((s) => offline[s.id]).find(Boolean));
@@ -43,7 +46,8 @@
   onMount(() => {
     api("GET", "/api/editor/packs").then((r) => {
       packs = Array.isArray(r.data) ? r.data : [];
-      if (packs[0] && chosen === "all") chosen = packs[0].id;
+      const first = packs.find((p) => !p.hidden);
+      if (first && chosen === "all") chosen = first.id;
     }).catch(() => {});
     refresh().catch(() => {});
   });
@@ -118,6 +122,19 @@
     const r = await api("POST", "/api/editor/pick", { kind: "image" });
     if (r.data.path) await add("/api/editor/icon", { file: r.data.path }, asked);
   }
+  /** Linking, copying, hiding and removing local sources. */
+  async function manage(op: "add-folder" | "remove" | "take" | "hide" | "show", pack?: string) {
+    error = "";
+    confirming = false;
+    const r = await api("POST", "/api/editor/library", pack ? { op, pack } : { op });
+    if (r.status !== 200) return void (error = t("problem", r.data.error || r.status));
+    packs = r.data.packs;
+    // A removed source's pictures must not answer for a new one of the same name.
+    if (op === "remove") for (const k of Object.keys(pictures)) if (k.startsWith(`${pack}/`)) delete pictures[k];
+    if (r.data.added) chosen = r.data.added;
+    else if (op === "take") chosen = pack!.replace(/^u:/, "o:");
+    else if (!chosen.startsWith("online:") && !packs.some((p) => p.id === chosen && !p.hidden)) chosen = "all";
+  }
   /** Download, cancel and delete, from both tabs. */
   async function act(what: "download" | "cancel" | "delete", set: string) {
     error = "";
@@ -148,9 +165,23 @@
     <div class="field"><label for="pack">{t("source")}</label>
       <select id="pack" bind:value={chosen} onchange={pickSource}>
         <option value="all">{t("allSources")}</option>
-        {#each packs as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        {#each shown as p (p.id)}<option value={p.id}>{p.name}{p.kind === "own" ? "" : ` · ${t("kind_" + p.kind)}`}</option>{/each}
         {#each sets as s (s.id)}<option value="online:{s.id}">{s.name} ({s.licence}) · {t(s.installed ? "loaded" : "onlineMark")}</option>{/each}
       </select></div>
+    {#if mine}
+      <div class="row">
+        {#if mine.kind === "ulanzi"}
+          <button type="button" class="secondary" id="pack-take" onclick={() => manage("take", mine.id)}>{t("takePack")}</button>
+          <button type="button" class="secondary" id="pack-hide" onclick={() => manage("hide", mine.id)}>{t("hidePack")}</button>
+        {:else if confirming}
+          <span class="hint">{t(mine.kind === "folder" ? "reallyUnlink" : "reallyDelete")}</span>
+          <button type="button" class="danger" id="pack-delete-yes" onclick={() => manage("remove", mine.id)}>{t(mine.kind === "folder" ? "remove" : "delete")}</button>
+          <button type="button" class="secondary" onclick={() => (confirming = false)}>{t("importNo")}</button>
+        {:else}
+          <button type="button" class="secondary" id="pack-delete" onclick={() => (confirming = true)}>{t(mine.kind === "folder" ? "unlinkFolder" : "deleteSet")}</button>
+        {/if}
+      </div>
+    {/if}
     {#if selected?.installed}
       <div class="row">
         {#if confirming}
@@ -173,16 +204,22 @@
     {#if reason}<p class="st bad offline" role="alert">{t("unreachable", reason)}</p>{/if}
     <div class="icons">
       {#each local as i (`${i.pack}/${i.id}`)}
-        <button type="button" class="secondary" data-pack-icon={i.id} title={i.name} aria-label={i.name} onclick={() => add("/api/editor/icon", { pack: i.pack, id: i.id })}>
-          {#if pictures[`${i.pack}/${i.id}`]}<img src={pictures[`${i.pack}/${i.id}`]} alt="" />{:else}{i.name}{/if}
+        <button type="button" class="secondary" data-pack-icon={i.id} draggable="true" ondragend={endDrag} ondragstart={(e) => startDrag(e, { online: false, body: { pack: i.pack, id: i.id } })} title={i.name} aria-label={i.name} onclick={() => add("/api/editor/icon", { pack: i.pack, id: i.id })}>
+          {#if pictures[`${i.pack}/${i.id}`]}<img src={pictures[`${i.pack}/${i.id}`]} alt="" draggable="false" />{:else}{i.name}{/if}
         </button>
       {/each}
       {#each online as i (`${i.set}/${i.id}`)}
-        <button type="button" class="secondary" data-online-icon="{i.set}/{i.id}" title="{i.id} ({i.set})" aria-label="{i.id} ({i.set})" onclick={() => add("/api/editor/online-icon", { set: i.set, id: i.id, fg, bg: back })}>
-          {#if pictures[key(i.set, i.id)]}<img src={pictures[key(i.set, i.id)]} alt="" />{:else}{i.id}{/if}
+        <button type="button" class="secondary" data-online-icon="{i.set}/{i.id}" draggable="true" ondragend={endDrag} ondragstart={(e) => startDrag(e, { online: true, body: { set: i.set, id: i.id, fg, bg: back } })} title="{i.id} ({i.set})" aria-label="{i.id} ({i.set})" onclick={() => add("/api/editor/online-icon", { set: i.set, id: i.id, fg, bg: back })}>
+          {#if pictures[key(i.set, i.id)]}<img src={pictures[key(i.set, i.id)]} alt="" draggable="false" />{:else}{i.id}{/if}
         </button>
       {/each}
     </div>
     {#if !local.length && !online.length}<p class="hint">{t(chosen === "all" && search.trim().length < 2 ? "typeToSearch" : "nothingFound")}</p>{/if}
+    {#if local.length || online.length}<p class="hint">{t("dragHint")}</p>{/if}
+    <div class="row"><button type="button" class="secondary" id="add-folder" onclick={() => manage("add-folder")}>{t("addFolderSource")}</button></div>
+    {#each packs.filter((p) => p.hidden) as p (p.id)}
+      <div class="row" data-hidden={p.id}><span class="hint">{t("hiddenPack", p.name)}</span>
+        <button type="button" class="secondary" onclick={() => manage("show", p.id)}>{t("showPack")}</button></div>
+    {/each}
   {/if}
 </div>

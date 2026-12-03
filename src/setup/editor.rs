@@ -3,6 +3,7 @@
 
 use crate::profile::own;
 use super::icons;
+use super::library::Library;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -14,8 +15,7 @@ pub struct Editor {
     /// The own profile folder.
     dir: PathBuf,
     backed_up: bool,
-    /// Ulanzi Studio's downloaded icon packs.
-    packs: PathBuf,
+    pub library: Library,
     /// Unused icons are removed once, before this session changes anything.
     cleaned: bool,
 }
@@ -31,11 +31,13 @@ fn reply(code: u16, v: Value) -> (u16, String) {
 
 impl Editor {
     pub fn new(profile_dir: PathBuf, packs: PathBuf) -> Self {
-        Editor { dir: profile_dir, backed_up: false, packs, cleaned: false }
+        // The library's own files sit beside the profile folder.
+        let library = Library::new(packs, profile_dir.parent().unwrap_or(&profile_dir));
+        Editor { dir: profile_dir, backed_up: false, library, cleaned: false }
     }
 
     pub fn packs(&self) -> (u16, String) {
-        reply(200, icons::packs(&self.packs))
+        reply(200, self.library.list())
     }
 
     pub fn has_profile(&self) -> bool {
@@ -58,7 +60,7 @@ impl Editor {
         }
         let added = match (v["file"].as_str(), v["pack"].as_str(), v["id"].as_str()) {
             (Some(file), ..) => icons::add_file(&self.dir, std::path::Path::new(file)),
-            (None, Some(pack), Some(id)) => icons::pack_file(&self.packs, pack, id).and_then(|f| icons::add_file(&self.dir, &f)),
+            (None, Some(pack), Some(id)) => self.library.file(pack, id).and_then(|f| icons::add_file(&self.dir, &f)),
             _ => Err(anyhow::anyhow!("expected a file or a pack icon")),
         };
         match added {
@@ -72,7 +74,7 @@ impl Editor {
         let v: Value = serde_json::from_slice(body).unwrap_or_default();
         let strings = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect::<Vec<_>>();
         reply(200, match v["pack"].as_str() {
-            Some(pack) => json!(icons::pack_data(&self.packs, pack, &strings("ids"))),
+            Some(pack) => json!(self.library.data(pack, &strings("ids"))),
             None => json!(icons::data(&self.dir, &strings("icons"))),
         })
     }
