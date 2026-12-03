@@ -120,7 +120,6 @@ fn watch(generation: u32) {
             return;
         }
         if w.gone() {
-            tracing::info!("setup window closed");
             setup.close();
             return;
         }

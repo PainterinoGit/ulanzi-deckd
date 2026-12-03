@@ -66,6 +66,7 @@ impl Window {
         let ended = self.open.as_mut().is_some_and(|(p, _)| p.exited());
         if ended {
             self.open = None;
+            tracing::info!("setup window closed");
         }
         ended
     }
@@ -76,6 +77,7 @@ impl Window {
             if !p.exited() {
                 p.send("close");
             }
+            tracing::info!("setup window closed");
         }
     }
 }
@@ -223,6 +225,41 @@ mod tests {
         s.lock().unwrap().exited = false;
         show(&mut w, &s, "http://x");
         assert_eq!(s.lock().unwrap().spawns, 2);
+    }
+
+    #[derive(Clone, Default)]
+    struct Buf(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn every_opened_window_is_logged_closed_once() {
+        let buf = Buf::default();
+        let b2 = buf.clone();
+        let sub = tracing_subscriber::fmt().with_writer(move || b2.clone()).with_ansi(false).finish();
+        // With only one dispatcher alive, a parallel test without one can cache "never" for these lines.
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+        tracing::subscriber::with_default(sub, || {
+            let (mut w, s): (Window, Arc<Mutex<State>>) = (Window::new(), Arc::default());
+            show(&mut w, &s, "http://x");
+            show(&mut w, &s, "http://y"); // replaced
+            w.close(); // "Done"
+            w.close();
+            show(&mut w, &s, "http://y");
+            s.lock().unwrap().exited = true; // closed by the user
+            w.gone();
+            w.gone();
+        });
+        let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert_eq!((log.matches("setup window opened").count(), log.matches("setup window closed").count()), (3, 3), "{log}");
+        assert!(!log.contains("http://"), "the address carries the token: {log}");
     }
 
     #[test]
