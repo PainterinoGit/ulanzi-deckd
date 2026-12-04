@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const NOTICE_MAX: usize = 200;
+/// What a plugin saves is written at most this often per key.
+const SAVE_PAUSE: Duration = Duration::from_secs(1);
 const RESTART_LINES: u8 = 3;
 /// How long after a key press its plugin may open a page or send hotkeys.
 const AFTER_PRESS: Duration = Duration::from_secs(3);
@@ -35,8 +37,18 @@ pub enum Want {
     Notice(String),
 }
 
+/// Settings a plugin saved: the key's `param` in the profile from now on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Save {
+    pub page: String,
+    pub key: KeyId,
+    pub action: String,
+    pub param: Value,
+}
+
 #[derive(Default)]
 pub struct Poll {
+    pub saves: Vec<Save>,
     /// Key, the action the picture is for, picture.
     pub views: Vec<(KeyId, String, KeyView)>,
     pub wants: Vec<Want>,
@@ -58,6 +70,13 @@ struct Past {
     warned: u8,
 }
 
+/// What a plugin saved for one key: not yet offered, and when and what was offered last.
+#[derive(Default)]
+struct Saving {
+    next: Option<Save>,
+    last: Option<(Instant, Value)>,
+}
+
 /// What a plugin may still ask of the PC.
 #[derive(Default)]
 struct Asks {
@@ -76,6 +95,7 @@ impl Asks {
 /// A key on screen that belongs to a running plugin.
 struct Shown {
     key: KeyId,
+    page: String,
     plugin: String,
     ctx: Ctx,
     def: KeyDef,
@@ -96,10 +116,20 @@ pub struct Host {
     shown: Vec<Shown>,
     /// Last picture per key place on screen.
     views: HashMap<String, KeyView>,
-    /// What plugins saved, per key place and per plugin. Kept in memory; the profile gets it with the settings pages.
+    /// What plugins saved, per plugin and key place, until the profile says the same.
     settings: HashMap<(String, String), Value>,
+    saving: HashMap<(String, String), Saving>,
     global: HashMap<String, Value>,
+    /// Global settings not yet in `state.json`.
+    unsaved_global: std::collections::BTreeSet<String>,
+    global_written: Option<Instant>,
     pressed: HashMap<KeyId, (String, Ctx, Value)>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.write_global();
+    }
 }
 
 fn spawn_node(node: String) -> Spawn {
@@ -125,7 +155,7 @@ impl Host {
         Host {
             spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
             running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), views: HashMap::new(),
-            settings: HashMap::new(), global: HashMap::new(), pressed: HashMap::new(),
+            settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(),
         }
     }
 
@@ -154,6 +184,12 @@ impl Host {
         if self.actions.as_deref() != Some(actions) {
             self.found = store::scan(&self.root, &mut self.warned);
             self.enabled = store::enabled(&self.root, &mut self.warned);
+            // What is not written yet is newer than the file.
+            for (id, settings) in store::global(&self.root) {
+                if !self.unsaved_global.contains(&id) {
+                    self.global.insert(id, settings);
+                }
+            }
             self.actions = Some(actions.to_vec());
         }
         let wanted: Vec<Plugin> = store::used(&self.found, &self.enabled, actions).into_iter().cloned().collect();
@@ -225,9 +261,10 @@ impl Host {
             let plugin = self.running.values().find(|r| r.plugin.actions.iter().any(|a| a.uuid == def.action))?.plugin.id.clone();
             let slot = key.to_string();
             let ctx = Ctx { action: def.action.clone(), actionid: proto::actionid(page, &slot), key: slot };
-            Some(Shown { key: *key, plugin, ctx, def: def.clone() })
+            Some(Shown { key: *key, page: page.clone(), plugin, ctx, def: def.clone() })
         }).collect();
-        let same = |a: &Shown, b: &Shown| a.plugin == b.plugin && a.ctx == b.ctx && a.def == b.def;
+        // Settings are not what a key is: a new `param` is told, the key stays.
+        let same = |a: &Shown, b: &Shown| a.plugin == b.plugin && a.ctx == b.ctx && a.def.action == b.def.action && a.def.title == b.def.title && a.def.font == b.def.font && a.def.icons == b.def.icons;
         let old = std::mem::replace(&mut self.shown, next);
         let left: Vec<&Shown> = old.iter().filter(|o| !self.shown.iter().any(|n| same(o, n))).collect();
         let mut clear: BTreeMap<&str, Vec<Ctx>> = BTreeMap::new();
@@ -238,9 +275,73 @@ impl Host {
         for (plugin, keys) in clear {
             self.send(plugin, proto::clear(&keys));
         }
+        let mut edited = Vec::new();
+        for (i, s) in self.shown.iter().enumerate() {
+            let Some(before) = old.iter().find(|o| same(o, s)) else { continue };
+            let echo = self.saving.get(&(s.plugin.clone(), s.ctx.actionid.clone())).and_then(|v| v.last.as_ref()).is_some_and(|(_, p)| *p == s.def.param);
+            if before.def.param != s.def.param && !echo {
+                edited.push(i);
+            }
+        }
+        for i in edited {
+            let at = (self.shown[i].plugin.clone(), self.shown[i].ctx.actionid.clone());
+            self.settings.remove(&at);
+            self.saving.remove(&at);
+            self.tell_settings(&self.shown[i]);
+        }
         for s in self.shown.iter().filter(|n| !old.iter().any(|o| same(o, n))) {
             // Not connected yet: the keys are added when it is.
             self.send(&s.plugin, proto::add(&s.ctx, &self.param(s)));
+        }
+    }
+
+    fn tell_settings(&self, s: &Shown) {
+        let answer = json!({"cmd": "didReceiveSettings", "uuid": s.ctx.action, "key": s.ctx.key, "actionid": s.ctx.actionid, "settings": self.param(s)});
+        self.send(&s.plugin, answer.to_string());
+    }
+
+    /// A plugin's settings for the key `s`.
+    fn keep(&mut self, plugin: String, i: usize, settings: Value) {
+        let s = &self.shown[i];
+        let at = (plugin, s.ctx.actionid.clone());
+        let save = Save { page: s.page.clone(), key: s.key, action: s.ctx.action.clone(), param: settings.clone() };
+        let saving = self.saving.entry(at.clone()).or_default();
+        let known = saving.last.as_ref().map_or(&s.def.param, |(_, p)| p);
+        saving.next = (*known != settings).then_some(save);
+        self.settings.insert(at, settings);
+    }
+
+    /// Saves whose pause is over; global settings go straight into `state.json`.
+    fn due_saves(&mut self, now: Instant) -> Vec<Save> {
+        if !self.unsaved_global.is_empty() && self.global_written.is_none_or(|t| now.saturating_duration_since(t) >= SAVE_PAUSE) {
+            self.global_written = Some(now);
+            self.write_global();
+        }
+        let mut due = Vec::new();
+        for saving in self.saving.values_mut() {
+            if saving.last.as_ref().is_none_or(|(t, _)| now.saturating_duration_since(*t) >= SAVE_PAUSE) {
+                if let Some(save) = saving.next.take() {
+                    saving.last = Some((now, save.param.clone()));
+                    due.push(save);
+                }
+            }
+        }
+        due.sort_by_key(|s| s.key);
+        due
+    }
+
+    fn write_global(&mut self) {
+        for id in std::mem::take(&mut self.unsaved_global) {
+            if let Some(settings) = self.global.get(&id) {
+                if let Err(e) = store::set_global(&self.root, &id, settings) {
+                    // Once until it works again: the same write fails the same way.
+                    if self.warned.insert(self.root.join("state.json.global")) {
+                        tracing::warn!("global settings of plugin {id} not saved: {e}");
+                    }
+                } else {
+                    self.warned.remove(&self.root.join("state.json.global"));
+                }
+            }
         }
     }
 
@@ -303,18 +404,20 @@ impl Host {
                     }
                 }
                 Msg::Settings { ctx, settings } => {
-                    if self.shown.iter().any(|s| s.plugin == plugin && s.ctx.actionid == ctx.actionid) {
-                        self.settings.insert((plugin, ctx.actionid), settings);
+                    if let Some(i) = self.shown.iter().position(|s| s.plugin == plugin && s.ctx.actionid == ctx.actionid) {
+                        self.keep(plugin, i, settings);
                     }
                 }
                 Msg::GetSettings { ctx } => {
                     if let Some(s) = self.shown.iter().find(|s| s.plugin == plugin && s.ctx.actionid == ctx.actionid) {
-                        let answer = json!({"cmd": "didReceiveSettings", "uuid": s.ctx.action, "key": s.ctx.key, "actionid": s.ctx.actionid, "settings": self.param(s)});
-                        self.send(&plugin, answer.to_string());
+                        self.tell_settings(s);
                     }
                 }
                 Msg::Global { settings } => {
-                    self.global.insert(plugin, settings);
+                    if self.global.get(&plugin) != Some(&settings) {
+                        self.global.insert(plugin.clone(), settings);
+                        self.unsaved_global.insert(plugin);
+                    }
                 }
                 Msg::GetGlobal => {
                     let answer = json!({"cmd": "didReceiveGlobalSettings", "uuid": plugin, "settings": self.global.get(&plugin).unwrap_or(&Value::Null)});
@@ -367,6 +470,7 @@ impl Host {
             }
         }
         out.views.sort_by_key(|(k, _, _)| *k);
+        out.saves = self.due_saves(now);
         out
     }
 
@@ -498,6 +602,7 @@ mod tests {
             let p = h.poll(Instant::now());
             all.views.extend(p.views);
             all.wants.extend(p.wants);
+            all.saves.extend(p.saves);
             std::thread::sleep(Duration::from_millis(10));
         }
         all
@@ -678,6 +783,88 @@ mod tests {
         assert_eq!((a["cmd"].as_str(), &a["settings"]), (Some("didReceiveSettings"), &json!({"n": 2})));
         let g = p.hear();
         assert_eq!((g["cmd"].as_str(), &g["settings"]), (Some("didReceiveGlobalSettings"), &json!({"g": 1})));
+    }
+
+    fn set(p: &mut Plug, id: &str, settings: Value) {
+        p.say(json!({"cmd": "setSettings", "uuid": ONE, "key": "0_0", "actionid": id, "settings": settings}));
+    }
+    fn saved(n: u64) -> Save {
+        Save { page: "page".into(), key: K, action: ONE.into(), param: json!({"n": n}) }
+    }
+
+    #[test]
+    fn set_settings_is_offered_for_saving_once() {
+        let (mut h, _f, mut p, id) = up("host-save");
+        set(&mut p, &id, json!({"n": 2}));
+        assert_eq!(settle(&mut h).saves, [saved(2)]);
+        set(&mut p, &id, json!({"n": 2}));
+        assert!(h.poll(Instant::now() + Duration::from_secs(5)).saves.is_empty());
+        assert!(settle(&mut h).saves.is_empty());
+    }
+
+    #[test]
+    fn unchanged_settings_are_not_saved() {
+        let (mut h, _f, mut p, id) = up("host-same");
+        set(&mut p, &id, json!({"n": 1}));
+        assert!(settle(&mut h).saves.is_empty());
+    }
+
+    #[test]
+    fn saves_are_thinned_to_one_a_second() {
+        let (mut h, _f, mut p, id) = up("host-thin");
+        set(&mut p, &id, json!({"n": 2}));
+        assert_eq!(settle(&mut h).saves.len(), 1);
+        set(&mut p, &id, json!({"n": 3}));
+        set(&mut p, &id, json!({"n": 4}));
+        assert!(settle(&mut h).saves.is_empty(), "too soon");
+        // Also when the key left the screen meanwhile.
+        h.show(&actions(), &[], Instant::now());
+        assert_eq!(h.poll(Instant::now() + Duration::from_secs(2)).saves, [saved(4)]);
+    }
+
+    fn shown_with(n: u64) -> Vec<(KeyId, String, KeyDef)> {
+        vec![(K, "page".into(), KeyDef { param: json!({"n": n}), ..def() })]
+    }
+
+    #[test]
+    fn reload_with_the_saved_param_sends_nothing() {
+        let (mut h, _f, mut p, id) = up("host-echo");
+        set(&mut p, &id, json!({"n": 2}));
+        settle(&mut h);
+        h.show(&actions(), &shown_with(2), Instant::now());
+        h.press(K, true);
+        let heard = p.hear();
+        assert_eq!((heard["cmd"].as_str(), &heard["param"]), (Some("keydown"), &json!({"n": 2})));
+    }
+
+    #[test]
+    fn param_edited_elsewhere_is_told_as_new_settings() {
+        let (mut h, _f, mut p, id) = up("host-edited");
+        set(&mut p, &id, json!({"n": 2}));
+        settle(&mut h);
+        h.show(&actions(), &shown_with(7), Instant::now());
+        let heard = p.hear();
+        assert_eq!((heard["cmd"].as_str(), heard["actionid"].as_str(), &heard["settings"]), (Some("didReceiveSettings"), Some(id.as_str()), &json!({"n": 7})));
+        h.press(K, true);
+        assert_eq!(p.hear()["param"], json!({"n": 7}));
+    }
+
+    #[test]
+    fn global_settings_survive_a_new_host() {
+        let (mut h, _f, mut p, _) = up("host-global");
+        p.say(json!({"cmd": "setGlobalSettings", "uuid": ID, "settings": {"g": 1}}));
+        settle(&mut h);
+        let root = h.root.clone();
+        drop(h);
+        assert_eq!(store::global(&root).get(ID), Some(&json!({"g": 1})));
+        assert!(store::enabled(&root, &mut Default::default()).contains(ID));
+        let mut h = Host::new(root, String::new());
+        h.spawn = Box::new(|_, _| Ok(Box::new(FakeChild(Rc::new(Fake { alive: Cell::new(1), ..Default::default() }))) as Box<dyn Child>));
+        h.show(&actions(), &[], Instant::now());
+        let mut p = Plug::connect(&mut h);
+        p.say(json!({"cmd": "getGlobalSettings", "uuid": ID}));
+        settle(&mut h);
+        assert_eq!(p.hear()["settings"], json!({"g": 1}));
     }
 
     #[test]

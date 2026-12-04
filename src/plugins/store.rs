@@ -90,6 +90,29 @@ pub fn enabled(root: &Path, warned: &mut BTreeSet<PathBuf>) -> BTreeSet<String> 
     }
 }
 
+/// Global settings per plugin ID, from `state.json`.
+pub fn global(root: &Path) -> std::collections::HashMap<String, Value> {
+    json(&root.join("state.json")).ok().and_then(|v| v["global"].as_object().cloned()).into_iter().flatten().collect()
+}
+
+/// Keeps what else is in `state.json`; a file that does not read is left alone.
+pub fn set_global(root: &Path, id: &str, settings: &Value) -> anyhow::Result<()> {
+    let path = root.join("state.json");
+    let mut doc = if path.exists() { json(&path)? } else { Value::Object(Default::default()) };
+    anyhow::ensure!(doc.is_object(), "state.json is not an object");
+    if !doc["global"].is_object() {
+        doc["global"] = Value::Object(Default::default());
+    }
+    doc["global"][id] = settings.clone();
+    let text = serde_json::to_string_pretty(&doc)?;
+    // A larger file would not be read again, and every plugin would stay off.
+    anyhow::ensure!(text.len() as u64 <= MANIFEST_MAX, "the global settings are too large");
+    let tmp = root.join("state.json.tmp");
+    std::fs::write(&tmp, text)?;
+    crate::profile::own::rename_patiently(&tmp, &path)?;
+    Ok(())
+}
+
 /// Enabled, working plugins with at least one key; actions deckd does itself do not count.
 pub fn used<'a>(plugins: &'a [Plugin], enabled: &BTreeSet<String>, actions: &[String]) -> Vec<&'a Plugin> {
     plugins.iter().filter(|p| {
@@ -178,6 +201,18 @@ mod tests {
         let mut native = all.clone();
         native[0].actions[0].uuid = "com.ulanzi.ulanzistudio.sysmon.cpu".into();
         assert_eq!(used(&native, &on, &profile("com.ulanzi.ulanzistudio.sysmon.cpu")).len(), 0, "deckd does that itself");
+    }
+
+    #[test]
+    fn set_global_keeps_the_rest() {
+        let root = temp("plug-global");
+        std::fs::write(root.join("state.json"), r#"{"enabled":["a.b.c.d"],"global":{"x":1}}"#).unwrap();
+        set_global(&root, "a.b.c.d", &serde_json::json!({"t": 2})).unwrap();
+        assert!(enabled(&root, &mut Default::default()).contains("a.b.c.d"));
+        assert_eq!((global(&root).get("x").cloned(), global(&root).get("a.b.c.d").cloned()), (Some(serde_json::json!(1)), Some(serde_json::json!({"t": 2}))));
+        std::fs::write(root.join("state.json"), "broken").unwrap();
+        assert!(set_global(&root, "a.b.c.d", &Value::Null).is_err(), "a file the user broke is not overwritten");
+        assert_eq!(std::fs::read_to_string(root.join("state.json")).unwrap(), "broken");
     }
 
     #[test]

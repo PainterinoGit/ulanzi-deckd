@@ -542,6 +542,12 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
             runner.test_press(&page, key, &mut os);
         }
         let pause = if runner.step(&mut open, ulanzi, &mut os, &local_hms) == Step::Wait { 2000 } else { 0 };
+        // Ulanzi Studio's profile is only read: its plugin settings last until deckd ends.
+        for s in runner.take_saves().into_iter().filter(|_| source == profile::Source::Own) {
+            if let Err(e) = deckd_dir().and_then(|d| profile::own::set_param(&d.join(profile::own::DIR), &s.page, s.key, &s.action, &s.param)) {
+                tracing::warn!("plugin settings not saved: {e:#}");
+            }
+        }
         if let Err(exit) = tray_wait(tray, std::time::Duration::from_millis(pause)) {
             tracing::info!("{exit:?} from the tray or setup page");
             return Ok(exit);
