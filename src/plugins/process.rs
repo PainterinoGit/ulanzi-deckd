@@ -1,0 +1,173 @@
+//! The Node processes plugins run in. A job object ends a plugin and its helpers together with deckd.
+use super::Plugin;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The configured path, else Node on PATH, else the one Ulanzi Studio ships.
+pub fn find_node(configured: &str, path_var: &str, ulanzi: &[PathBuf]) -> Option<PathBuf> {
+    // Only full paths on PATH: "." must not pick up a node.exe lying around.
+    let on_path = std::env::split_paths(path_var).filter(|d| d.is_absolute()).map(|d| d.join("node.exe"));
+    let configured = Some(PathBuf::from(configured)).filter(|p| p.is_absolute());
+    configured.into_iter().chain(on_path).chain(ulanzi.iter().cloned()).find(|p| p.is_file())
+}
+
+pub fn ulanzi_nodes() -> Vec<PathBuf> {
+    ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(|v| std::env::var_os(v))
+        .map(|d| PathBuf::from(d).join(r"Ulanzi Studio\nodejs\node.exe")).collect()
+}
+
+pub struct Process {
+    child: std::process::Child,
+    job: windows_sys::Win32::Foundation::HANDLE,
+}
+
+fn kill_on_close_job(child: &std::process::Child) -> std::io::Result<windows_sys::Win32::Foundation::HANDLE> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::*;
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = std::mem::size_of_val(&limits) as u32;
+        if SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits as *const _ as _, size) == 0
+            || AssignProcessToJobObject(job, child.as_raw_handle() as _) == 0
+        {
+            let e = std::io::Error::last_os_error();
+            CloseHandle(job);
+            return Err(e);
+        }
+        Ok(job)
+    }
+}
+
+impl Process {
+    /// `node <program> 127.0.0.1 <port> de`, without a window; what the plugin prints is dropped.
+    pub fn spawn(node: &Path, plugin: &Plugin, port: u16) -> std::io::Result<Process> {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = std::process::Command::new(node)
+            .arg(&plugin.code)
+            .args(["127.0.0.1", &port.to_string(), "de"])
+            .current_dir(&plugin.dir)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        // shortcut: a helper started in the instant before this would escape; start suspended if that ever shows.
+        match kill_on_close_job(&child) {
+            Ok(job) => Ok(Process { child, job }),
+            Err(e) => {
+                let _ = child.kill();
+                Err(e)
+            }
+        }
+    }
+
+    pub fn exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // Closing the last handle of the job ends every process in it.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.job) };
+        let _ = self.child.wait();
+    }
+}
+
+/// When to start a plugin again after it ended on its own.
+#[derive(Default)]
+pub struct Restart {
+    tries: usize,
+    started: Option<Instant>,
+}
+
+impl Restart {
+    /// None: three tries are used up. Running for five minutes earns them back.
+    pub fn next(&mut self, now: Instant) -> Option<Instant> {
+        if self.started.is_some_and(|s| now.saturating_duration_since(s) >= Duration::from_secs(300)) {
+            self.tries = 0;
+        }
+        let pause = *[1, 5, 30].get(self.tries)?;
+        self.tries += 1;
+        let at = now + Duration::from_secs(pause);
+        self.started = Some(at);
+        Some(at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::testutil::temp;
+
+    #[test]
+    fn node_order() {
+        let root = temp("plug-node");
+        let make = |d: &str| {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+            std::fs::write(root.join(d).join("node.exe"), "").unwrap();
+            root.join(d).join("node.exe")
+        };
+        let (own, path, ulanzi) = (make("own"), make("path"), make("ulanzi"));
+        let var = std::env::join_paths([root.join("empty"), root.join("path")]).unwrap().into_string().unwrap();
+        let list = [ulanzi.clone()];
+        assert_eq!(find_node(own.to_str().unwrap(), &var, &list), Some(own));
+        assert_eq!(find_node(r"C:\no\node.exe", &var, &list), Some(path.clone()));
+        assert_eq!(find_node("", &var, &list), Some(path));
+        assert_eq!(find_node("", ".", &list), Some(ulanzi), "relative PATH entries are ignored");
+        assert_eq!(find_node("", "", &[]), None);
+    }
+
+    #[test]
+    fn restart_gives_up_after_three() {
+        let (mut r, mut t) = (Restart::default(), Instant::now());
+        for pause in [1, 5, 30] {
+            let at = r.next(t).unwrap();
+            assert_eq!(at - t, Duration::from_secs(pause));
+            t = at + Duration::from_secs(2);
+        }
+        assert_eq!(r.next(t), None);
+        let later = t + Duration::from_secs(300);
+        assert_eq!(r.next(later), Some(later + Duration::from_secs(1)));
+    }
+
+    fn alive(pid: &str) -> bool {
+        let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(pid)
+    }
+
+    #[test]
+    #[ignore = "needs Node.js: cargo test job_ends_child_processes -- --ignored"]
+    fn job_ends_child_processes() {
+        let node = find_node("", &std::env::var("PATH").unwrap(), &ulanzi_nodes()).expect("Node.js");
+        let dir = temp("plug-job");
+        std::fs::write(dir.join("app.js"), r#"
+            const { spawn } = require("child_process"), fs = require("fs");
+            const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+            setTimeout(() => fs.writeFileSync("pids", `${process.pid} ${c.pid} ${process.argv.slice(2).join(",")}`), 200);
+            setInterval(() => {}, 1000);
+        "#).unwrap();
+        let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), dir: dir.clone(), code: dir.join("app.js"), actions: vec![], private_api: false, problem: None };
+        let mut p = Process::spawn(&node, &plugin, 4711).unwrap();
+        let since = Instant::now();
+        let text = loop {
+            match std::fs::read_to_string(dir.join("pids")) {
+                Ok(t) if !t.is_empty() => break t,
+                _ => assert!(since.elapsed() < Duration::from_secs(10), "the script did not run"),
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let part: Vec<&str> = text.split(' ').collect();
+        assert_eq!(part[2], "127.0.0.1,4711,de");
+        assert!(!p.exited() && alive(part[0]) && alive(part[1]));
+        drop(p);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!alive(part[0]) && !alive(part[1]));
+    }
+}
