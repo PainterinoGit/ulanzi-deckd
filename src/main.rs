@@ -13,6 +13,7 @@ mod live;
 mod log;
 mod nav;
 mod obs;
+mod plugins;
 mod profile;
 mod render;
 mod report;
