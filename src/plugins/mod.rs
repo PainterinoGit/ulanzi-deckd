@@ -48,7 +48,61 @@ pub fn inside(dir: &Path, relative: &str) -> Option<PathBuf> {
             _ => return None,
         }
     }
-    any.then_some(out)
+    if !any {
+        return None;
+    }
+    // A junction or symlink on the way must not lead out of the folder.
+    match std::fs::canonicalize(&out) {
+        Ok(real) => real.starts_with(std::fs::canonicalize(dir).ok()?).then_some(out),
+        Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then_some(out),
+    }
+}
+
+/// What `f` writes to the log (info and above). One subscriber for all tests: one per thread
+/// would race with the other threads for tracing's cache of what is wanted.
+#[cfg(test)]
+pub fn logged(f: impl FnOnce()) -> String {
+    use std::cell::RefCell;
+    thread_local! { static LOG: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) }; }
+    struct Mine;
+    impl std::io::Write for Mine {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            LOG.with_borrow_mut(|l| if let Some(l) = l { l.extend_from_slice(b) });
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| tracing_subscriber::fmt().with_writer(|| Mine).with_max_level(tracing::Level::INFO).init());
+    LOG.set(Some(Vec::new()));
+    f();
+    String::from_utf8_lossy(&LOG.take().unwrap_or_default()).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inside_refuses_a_link_that_leads_out() {
+        let root = crate::profile::testutil::temp("plug-link");
+        let (dir, away) = (root.join("plugin"), root.join("away"));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::write(away.join("secret.png"), "x").unwrap();
+        std::fs::write(dir.join("assets/own.png"), "x").unwrap();
+        for (link, to) in [("out", away.clone()), ("in", dir.join("assets"))] {
+            // A junction needs no special rights.
+            let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(dir.join(link)).arg(to).output().unwrap();
+            assert!(made.status.success());
+        }
+        assert_eq!(inside(&dir, "out/secret.png"), None);
+        assert_eq!(inside(&dir, "out"), None);
+        assert!(inside(&dir, "in/own.png").is_some(), "a link within the folder is fine");
+        assert!(inside(&dir, "assets/not-there.png").is_some());
+    }
 }
 
 /// Actions deckd does itself stay with deckd.

@@ -170,7 +170,7 @@ mod tests {
     const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><defs><radialGradient id="g"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#000"/></radialGradient></defs><rect width="144" height="144" fill="url(#g)"/><text x="72" y="90" text-anchor="middle" fill="#fff" font-family="Segoe UI" font-size="60">42</text></svg>"##;
 
     fn demo() -> Plugin {
-        super::super::store::scan(std::path::Path::new("tests/fixtures/plugins")).remove(0)
+        super::super::store::scan(std::path::Path::new("tests/fixtures/plugins"), &mut Default::default()).remove(0)
     }
     fn b64(bytes: &[u8]) -> String {
         base64::engine::general_purpose::STANDARD.encode(bytes)

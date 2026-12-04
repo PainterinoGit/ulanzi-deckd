@@ -50,30 +50,41 @@ fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
 }
 
 /// Every plugin folder with a readable manifest; of two with one ID the first by folder name counts.
-pub fn scan(root: &Path) -> Vec<Plugin> {
+/// `warned`: broken folders already named in the log.
+pub fn scan(root: &Path, warned: &mut BTreeSet<PathBuf>) -> Vec<Plugin> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path())
         .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".ulanziPlugin"))).collect();
     dirs.sort();
     let mut seen = BTreeSet::new();
-    dirs.into_iter().filter_map(|dir| match read(dir) {
-        Ok(p) => seen.insert(p.id.clone()).then_some(p),
+    dirs.into_iter().filter_map(|dir| match read(dir.clone()) {
+        Ok(p) => {
+            warned.remove(&dir);
+            seen.insert(p.id.clone()).then_some(p)
+        }
         Err(e) => {
-            tracing::warn!("a plugin folder is skipped: {e}");
+            if warned.insert(dir) {
+                tracing::warn!("a plugin folder is skipped: {e}");
+            }
             None
         }
     }).collect()
 }
 
 /// IDs switched on in `state.json`.
-pub fn enabled(root: &Path) -> BTreeSet<String> {
+pub fn enabled(root: &Path, warned: &mut BTreeSet<PathBuf>) -> BTreeSet<String> {
     let path = root.join("state.json");
     if !path.exists() {
         return BTreeSet::new();
     }
     match json(&path) {
-        Ok(v) => v["enabled"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect(),
+        Ok(v) => {
+            warned.remove(&path);
+            v["enabled"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
+        }
         Err(e) => {
-            tracing::warn!("plugins/state.json unreadable, all plugins stay off: {e}");
+            if warned.insert(path) {
+                tracing::warn!("plugins/state.json unreadable, all plugins stay off: {e}");
+            }
             BTreeSet::new()
         }
     }
@@ -107,7 +118,7 @@ mod tests {
 
     #[test]
     fn reads_manifest() {
-        let all = scan(Path::new(FIXTURES));
+        let all = scan(Path::new(FIXTURES), &mut Default::default());
         assert_eq!(all.len(), 1);
         let p = &all[0];
         assert_eq!((p.id.as_str(), p.name.as_str(), p.version.as_str(), p.private_api), ("dev.deckd.test.demo", "Demo", "1.0.0", false));
@@ -127,10 +138,25 @@ mod tests {
         plugin_dir(&root, "d", "\u{feff}{\"UUID\":\"a.b.c.d\",\"Type\":\"JavaScript\",\"CodePath\":\"plugin/app.js\",\"PrivateAPI\":true}");
         plugin_dir(&root, "e", "broken");
         plugin_dir(&root, "f", r#"{"UUID":"a.b.c.d","Type":"JavaScript","CodePath":"plugin/app.js"}"#);
-        let all = scan(&root);
+        let all = scan(&root, &mut Default::default());
         assert_eq!(all.iter().map(|p| (p.id.as_str(), p.problem.is_some())).collect::<Vec<_>>(),
             [("a.b.c.a", true), ("a.b.c.b", true), ("a.b.c.c", true), ("a.b.c.d", false)]);
         assert!(all[3].private_api);
+    }
+
+    #[test]
+    fn a_broken_folder_warns_once() {
+        let root = temp("plug-warn");
+        plugin_dir(&root, "e", "broken");
+        std::fs::write(root.join("state.json"), "broken").unwrap();
+        let mut warned = BTreeSet::new();
+        let log = crate::plugins::logged(|| {
+            for _ in 0..3 {
+                scan(&root, &mut warned);
+                enabled(&root, &mut warned);
+            }
+        });
+        assert_eq!(log.lines().count(), 2, "folder and state file: {log}");
     }
 
     #[test]
@@ -144,7 +170,7 @@ mod tests {
 
     #[test]
     fn used_needs_enabled_and_a_key() {
-        let all = scan(Path::new(FIXTURES));
+        let all = scan(Path::new(FIXTURES), &mut Default::default());
         let on: BTreeSet<String> = [all[0].id.clone()].into();
         assert_eq!(used(&all, &on, &profile("dev.deckd.test.demo.one")).len(), 1);
         assert_eq!(used(&all, &BTreeSet::new(), &profile("dev.deckd.test.demo.one")).len(), 0, "switched off");
@@ -157,8 +183,8 @@ mod tests {
     #[test]
     fn enabled_reads_the_state_file() {
         let root = temp("plug-state");
-        assert!(enabled(&root).is_empty());
+        assert!(enabled(&root, &mut Default::default()).is_empty());
         std::fs::write(root.join("state.json"), r#"{"enabled":["a.b.c.d"]}"#).unwrap();
-        assert!(enabled(&root).contains("a.b.c.d"));
+        assert!(enabled(&root, &mut Default::default()).contains("a.b.c.d"));
     }
 }

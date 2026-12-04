@@ -50,6 +50,8 @@ pub trait Os {
     fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, String, crate::device::KeyView)> {
         Vec::new()
     }
+    /// The deck is gone: nobody can let go of a held plugin key any more.
+    fn plugins_release(&mut self) {}
     /// System metrics for the dashboard keys.
     fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
         None
@@ -128,6 +130,11 @@ impl Os for WinOs {
     }
     fn plugins_press(&mut self, key: crate::key::KeyId, down: bool) -> bool {
         self.plugins.as_mut().is_some_and(|h| h.press(key, down))
+    }
+    fn plugins_release(&mut self) {
+        if let Some(h) = &mut self.plugins {
+            h.release();
+        }
     }
     fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, String, crate::device::KeyView)> {
         use crate::plugins::host::Want;

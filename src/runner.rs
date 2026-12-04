@@ -436,6 +436,11 @@ impl Runner {
             return;
         }
         tracing::debug!("test press {key:?} -> {}", def.action);
+        // A plugin only has the keys of the page on screen.
+        if page == self.nav.current() && os.plugins_press(key, true) {
+            os.plugins_press(key, false);
+            return;
+        }
         if def.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave" && self.obs.stream {
             os.twitch_clip();
         }
@@ -457,11 +462,11 @@ impl Runner {
                 os: &mut dyn Os, time_hms: &dyn Fn() -> String) -> Step {
         self.status.lock().expect("status lock").ulanzi_running = ulanzi_running;
         if ulanzi_running {
+            // Ulanzi Studio runs its own copy of every plugin.
+            os.plugins_show(&[], &[]);
             if self.deck.take().is_some() {
                 tracing::info!("Ulanzi Studio started: deck released");
                 self.status.lock().expect("status lock").deck = crate::status::Part::Off;
-                // Ulanzi Studio runs its own copy of every plugin.
-                os.plugins_show(&[], &[]);
             }
             return Step::Wait;
         }
@@ -480,6 +485,7 @@ impl Runner {
                     self.last_error = Some(msg);
                 }
                 self.deck = None; // reconnect next time, page stack is kept
+                os.plugins_release();
                 Step::Wait
             }
         }
@@ -1100,8 +1106,10 @@ mod tests {
         presses: Vec<(KeyId, bool)>,
         pending: Vec<(KeyId, String, KeyView)>,
         opened: usize,
+        released: usize,
     }
     impl Os for PluginOs {
+        fn plugins_release(&mut self) { self.released += 1; }
         fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
         fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
         fn locked(&mut self) -> bool { self.locked }
@@ -1189,6 +1197,37 @@ mod tests {
         turn(&mut r, &mock, &mut os, None);
         assert!(mock.borrow().updated.is_empty());
         assert!(!r.page_views().contains(&(PK, picture())));
+    }
+
+    #[test]
+    fn unplugging_releases_plugin_keys() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, Some(key("4_2")));
+        assert_eq!(os.released, 0);
+        mock.borrow_mut().fail_next = true;
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(os.released, 1);
+    }
+
+    #[test]
+    fn test_press_reaches_a_plugin_key_on_the_shown_page() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        let page = r.nav.current().to_string();
+        r.test_press("another page", PK, &mut os);
+        assert!(os.presses.is_empty());
+        r.test_press(&page, PK, &mut os);
+        assert_eq!(os.presses, [(PK, true), (PK, false)]);
+        assert_eq!(os.opened, 0);
+    }
+
+    #[test]
+    fn ulanzi_studio_ends_plugins_without_a_deck_too() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        r.step(&mut open, true, &mut os, &|| "12:00:00".into());
+        assert_eq!(os.shows.last(), Some(&(vec![], vec![])));
     }
 
     #[test]

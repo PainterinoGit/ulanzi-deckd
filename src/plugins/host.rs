@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const NOTICE_MAX: usize = 200;
+const RESTART_LINES: u8 = 3;
 /// How long after a key press its plugin may open a page or send hotkeys.
 const AFTER_PRESS: Duration = Duration::from_secs(3);
 const HOTKEYS: u8 = 8;
@@ -45,9 +46,16 @@ struct Running {
     plugin: Plugin,
     child: Option<Box<dyn Child>>,
     connected: bool,
-    restart: process::Restart,
     again: Option<Instant>,
     asks: Asks,
+}
+
+/// What deckd remembers about a plugin for as long as it runs, also while no key uses it.
+#[derive(Default)]
+struct Past {
+    restart: process::Restart,
+    /// Restarts already named in the log.
+    warned: u8,
 }
 
 /// What a plugin may still ask of the PC.
@@ -81,6 +89,8 @@ pub struct Host {
     enabled: std::collections::BTreeSet<String>,
     actions: Option<Vec<String>>,
     running: BTreeMap<String, Running>,
+    past: HashMap<String, Past>,
+    warned: std::collections::BTreeSet<PathBuf>,
     server: Option<Server>,
     painter: Option<Painter>,
     shown: Vec<Shown>,
@@ -114,7 +124,7 @@ impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
             spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
-            running: BTreeMap::new(), server: None, painter: None, shown: Vec::new(), views: HashMap::new(),
+            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), views: HashMap::new(),
             settings: HashMap::new(), global: HashMap::new(), pressed: HashMap::new(),
         }
     }
@@ -142,8 +152,8 @@ impl Host {
     /// Which plugins have to run (`actions`: every action of the profile) and which keys are on screen.
     pub fn show(&mut self, actions: &[String], visible: &[(KeyId, String, KeyDef)], now: Instant) {
         if self.actions.as_deref() != Some(actions) {
-            self.found = store::scan(&self.root);
-            self.enabled = store::enabled(&self.root);
+            self.found = store::scan(&self.root, &mut self.warned);
+            self.enabled = store::enabled(&self.root, &mut self.warned);
             self.actions = Some(actions.to_vec());
         }
         let wanted: Vec<Plugin> = store::used(&self.found, &self.enabled, actions).into_iter().cloned().collect();
@@ -153,10 +163,15 @@ impl Host {
                 server.forget(&id);
             }
             self.running.remove(&id);
+            self.pressed.retain(|_, (p, ..)| *p != id);
             tracing::info!("plugin {id} ended: no key uses it");
         }
         for plugin in wanted {
             if self.running.contains_key(&plugin.id) {
+                continue;
+            }
+            // Given up stays given up, also when its keys went and came back.
+            if self.past.get(&plugin.id).is_some_and(|p| p.restart.gave_up()) {
                 continue;
             }
             if self.server.is_none() {
@@ -173,29 +188,31 @@ impl Host {
                 }
             }
             let id = plugin.id.clone();
-            self.running.insert(id.clone(), Running { plugin, child: None, connected: false, restart: Default::default(), again: None, asks: Default::default() });
+            self.running.insert(id.clone(), Running { plugin, child: None, connected: false, again: None, asks: Default::default() });
             self.start(&id, now);
         }
-        if self.running.is_empty() {
-            self.server = None;
-            self.painter = None;
-        }
+        self.rest();
         self.arrange(visible);
     }
 
     fn start(&mut self, id: &str, now: Instant) {
         let (Some(server), Some(r)) = (&self.server, self.running.get_mut(id)) else { return };
-        r.again = None;
+        // A restart was announced when the plugin ended.
+        let retry = r.again.take().is_some();
+        let past = self.past.entry(id.to_string()).or_default();
         match (self.spawn)(&r.plugin, server.port()) {
             Ok(child) => {
                 server.allow(id, child.pid());
                 r.child = Some(child);
-                tracing::info!("plugin {id} started");
+                past.restart.began(now);
+                if !retry {
+                    tracing::info!("plugin {id} started");
+                }
             }
             Err(e) => {
-                r.again = r.restart.next(now);
+                r.again = past.restart.next(now);
                 // Once per plugin: the retries that follow stay quiet.
-                if r.restart.tries() <= 1 {
+                if past.restart.tries() <= 1 && !retry {
                     tracing::warn!("plugin {id} did not start: {e}");
                 }
             }
@@ -244,6 +261,21 @@ impl Host {
         let Some((plugin, ctx, param)) = self.pressed.remove(&key) else { return false };
         self.send(&plugin, proto::event("keyup", &ctx, &param));
         true
+    }
+
+    /// Lets go of every held key: the deck that held it is gone.
+    pub fn release(&mut self) {
+        for (_, (plugin, ctx, param)) in std::mem::take(&mut self.pressed) {
+            self.send(&plugin, proto::event("keyup", &ctx, &param));
+        }
+    }
+
+    /// Without a process that runs or is about to: no server, no fonts.
+    fn rest(&mut self) {
+        if self.running.values().all(|r| r.child.is_none() && r.again.is_none()) {
+            self.server = None;
+            self.painter = None;
+        }
     }
 
     pub fn poll(&mut self, now: Instant) -> Poll {
@@ -340,12 +372,20 @@ impl Host {
             if r.child.as_mut().is_some_and(|c| c.exited()) {
                 r.child = None;
                 r.connected = false;
-                r.again = r.restart.next(now);
+                let past = self.past.entry(id.clone()).or_default();
+                r.again = past.restart.next(now);
                 if let Some(server) = &self.server {
                     server.forget(id);
                 }
+                // The next run never saw these keys go down.
+                self.pressed.retain(|_, (p, ..)| p != id);
                 match r.again {
-                    Some(_) => tracing::warn!("plugin {id} ended, starting it again"),
+                    // A plugin that crashes now and then must not fill the log.
+                    Some(_) if past.warned < RESTART_LINES => {
+                        past.warned += 1;
+                        tracing::warn!("plugin {id} ended, starting it again");
+                    }
+                    Some(_) => tracing::debug!("plugin {id} ended, starting it again"),
                     None => tracing::warn!("plugin {id} keeps ending; left alone until deckd restarts"),
                 }
             } else if r.child.is_none() && r.again.is_some_and(|at| now >= at) {
@@ -355,6 +395,7 @@ impl Host {
         for id in due {
             self.start(&id, now);
         }
+        self.rest();
     }
 }
 
@@ -675,6 +716,80 @@ mod tests {
         h.poll(now);
         h.poll(now + Duration::from_secs(100));
         assert_eq!(f.started.get(), 4);
+    }
+
+    /// Lets the plugin die and polls through the pause that follows.
+    fn die(h: &mut Host, f: &Fake, now: &mut Instant, ran: u64) {
+        *now += Duration::from_secs(ran);
+        f.dead.set(true);
+        h.poll(*now);
+        *now += Duration::from_secs(40);
+        h.poll(*now);
+    }
+
+    #[test]
+    fn each_restart_writes_one_line() {
+        let (mut h, f) = host("host-lines");
+        let mut now = Instant::now();
+        let log = crate::plugins::logged(|| {
+            h.show(&actions(), &on_screen(), now);
+            for _ in 0..4 {
+                die(&mut h, &f, &mut now, 0);
+            }
+        });
+        assert_eq!(log.lines().count(), 5, "started, three restarts, given up: {log}");
+    }
+
+    #[test]
+    fn rare_crashes_are_restarted_without_filling_the_log() {
+        let (mut h, f) = host("host-rare");
+        let mut now = Instant::now();
+        let log = crate::plugins::logged(|| {
+            h.show(&actions(), &on_screen(), now);
+            for _ in 0..8 {
+                die(&mut h, &f, &mut now, 400);
+            }
+        });
+        assert_eq!(f.started.get(), 9);
+        assert_eq!(log.lines().count(), 4, "{log}");
+    }
+
+    #[test]
+    fn a_plugin_that_gave_up_stays_off_and_frees_server_and_fonts() {
+        let (mut h, f) = host("host-gaveup");
+        let mut now = Instant::now();
+        h.show(&actions(), &on_screen(), now);
+        for _ in 0..4 {
+            die(&mut h, &f, &mut now, 0);
+        }
+        assert!(h.port().is_none() && h.painter.is_none());
+        h.show(&[], &[], now);
+        h.show(&actions(), &on_screen(), now + Duration::from_secs(1000));
+        assert_eq!(f.started.get(), 4);
+        assert!(h.port().is_none());
+    }
+
+    #[test]
+    fn held_keys_are_released_when_the_deck_goes() {
+        let (mut h, _f, mut p, _) = up("host-release");
+        h.press(K, true);
+        h.release();
+        let heard: Vec<_> = (0..3).map(|_| p.hear()["cmd"].as_str().unwrap().to_string()).collect();
+        assert_eq!(heard, ["keydown", "run", "keyup"]);
+        assert!(!h.press(K, false), "nothing is held any more");
+    }
+
+    #[test]
+    fn a_plugin_that_ends_forgets_held_keys() {
+        let (mut h, f, _p, _) = up("host-held-dead");
+        h.press(K, true);
+        f.dead.set(true);
+        h.poll(Instant::now());
+        assert!(!h.press(K, false), "the next run never saw the key go down");
+        let (mut h, _f, _p, _) = up("host-held-gone");
+        h.press(K, true);
+        h.show(&[], &[], Instant::now());
+        assert!(!h.press(K, false));
     }
 
     #[test]

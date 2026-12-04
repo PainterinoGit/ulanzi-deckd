@@ -89,6 +89,7 @@ impl Drop for Process {
 pub struct Restart {
     tries: usize,
     started: Option<Instant>,
+    gave_up: bool,
 }
 
 impl Restart {
@@ -97,16 +98,26 @@ impl Restart {
         self.tries
     }
 
+    pub fn gave_up(&self) -> bool {
+        self.gave_up
+    }
+
+    /// The plugin runs since `now`.
+    pub fn began(&mut self, now: Instant) {
+        self.started = Some(now);
+    }
+
     /// None: three tries are used up. Running for five minutes earns them back.
     pub fn next(&mut self, now: Instant) -> Option<Instant> {
-        if self.started.is_some_and(|s| now.saturating_duration_since(s) >= Duration::from_secs(300)) {
+        if self.started.take().is_some_and(|s| now.saturating_duration_since(s) >= Duration::from_secs(300)) {
             self.tries = 0;
         }
-        let pause = *[1, 5, 30].get(self.tries)?;
+        let Some(&pause) = [1, 5, 30].get(self.tries) else {
+            self.gave_up = true;
+            return None;
+        };
         self.tries += 1;
-        let at = now + Duration::from_secs(pause);
-        self.started = Some(at);
-        Some(at)
+        Some(now + Duration::from_secs(pause))
     }
 }
 
@@ -142,8 +153,21 @@ mod tests {
             t = at + Duration::from_secs(2);
         }
         assert_eq!(r.next(t), None);
+        r.began(t);
         let later = t + Duration::from_secs(300);
         assert_eq!(r.next(later), Some(later + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn only_a_long_run_earns_tries_back() {
+        let (mut r, t) = (Restart::default(), Instant::now());
+        r.next(t);
+        // Never ran since: time passing alone earns nothing.
+        let later = t + Duration::from_secs(1000);
+        assert_eq!(r.next(later), Some(later + Duration::from_secs(5)));
+        r.next(later);
+        assert_eq!(r.next(later), None);
+        assert!(r.gave_up());
     }
 
     fn alive(pid: &str) -> bool {

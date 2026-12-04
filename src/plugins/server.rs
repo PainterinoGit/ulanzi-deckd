@@ -12,6 +12,8 @@ use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
 const MESSAGE_MAX: usize = 2 << 20;
 const CONNECTIONS: usize = 16;
+/// Of one process: its plugin and one attempt to come back.
+const PER_PROCESS: usize = 2;
 /// Messages not yet fetched: with MESSAGE_MAX this bounds the memory while nobody fetches (deck unplugged).
 const QUEUE: usize = 32;
 const HELLO: Duration = Duration::from_secs(5);
@@ -28,12 +30,17 @@ type Plugins = HashMap<String, Slot>;
 #[derive(Default)]
 struct Shared {
     stop: AtomicBool,
-    open: AtomicUsize,
+    /// Process of every open connection.
+    open: Mutex<Vec<u32>>,
     serial: AtomicUsize,
     plugins: Mutex<Plugins>,
 }
 
 impl Shared {
+    fn open(&self) -> MutexGuard<'_, Vec<u32>> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn plugins(&self) -> MutexGuard<'_, Plugins> {
         self.plugins.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -65,14 +72,20 @@ impl Server {
                 if !s.plugins().values().any(|slot| slot.pid == pid) {
                     continue;
                 }
-                if s.open.fetch_add(1, Ordering::SeqCst) >= CONNECTIONS {
-                    s.open.fetch_sub(1, Ordering::SeqCst);
-                    continue;
+                {
+                    let mut open = s.open();
+                    if open.len() >= CONNECTIONS || open.iter().filter(|p| **p == pid).count() >= PER_PROCESS {
+                        continue;
+                    }
+                    open.push(pid);
                 }
                 let (s, tx) = (s.clone(), tx.clone());
                 std::thread::spawn(move || {
                     connection(stream, pid, &s, &tx);
-                    s.open.fetch_sub(1, Ordering::SeqCst);
+                    let mut open = s.open();
+                    if let Some(i) = open.iter().position(|p| *p == pid) {
+                        open.swap_remove(i);
+                    }
                 });
             }
         });
@@ -361,6 +374,14 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         let held = s.poll().len();
         assert!(held <= 40, "{held}");
+    }
+
+    #[test]
+    fn one_process_cannot_take_every_place() {
+        let s = server();
+        let _silent: Vec<_> = (0..2).map(|_| TcpStream::connect(("127.0.0.1", s.port())).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(connect(s.port(), None).is_none());
     }
 
     #[test]
