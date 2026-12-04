@@ -56,8 +56,55 @@ fn download(url: &str, https: bool, max: u64) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Downloads the newest package into the fresh folder `into` and returns its installer; `check` sees every program.
-pub fn fetch(src: &Source, into: &Path, check: &dyn Fn(&Path) -> anyhow::Result<()>) -> anyhow::Result<PathBuf> {
+/// The unpacked package: its installer and what every file must hold.
+#[derive(Debug)]
+pub struct Package {
+    pub setup: PathBuf,
+    folder: PathBuf,
+    files: Vec<(std::ffi::OsString, Vec<u8>)>,
+}
+
+/// SYSTEM and administrators: everything. The owner (deckd's user, not elevated): read, run and delete, but add
+/// nothing and change no permissions. The owner entry replaces the rights an owner otherwise always has.
+const SEALED: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1300e9;;;OW)";
+
+fn set_permissions(folder: &Path, sddl: &str) -> anyhow::Result<()> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+    use windows_sys::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION};
+    let (path, text) = (wide(folder.as_os_str()), wide(sddl.as_ref()));
+    unsafe {
+        let mut descriptor = std::ptr::null_mut();
+        ensure!(ConvertStringSecurityDescriptorToSecurityDescriptorW(text.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) != 0, "Berechtigungen nicht lesbar");
+        let set = SetFileSecurityW(path.as_ptr(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+        LocalFree(descriptor as _);
+        ensure!(set != 0, "der Download-Ordner lässt sich nicht verriegeln");
+    }
+    Ok(())
+}
+
+impl Package {
+    /// The installer runs as administrator and would load what lies beside it. So before it starts, nothing can be
+    /// added to its folder and no file changed (as long as the returned handles live); then the folder must hold
+    /// exactly the package.
+    pub fn seal(&self) -> anyhow::Result<Vec<std::fs::File>> {
+        set_permissions(&self.folder, SEALED)?;
+        let mut held = Vec::new();
+        for (name, expected) in &self.files {
+            // No writing, renaming or deleting while this is open; it also keeps the folders above in place.
+            let mut file = std::fs::OpenOptions::new().read(true).share_mode(1 /* FILE_SHARE_READ */).open(self.folder.join(name))?;
+            let mut found = Vec::new();
+            (&mut file).take(expected.len() as u64 + 1).read_to_end(&mut found)?;
+            ensure!(found == *expected, "eine Datei des Pakets wurde verändert");
+            held.push(file);
+        }
+        ensure!(std::fs::read_dir(&self.folder)?.count() == self.files.len(), "im Download-Ordner liegen fremde Dateien");
+        Ok(held)
+    }
+}
+
+/// Downloads the newest package into the fresh folder `into`; `check` sees every program.
+pub fn fetch(src: &Source, into: &Path, check: &dyn Fn(&Path) -> anyhow::Result<()>) -> anyhow::Result<Package> {
     let https = src.page.starts_with("https:");
     // Without the page the known package still installs.
     let page = download(src.page, https, PAGE_MAX).unwrap_or_default();
@@ -65,30 +112,30 @@ pub fn fetch(src: &Source, into: &Path, check: &dyn Fn(&Path) -> anyhow::Result<
     if into.exists() {
         std::fs::remove_dir_all(into).context("der Download-Ordner lässt sich nicht leeren")?;
     }
-    std::fs::create_dir_all(into)?;
+    if let Some(parent) = into.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::create_dir(into).context("der Download-Ordner lässt sich nicht anlegen")?;
+    let mut files = Vec::new();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(package)).context("der Download ist kein ZIP")?;
     let (mut programs, mut unpacked) = (Vec::new(), 0u64);
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
         let name = entry.enclosed_name().context("das Paket will außerhalb seines Ordners schreiben")?;
         let path = into.join(&name);
-        if entry.is_dir() {
-            std::fs::create_dir_all(&path)?;
-            continue;
-        }
+        // VB-Audio's package is flat, and only one folder has to be sealed.
+        ensure!(!entry.is_dir() && name.components().count() == 1, "das Paket enthält Unterordner");
         // Windows drops trailing dots and spaces, so "x.dll." is a DLL too.
         let lower = name.to_string_lossy().to_ascii_lowercase();
         let lower = lower.trim_end_matches(['.', ' ']);
         // An installer run as administrator would load a DLL lying beside it.
         ensure!(!lower.ends_with(".dll"), "das Paket enthält eine DLL");
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         let mut bytes = Vec::new();
         (&mut entry).take(ZIP_MAX + 1).read_to_end(&mut bytes)?;
         unpacked += bytes.len() as u64;
         ensure!(unpacked <= 4 * ZIP_MAX, "das Paket ist unerwartet groß");
-        std::fs::write(&path, bytes)?;
+        std::fs::write(&path, &bytes)?;
+        files.push((name.into_os_string(), bytes));
         if lower.ends_with(".exe") {
             programs.push(path);
         }
@@ -98,7 +145,7 @@ pub fn fetch(src: &Source, into: &Path, check: &dyn Fn(&Path) -> anyhow::Result<
     }
     let setup = into.join(SETUP);
     ensure!(programs.contains(&setup), "im Paket fehlt {SETUP}");
-    Ok(setup)
+    Ok(Package { setup, folder: into.to_path_buf(), files })
 }
 
 fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
@@ -304,14 +351,13 @@ pub struct Setup<'a> {
 }
 
 fn installed(s: &Setup, d: &dyn Devices, dir: &Path, config: &Path, job: &Job) -> anyhow::Result<&'static str> {
-    let exe = fetch(s.src, dir, s.check)?;
-    // Nobody swaps the program between the check and the administrator prompt: no writing while this is open.
-    let held = std::fs::OpenOptions::new().read(true).share_mode(1 /* FILE_SHARE_READ */).open(&exe)?;
-    (s.check)(&exe)?;
+    let package = fetch(s.src, dir, s.check)?;
+    // Held until the installer ended: the checked bytes are the ones that run.
+    let held = package.seal()?;
     let before = Defaults::of(d);
     remember(config, &before)?;
     job.set("waiting", String::new());
-    let launched = (s.launch)(&exe);
+    let launched = (s.launch)(&package.setup);
     drop(held);
     if let Err(e) = launched {
         restore(d, &before);
@@ -449,6 +495,43 @@ mod tests {
         assert!(!root.join("escaped.txt").exists());
     }
 
+    fn fetched(tag: &str) -> (Package, PathBuf) {
+        let dir = temp(tag).join("vbcable");
+        (fetch(&site(&PACK), &dir, &trusted).unwrap(), dir)
+    }
+
+    #[test]
+    fn sealed_folder_takes_nothing_new() {
+        let (package, dir) = fetched("cable-seal");
+        let held = package.seal().unwrap();
+        assert!(std::fs::write(dir.join("version.dll"), b"MZ").is_err(), "no planted DLL beside the installer");
+        assert!(std::fs::create_dir(dir.join("VBCABLE_Setup_x64.exe.local")).is_err());
+        assert!(std::fs::write(&package.setup, b"MZ other").is_err());
+        assert!(std::fs::rename(&dir, dir.with_extension("away")).is_err());
+        drop(held);
+        std::fs::remove_dir_all(&dir).expect("deckd can still clear it away");
+    }
+
+    #[test]
+    fn a_file_planted_before_the_seal_is_noticed() {
+        let (package, dir) = fetched("cable-planted");
+        std::fs::write(dir.join("version.dll"), b"MZ").unwrap();
+        assert!(package.seal().is_err());
+    }
+
+    #[test]
+    fn a_file_changed_before_the_seal_is_noticed() {
+        let (package, _) = fetched("cable-changed");
+        std::fs::write(&package.setup, b"MZ other").unwrap();
+        assert!(package.seal().is_err());
+    }
+
+    #[test]
+    fn a_package_with_folders_is_refused() {
+        let src = site(&["VBCABLE_Setup_x64.exe", "more/file.inf"]);
+        assert!(fetch(&src, &temp("cable-folder").join("vbcable"), &trusted).is_err());
+    }
+
     #[test]
     fn unsigned_installer_is_refused() {
         let src = site(&PACK);
@@ -461,6 +544,7 @@ mod tests {
         let d = Fake::with(MIC.0);
         let (job, dir, config) = run("cable-steal", &d, &|exe| {
             assert!(exe.ends_with("VBCABLE_Setup_x64.exe") && exe.is_file());
+            assert!(std::fs::write(exe.with_file_name("version.dll"), b"MZ").is_err(), "sealed while it runs");
             d.set_default(CABLE_IN.0)?;
             d.set_default(CABLE_OUT.0)
         });
