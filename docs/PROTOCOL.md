@@ -65,3 +65,14 @@ Index → key: `col = index % 5`, `row = index / 5`, key name `"{col}_{row}"` as
   and scaled `viewBox`es did not render. Titles therefore go into the manifest, not into the SVG.
 - **Device bug** (from strmdck): the ZIP byte at offset `1016 + k·1024` (first byte of each continuation report)
   must not be `00` or `7c`. deckd adds a stored `dummy.txt` of growing length until no such byte remains.
+
+## Plugins (Ulanzi, as deckd hosts them)
+
+- Start: `node <CodePath> 127.0.0.1 <port> de`; the plugin opens a WebSocket and sends `connected` with its UUID.
+- To the plugin: `add` for each of its keys on the page shown, `clear` when they leave; `keydown` and `run` on press,
+  `keyup` on release; `didReceiveSettings`, `didReceiveGlobalSettings`.
+- From the plugin: `state` (`type` 0 manifest state, 1 base64, 2 file, 3/4 GIF – ignored), `setSettings`,
+  `paramfromplugin`, `getSettings`, global settings, `openurl` (http/https), `hotkey`, `toast`, `logMessage`.
+  The SDK acknowledges what it receives by echoing it with a `code`; deckd ignores those.
+- The SDK has no authentication: deckd accepts only connections of processes it started.
+- Not documented by Ulanzi and so deckd's choice: the order of `run` and `keyup`, and `add`/`clear` on page changes.

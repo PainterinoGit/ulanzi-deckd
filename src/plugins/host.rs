@@ -424,6 +424,59 @@ mod tests {
         (h, f, p, id)
     }
 
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let target = to.join(e.file_name());
+            if e.path().is_dir() {
+                copy(&e.path(), &target);
+            } else {
+                std::fs::copy(e.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// DECKD_TEST_PLUGIN: a copy of the system monitor plugin, renamed to dev.deckd.test.sysmon.
+    #[test]
+    #[ignore = "needs Node.js and a plugin: DECKD_TEST_PLUGIN=<folder> cargo test real_plugin_draws -- --ignored"]
+    fn real_plugin_draws() {
+        let from = PathBuf::from(std::env::var_os("DECKD_TEST_PLUGIN").expect("DECKD_TEST_PLUGIN"));
+        let root = temp("host-real");
+        copy(&from, &root.join("test.ulanziPlugin"));
+        std::fs::write(root.join("state.json"), r#"{"enabled":["dev.deckd.test.sysmon"]}"#).unwrap();
+        let keys: Vec<(KeyId, String, KeyDef)> = ["cpu", "gpu", "mute"].iter().enumerate().map(|(i, m)| {
+            let def = KeyDef { action: format!("dev.deckd.test.sysmon.{m}"), ..def() };
+            (KeyId { col: i as u8, row: 0 }, "page".to_string(), def)
+        }).collect();
+        let actions: Vec<String> = keys.iter().map(|(_, _, d)| d.action.clone()).collect();
+        let mut h = Host::new(root, String::new());
+        let since = Instant::now();
+        h.show(&actions, &keys, since);
+        let mut drawn = std::collections::BTreeMap::new();
+        while drawn.len() < 3 && since.elapsed() < Duration::from_secs(10) {
+            drawn.extend(h.poll(Instant::now()).views);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(drawn.len(), 3, "every key got a picture");
+        assert!(drawn.values().all(|v| v.icon.as_ref().is_some_and(|(ext, b)| ext == "png" && b.get(1..4) == Some(b"PNG"))));
+        for (key, view) in &drawn {
+            std::fs::write(from.parent().unwrap().join(format!("key-{key}.png")), &view.icon.as_ref().unwrap().1).unwrap();
+        }
+        // Leaving the page and coming back draws again.
+        h.show(&actions, &[], Instant::now());
+        std::thread::sleep(Duration::from_millis(500));
+        h.poll(Instant::now());
+        h.show(&actions, &keys, Instant::now());
+        let again = Instant::now();
+        let mut back = 0;
+        while back == 0 && again.elapsed() < Duration::from_secs(8) {
+            back = h.poll(Instant::now()).views.len();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(back > 0, "pictures after coming back");
+        drop(h);
+    }
+
     #[test]
     fn nothing_runs_without_a_used_plugin() {
         let (mut h, f) = host("host-idle");

@@ -136,6 +136,19 @@ level = "info"
 Without a chosen setting, the Discord volume key steps through 50 / 100 / 150 / 200 % and the server stats key
 counts the people in voice channels of the server you are in.
 
+## Plugins (early)
+
+deckd can run Ulanzi plugins written in JavaScript. A plugin is **foreign code that runs with your user rights**;
+only switch on plugins you trust.
+
+1. Put the plugin folder (`<name>.ulanziPlugin`) into `%APPDATA%\deckd\plugins\`.
+2. Switch it on in `%APPDATA%\deckd\plugins\state.json`: `{"enabled": ["<UUID from its manifest.json>"]}`.
+3. Restart deckd.
+
+Plugins need Node.js: `[plugins] node` in `deckd.toml`, else Node on `PATH`, else the one Ulanzi Studio ships.
+A plugin runs only while a key of your profile uses one of its actions; actions deckd does itself stay with deckd.
+Not there yet: settings pages, a plugin view in the editor, Stream Deck plugins.
+
 ## Day to day
 
 - **Change keys** (as long as you have not taken the profile over): open Ulanzi Studio, edit, quit it completely (also from the tray). deckd releases the deck while
