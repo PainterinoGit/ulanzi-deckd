@@ -436,12 +436,13 @@ impl Chain {
         self.slow = 0;
     }
 
+    #[cfg(test)]
     pub fn active(&self) -> bool {
         self.effect.is_some()
     }
 
     #[cfg(test)]
-    fn set_effect(&mut self, e: Box<dyn Effect>) {
+    pub fn set_effect(&mut self, e: Box<dyn Effect>) {
         self.effect = Some(e);
         self.slow = 0;
     }

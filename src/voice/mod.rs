@@ -1,9 +1,11 @@
 //! Voice changer: the microphone through one effect into a virtual cable.
-#![allow(dead_code)] // until the engine uses it
 
 pub mod devices;
 pub mod dsp;
+pub mod engine;
 pub mod spectral;
+
+pub use engine::Voice;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mod {

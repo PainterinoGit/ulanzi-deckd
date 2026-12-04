@@ -502,6 +502,9 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         .map(|creds| discord::client::Auth { creds, path: discord_path, api: discord::auth::API.into() });
     tracing::info!("Discord: {}", if discord.is_some() { "logged in" } else { "not logged in (deckd --discord-login)" });
     os.discord = Some(discord::client::DiscordClient::start(discord));
+    // Dropped with `os` on every way out of here (quit, restart, error): the default microphone goes back then.
+    let voice = config::get().voice.clone();
+    os.voice = voice.enabled.then(|| voice::Voice::windows(voice));
     let mut runner = Runner::new(profile, status.clone());
     runner.standby_marker = Some(deckd_dir()?.join("standby-sent"));
     runner.devices = DEVICES.clone();

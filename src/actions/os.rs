@@ -109,6 +109,8 @@ pub struct WinOs {
     sysmon: crate::sysmon::sample::Sampler,
     pub plugins: Option<crate::plugins::host::Host>,
     plugin_saves: Vec<crate::plugins::host::Save>,
+    /// None while the voice changer is switched off.
+    pub voice: Option<crate::voice::Voice>,
 }
 
 /// False when Windows does not say: better a lit deck than a dead one.
@@ -206,7 +208,18 @@ impl Os for WinOs {
             t.request_clip();
         }
     }
+    fn voice(&mut self, c: crate::voice::Cmd) -> anyhow::Result<()> {
+        let voice = self.voice.as_ref().ok_or_else(|| anyhow::anyhow!("the voice changer is switched off"))?;
+        voice.send(c);
+        // "Sounds in Voicechat" switched off ends the copies that still play.
+        self.sound.set_chat(voice.chat_device());
+        Ok(())
+    }
+    fn voice_state(&mut self) -> crate::voice::State {
+        self.voice.as_ref().map(|v| v.state()).unwrap_or_default()
+    }
     fn sound_toggle(&mut self, path: &str) -> anyhow::Result<()> {
+        self.sound.set_chat(self.voice.as_ref().and_then(|v| v.chat_device()));
         self.sound.toggle(path)
     }
     fn sound_stop_all(&mut self) {
