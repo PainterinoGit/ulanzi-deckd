@@ -130,7 +130,8 @@ static DETAILED: AtomicBool = AtomicBool::new(false);
 fn targets(detailed: bool) -> Targets {
     // Debug only for deckd itself: libraries (WebSocket, HTTP) would drown it.
     let own = if detailed { LevelFilter::DEBUG } else { LevelFilter::INFO };
-    Targets::new().with_default(LevelFilter::INFO).with_target("deckd", own)
+    // The picture libraries warn about every font and every odd plugin picture, again and again.
+    ["fontdb", "usvg", "resvg"].iter().fold(Targets::new().with_default(LevelFilter::INFO).with_target("deckd", own), |t, lib| t.with_target(*lib, LevelFilter::ERROR))
 }
 
 pub fn init(dir: &Path, detailed: bool) -> anyhow::Result<()> {
@@ -252,6 +253,16 @@ mod tests {
         assert_eq!(fmt_offset(0), "+00:00");
         assert_eq!(fmt_offset(300), "-05:00");
         assert_eq!(fmt_offset(-330), "+05:30");
+    }
+
+    #[test]
+    fn picture_libraries_do_not_fill_the_log() {
+        for detailed in [false, true] {
+            for lib in ["fontdb", "usvg::parser", "resvg"] {
+                assert!(!targets(detailed).would_enable(lib, &tracing::Level::WARN), "{lib}");
+            }
+        }
+        assert!(targets(false).would_enable("tungstenite", &tracing::Level::WARN));
     }
 
     #[test]
