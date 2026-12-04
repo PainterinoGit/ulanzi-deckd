@@ -27,7 +27,7 @@ fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
         // A missing or hostile picture keeps its place: states are numbered.
         let states = a["States"].as_array().into_iter().flatten()
             .map(|s| inside(&dir, s["Image"].as_str().unwrap_or_default()).unwrap_or_default()).collect();
-        Some(Action { uuid, name: text(&a["Name"]), states })
+        Some(Action { uuid, name: text(&a["Name"]), page: text(&a["PropertyInspectorPath"]), states })
     }).collect();
     let code = inside(&dir, m["CodePath"].as_str().unwrap_or_default());
     let problem = if m["Type"] != "JavaScript" {
@@ -149,6 +149,7 @@ mod tests {
         assert!(p.code.ends_with("plugin/app.js") && p.code.is_file());
         assert_eq!(p.actions[0].uuid, "dev.deckd.test.demo.one");
         assert!(p.actions[0].states[1].is_file(), "state images are paths in the folder");
+        assert_eq!(p.actions[0].page, "ui/one.html");
     }
 
     #[test]

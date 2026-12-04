@@ -88,6 +88,8 @@ pub struct Api {
     pub pick: Box<dyn FnMut(&str) -> anyhow::Result<Option<PathBuf>> + Send>,
     /// "Test: press key": hands a key (page, place) to the deck loop.
     pub press: Box<dyn FnMut(&str, crate::key::KeyId) + Send>,
+    /// Settings pages of plugins.
+    pub plugin_pages: crate::setup::plugin_page::PluginPages,
     pub logins: Logins,
     pub update: crate::update::Updater,
 }
@@ -150,6 +152,16 @@ impl Api {
             ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
             ("POST", "/api/editor/screen-picture") => return self.editor.add_screen_picture(body),
             ("POST", "/api/editor/press") => return self.press(parsed()),
+            ("POST", "/api/editor/plugin/close") => return self.plugin_pages.close(),
+            ("POST", "/api/editor/plugin/open") => {
+                let v = parsed().unwrap_or_default();
+                let (page, slot) = (v["page"].as_str().unwrap_or_default(), v["slot"].as_str().unwrap_or_default());
+                // The saved profile says what the key is: the page is never chosen by the request.
+                return match self.editor.action_at(page, slot) {
+                    Some(action) => self.plugin_pages.open(page, slot, &action),
+                    None => (404, json!({"error": "no such key"}).to_string()),
+                };
+            }
             ("GET", "/api/editor/online") => Ok(self.online.state()),
             ("POST", p) if p.starts_with("/api/editor/online-") => match parsed() {
                 Some(v) => return self.online_route(&p["/api/editor/online-".len()..], &v),
@@ -475,6 +487,7 @@ mod tests {
                 online: crate::setup::online::Online::with(self.dir.join("icon-cache"), self.dir.join("icon-packs"),
                     "http://127.0.0.1:9/".into(), "http://127.0.0.1:9/".into(), 1 << 20),
                 press: Box::new(|_, _| {}),
+                plugin_pages: crate::setup::plugin_page::PluginPages::new(self.dir.join("plugins"), Box::new(|_| Err("nodeck"))),
                 logins: Logins::default(),
             }
         }

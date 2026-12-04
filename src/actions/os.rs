@@ -50,6 +50,11 @@ pub trait Os {
     fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, String, crate::device::KeyView)> {
         Vec::new()
     }
+    /// The editor shows (still) the settings page of this key; returns the plugin server's port.
+    fn plugins_open_page(&mut self, _page: &str, _key: crate::key::KeyId, _def: &crate::profile::KeyDef, _origin: &str) -> anyhow::Result<u16> {
+        anyhow::bail!("no plugins")
+    }
+    fn plugins_close_page(&mut self) {}
     /// Settings plugins saved since the last call.
     fn plugins_saves(&mut self) -> Vec<crate::plugins::host::Save> {
         Vec::new()
@@ -168,6 +173,14 @@ impl Os for WinOs {
         }
         self.plugin_saves.extend(out.saves);
         out.views
+    }
+    fn plugins_open_page(&mut self, page: &str, key: crate::key::KeyId, def: &crate::profile::KeyDef, origin: &str) -> anyhow::Result<u16> {
+        self.plugins.as_mut().ok_or_else(|| anyhow::anyhow!("no plugin host"))?.open_page(page, key, def, origin)
+    }
+    fn plugins_close_page(&mut self) {
+        if let Some(h) = &mut self.plugins {
+            h.close_page();
+        }
     }
     fn plugins_saves(&mut self) -> Vec<crate::plugins::host::Save> {
         std::mem::take(&mut self.plugin_saves)

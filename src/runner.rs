@@ -217,6 +217,24 @@ impl Runner {
         self.redraw = true;
     }
 
+    /// A wish of the editor about a plugin's settings page.
+    pub fn plugin_page(&mut self, os: &mut dyn Os, ask: crate::setup::plugin_page::Ask) -> crate::setup::plugin_page::Answer {
+        use crate::setup::plugin_page::Ask;
+        let Ask::Open { page, key, action, origin } = ask else {
+            os.plugins_close_page();
+            return Ok(0);
+        };
+        // Without the deck nothing listens to the plugins.
+        if self.deck.is_none() {
+            return Err("nodeck");
+        }
+        let Some(def) = self.profile.pages.get(&page).and_then(|p| p.keys.get(&key)).filter(|d| d.action == action) else {
+            os.plugins_close_page();
+            return Err("notrunning");
+        };
+        os.plugins_open_page(&page, key, def, &origin).map_err(|_| "notrunning")
+    }
+
     /// Settings plugins saved, for the caller to write into the profile file.
     pub fn take_saves(&mut self) -> Vec<crate::plugins::host::Save> {
         std::mem::take(&mut self.saves)
@@ -1143,8 +1161,14 @@ mod tests {
         active: bool,
         polls: usize,
         saves: Vec<crate::plugins::host::Save>,
+        pages: Vec<String>,
     }
     impl Os for PluginOs {
+        fn plugins_open_page(&mut self, page: &str, key: KeyId, def: &crate::profile::KeyDef, origin: &str) -> anyhow::Result<u16> {
+            self.pages.push(format!("{page} {key} {} {origin}", def.action));
+            Ok(4711)
+        }
+        fn plugins_close_page(&mut self) { self.pages.push("close".into()) }
         fn plugins_saves(&mut self) -> Vec<crate::plugins::host::Save> { std::mem::take(&mut self.saves) }
         fn plugins_active(&self) -> bool { self.active }
         fn plugins_release(&mut self) { self.released += 1; }
@@ -1306,6 +1330,24 @@ mod tests {
         r.reload(same);
         turn(&mut r, &mock, &mut os, None);
         assert_eq!(mock.borrow().shown.len(), shown);
+    }
+
+    #[test]
+    fn settings_page_needs_the_deck_and_the_right_action() {
+        use crate::setup::plugin_page::Ask;
+        let (mut r, mock, mut os) = with_plugin_key();
+        let page = r.nav.current().to_string();
+        let ask = |action: &str| Ask::Open { page: page.clone(), key: PK, action: action.into(), origin: "o".into() };
+        assert_eq!(r.plugin_page(&mut os, ask(PLUGIN)), Err("nodeck"));
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(r.plugin_page(&mut os, ask("dev.deckd.test.demo.old")), Err("notrunning"), "the key has another action");
+        assert_eq!(r.plugin_page(&mut os, ask(PLUGIN)), Ok(4711));
+        assert_eq!(r.plugin_page(&mut os, Ask::Close), Ok(0));
+        os.pages.remove(0);
+        assert_eq!(os.pages, [format!("{page} {PK} {PLUGIN} o"), "close".to_string()]);
+        // A key that went or changed takes its open page along.
+        assert_eq!(r.plugin_page(&mut os, ask("dev.deckd.test.demo.old")), Err("notrunning"));
+        assert_eq!(os.pages.last().unwrap(), "close");
     }
 
     #[test]

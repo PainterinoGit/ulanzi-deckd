@@ -83,6 +83,9 @@ fn body_limit(path: &str) -> u64 {
     if ["/api/editor/profile", "/api/editor/screen-picture"].contains(&path) { 4 * 1024 * 1024 } else { 64 * 1024 }
 }
 
+/// The page is one file: nothing from elsewhere, nothing to elsewhere, never inside another page.
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-src http://*.localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
 pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box<dyn FnOnce() + Send>) -> anyhow::Result<Server> {
     use tiny_http::{Header, Response};
     let srv = tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("setup server: {e}"))?;
@@ -122,8 +125,7 @@ pub fn start(mut api: ApiFn, page: &'static str, idle: Duration, after_done: Box
                 Err(code) => Response::from_string(r#"{"error":"forbidden"}"#).with_status_code(code),
                 Ok(()) if path == "/" && method == "GET" => Response::from_string(page)
                     .with_header(h("Content-Type", "text/html; charset=utf-8"))
-                    // The page is one file: nothing from elsewhere, nothing to elsewhere, never inside another page.
-                    .with_header(h("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"))
+                    .with_header(h("Content-Security-Policy", PAGE_POLICY))
                     .with_header(h("Set-Cookie", &format!("deckd={token}; HttpOnly; SameSite=Strict; Path=/"))),
                 Ok(()) if path.starts_with("/api/") => {
                     let mut req = req;
@@ -176,6 +178,12 @@ mod tests {
         assert_eq!(check("GET", "/?t=bad", &h(&[host()]), 5000, T), Err(403));
         assert_eq!(check("GET", "/", &h(&[host()]), 5000, T), Err(403));
         assert_eq!(check("GET", "/", &h(&[host(), ("Cookie", &format!("x=1; deckd={T}"))]), 5000, T), Ok(()));
+    }
+
+    #[test]
+    fn the_editor_may_frame_plugin_pages_only() {
+        let frames = PAGE_POLICY.split(';').map(str::trim).find_map(|d| d.strip_prefix("frame-src "));
+        assert_eq!(frames, Some("http://*.localhost:*"));
     }
 
     #[test]

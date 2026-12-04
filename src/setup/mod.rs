@@ -7,6 +7,7 @@ pub mod library;
 pub mod lists;
 pub mod login;
 pub mod online;
+pub mod plugin_page;
 pub mod server;
 pub mod window;
 

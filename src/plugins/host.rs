@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const NOTICE_MAX: usize = 200;
+/// A settings page the editor no longer asks for is gone (window closed).
+const PAGE_KEPT: Duration = Duration::from_secs(30);
 /// What a plugin saves is written at most this often per key.
 const SAVE_PAUSE: Duration = Duration::from_secs(1);
 const RESTART_LINES: u8 = 3;
@@ -119,6 +121,8 @@ pub struct Host {
     editing: Option<Shown>,
     /// When the page last opened a web address.
     page_opened: Option<Instant>,
+    /// The page's origin and when the editor last asked for it.
+    page_seen: Option<(String, Instant)>,
     /// Last picture per key place on screen.
     views: HashMap<String, KeyView>,
     /// What plugins saved, per plugin and key place, until the profile says the same.
@@ -165,7 +169,7 @@ impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
             spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
-            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), editing: None, page_opened: None, views: HashMap::new(),
+            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), editing: None, page_opened: None, page_seen: None, views: HashMap::new(),
             settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(),
         }
     }
@@ -417,7 +421,15 @@ impl Host {
     }
 
     /// The editor shows the settings page of this key; `origin`: where it is served from. Returns the port.
+    /// Asking again keeps the page; without that it ends after `PAGE_KEPT`.
     pub fn open_page(&mut self, page: &str, key: KeyId, def: &KeyDef, origin: &str) -> anyhow::Result<u16> {
+        let same = self.editing.as_ref().is_some_and(|e| e.page == page && e.key == key && e.ctx.action == def.action)
+            && self.page_seen.as_ref().is_some_and(|(o, _)| o == origin);
+        if let (true, Some(port)) = (same, self.server.as_ref().map(Server::port)) {
+            self.page_seen = Some((origin.to_string(), Instant::now()));
+            self.refresh_page(def);
+            return Ok(port);
+        }
         self.close_page();
         let plugin = self.running.values().find(|r| r.plugin.actions.iter().any(|a| a.uuid == def.action)).filter(|r| r.child.is_some());
         let (Some(plugin), Some(server)) = (plugin.map(|r| r.plugin.id.clone()), &self.server) else { anyhow::bail!("the plugin is not running") };
@@ -436,10 +448,27 @@ impl Host {
             self.send(&edited.plugin, proto::add(&edited.ctx, &self.param(&edited)));
         }
         self.editing = Some(edited);
+        self.page_seen = Some((origin.to_string(), Instant::now()));
         Ok(port)
     }
 
+    /// The profile may have other settings for the edited key by now.
+    fn refresh_page(&mut self, def: &KeyDef) {
+        let Some(edited) = self.editing.as_mut().filter(|e| e.def.param != def.param) else { return };
+        edited.def = def.clone();
+        let edited = edited.clone();
+        let at = (edited.plugin.clone(), edited.ctx.actionid.clone());
+        if self.saving.get(&at).and_then(|s| s.last.as_ref()).is_some_and(|(_, p)| *p == def.param) {
+            return;
+        }
+        self.settings.remove(&at);
+        self.saving.remove(&at);
+        self.tell_settings(&edited);
+        self.send_page(self.settings_message(&edited));
+    }
+
     pub fn close_page(&mut self) {
+        self.page_seen = None;
         let Some(edited) = self.editing.take() else { return };
         if let Some(server) = &self.server {
             server.close_page();
@@ -502,6 +531,9 @@ impl Host {
     pub fn poll(&mut self, now: Instant) -> Poll {
         let mut out = Poll::default();
         self.watch(now);
+        if self.page_seen.as_ref().is_some_and(|(_, at)| now.saturating_duration_since(*at) > PAGE_KEPT) {
+            self.close_page();
+        }
         // Of many pictures for one key only the newest is drawn.
         let mut newest: HashMap<String, (String, Entry)> = HashMap::new();
         for (from, msg) in self.server.as_ref().map(Server::poll).unwrap_or_default() {
@@ -1097,6 +1129,30 @@ mod tests {
         let (mut h, _f, _p, mut page, _) = open("page-gone");
         let other = KeyDef { action: "other.action".into(), ..def() };
         h.show(&actions(), &[(K, "page".into(), other)], Instant::now());
+        assert!(page.0.read().map_or(true, |m| m.is_close()));
+    }
+
+    #[test]
+    fn asking_again_keeps_the_page_and_tells_new_settings() {
+        let (mut h, _f, mut p, mut page, id) = open("page-again");
+        h.open_page("page", K, &def(), ORIGIN).unwrap();
+        say_as(&mut page, &id, "sendToPlugin", json!({"payload": 1}));
+        settle(&mut h);
+        assert_eq!(p.hear()["cmd"], "sendToPlugin", "no second add in between");
+        h.open_page("page", K, &KeyDef { param: json!({"n": 8}), ..def() }, ORIGIN).unwrap();
+        assert_eq!(p.hear()["settings"], json!({"n": 8}));
+        assert_eq!(page.hear()["settings"], json!({"n": 8}));
+    }
+
+    #[test]
+    fn abandoned_page_is_closed() {
+        let (mut h, _f, _p, mut page, _) = open("page-old");
+        h.poll(Instant::now() + Duration::from_secs(20));
+        h.open_page("page", K, &def(), ORIGIN).unwrap();
+        h.poll(Instant::now() + Duration::from_secs(20));
+        assert!(h.editing.is_some(), "still wanted");
+        h.poll(Instant::now() + Duration::from_secs(31));
+        assert!(h.editing.is_none());
         assert!(page.0.read().map_or(true, |m| m.is_close()));
     }
 
