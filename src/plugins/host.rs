@@ -201,22 +201,20 @@ impl Host {
         }
     }
 
-    pub fn press(&mut self, key: KeyId, down: bool) {
+    /// True if a plugin has this key.
+    pub fn press(&mut self, key: KeyId, down: bool) -> bool {
         if down {
-            let Some(s) = self.shown.iter().find(|s| s.key == key) else { return };
+            let Some(s) = self.shown.iter().find(|s| s.key == key) else { return false };
             let (plugin, ctx, param) = (s.plugin.clone(), s.ctx.clone(), self.param(s));
             self.send(&plugin, proto::event("keydown", &ctx, &param));
             self.send(&plugin, proto::event("run", &ctx, &param));
             self.pressed.insert(key, (plugin, ctx, param));
-        } else if let Some((plugin, ctx, param)) = self.pressed.remove(&key) {
-            // To the key that was pressed, even if the page changed meanwhile.
-            self.send(&plugin, proto::event("keyup", &ctx, &param));
+            return true;
         }
-    }
-
-    pub fn view(&self, key: KeyId, def: &KeyDef) -> Option<KeyView> {
-        let s = self.shown.iter().find(|s| s.key == key && s.def.action == def.action)?;
-        self.views.get(&s.ctx.actionid).cloned()
+        // To the key that was pressed, even if the page changed meanwhile.
+        let Some((plugin, ctx, param)) = self.pressed.remove(&key) else { return false };
+        self.send(&plugin, proto::event("keyup", &ctx, &param));
+        true
     }
 
     pub fn poll(&mut self, now: Instant) -> Poll {
@@ -454,8 +452,8 @@ mod tests {
     #[test]
     fn press_sends_events_to_its_key_only() {
         let (mut h, _f, mut p, id) = up("host-press");
-        h.press(KeyId { col: 1, row: 0 }, true);
-        h.press(K, true);
+        assert!(!h.press(KeyId { col: 1, row: 0 }, true));
+        assert!(h.press(K, true));
         h.show(&actions(), &[], Instant::now());
         h.press(K, false);
         let heard: Vec<_> = (0..4).map(|_| p.hear()).collect();
@@ -469,8 +467,8 @@ mod tests {
         p.state(&id, 1, ("data", json!("iVBORw0KGgox")), "old");
         p.state(&id, 0, ("state", json!(1)), "new");
         let out = settle(&mut h);
-        let view = h.view(K, &def()).unwrap();
-        assert_eq!(out.views.last(), Some(&(K, view.clone())));
+        let (key, view) = out.views.last().unwrap().clone();
+        assert_eq!(key, K);
         assert_eq!((view.text.as_str(), view.icon.unwrap().0.as_str()), ("new", "png"));
         p.state(&id, 0, ("state", json!(1)), "new");
         assert!(settle(&mut h).views.is_empty(), "nothing changed");
@@ -483,7 +481,6 @@ mod tests {
         p.state(&id, 0, ("state", json!(1)), "late");
         p.state("someoneelse", 0, ("state", json!(1)), "x");
         assert!(settle(&mut h).views.is_empty());
-        assert_eq!(h.view(K, &def()), None);
     }
 
     #[test]

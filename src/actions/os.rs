@@ -40,6 +40,16 @@ pub trait Os {
     }
     /// Twitch stream marker + clip (only called while live); runs in the background.
     fn twitch_clip(&mut self) {}
+    /// The keys now on screen as (key, page, definition), and every action the profile uses.
+    fn plugins_show(&mut self, _actions: &[String], _visible: &[(crate::key::KeyId, String, crate::profile::KeyDef)]) {}
+    /// A key went down or up; true if a plugin has that key.
+    fn plugins_press(&mut self, _key: crate::key::KeyId, _down: bool) -> bool {
+        false
+    }
+    /// New pictures from plugins since the last call.
+    fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, crate::device::KeyView)> {
+        Vec::new()
+    }
     /// System metrics for the dashboard keys.
     fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
         None
@@ -75,6 +85,7 @@ pub struct WinOs {
     pub twitch: Option<crate::twitch::api::TwitchWorker>,
     pub discord: Option<crate::discord::client::DiscordClient>,
     sysmon: crate::sysmon::sample::Sampler,
+    pub plugins: Option<crate::plugins::host::Host>,
 }
 
 /// False when Windows does not say: better a lit deck than a dead one.
@@ -109,6 +120,34 @@ impl Os for WinOs {
     }
     fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
         Some(self.sysmon.sample())
+    }
+    fn plugins_show(&mut self, actions: &[String], visible: &[(crate::key::KeyId, String, crate::profile::KeyDef)]) {
+        if let Some(h) = &mut self.plugins {
+            h.show(actions, visible, std::time::Instant::now());
+        }
+    }
+    fn plugins_press(&mut self, key: crate::key::KeyId, down: bool) -> bool {
+        self.plugins.as_mut().is_some_and(|h| h.press(key, down))
+    }
+    fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, crate::device::KeyView)> {
+        use crate::plugins::host::Want;
+        let Some(h) = &mut self.plugins else { return Vec::new() };
+        let out = h.poll(std::time::Instant::now());
+        for want in out.wants {
+            let done = match want {
+                Want::Url(url) => self.shell_open(&url),
+                Want::Hotkey(keys) => super::system::parse_hotkey(&keys).and_then(|k| self.send_combo(&k)),
+                Want::Notice(text) => {
+                    crate::tray::notify("deckd plugin", &text);
+                    Ok(())
+                }
+            };
+            if done.is_err() {
+                // The text could repeat what the plugin sent.
+                tracing::debug!("a plugin asked for something deckd could not do");
+            }
+        }
+        out.views
     }
     fn discord(&mut self, c: crate::discord::client::Cmd) {
         match &self.discord {

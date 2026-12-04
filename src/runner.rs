@@ -53,6 +53,8 @@ pub struct Runner {
     /// The PC is locked and the deck has been told.
     asleep: bool,
     history: std::collections::HashMap<String, Vec<f64>>,
+    /// Pictures plugins drew, per page and key, with the action they belong to.
+    plugin_views: std::collections::HashMap<(String, KeyId), (String, KeyView)>,
 }
 
 /// What Discord last told us; reset when the connection ends.
@@ -194,7 +196,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false }
+                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, plugin_views: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -206,6 +208,40 @@ impl Runner {
         self.nav.rebase(&profile.start_page, |p| profile.pages.contains_key(p));
         self.profile = profile;
         self.redraw = true;
+    }
+
+    fn view_at(&self, id: KeyId, def: &crate::profile::KeyDef) -> KeyView {
+        match self.plugin_views.get(&(self.nav.current().to_string(), id)) {
+            Some((action, view)) if *action == def.action => view.clone(),
+            _ => self.view(def),
+        }
+    }
+
+    /// Tells the plugin host which keys are on screen now.
+    fn arrange_plugins(&mut self, os: &mut dyn Os) {
+        let mut all: Vec<String> = self.profile.pages.values().flat_map(|p| p.keys.values()).map(|k| k.action.clone()).collect();
+        all.sort();
+        all.dedup();
+        let page = self.nav.current().to_string();
+        let visible: Vec<_> = self.profile.pages.get(&page).into_iter().flat_map(|p| p.keys.iter()).map(|(id, def)| (*id, page.clone(), def.clone())).collect();
+        // A plugin draws a page anew when it comes back.
+        self.plugin_views.retain(|(p, _), _| *p == page);
+        os.plugins_show(&all, &visible);
+    }
+
+    fn poll_plugins(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
+        let page = self.nav.current().to_string();
+        let mut changed = Vec::new();
+        for (id, view) in os.plugins_poll() {
+            let Some(def) = self.profile.pages.get(&page).and_then(|p| p.keys.get(&id)) else { continue };
+            self.plugin_views.insert((page.clone(), id), (def.action.clone(), view.clone()));
+            changed.push((id, view));
+        }
+        // Asleep: the whole page is sent again on unlock.
+        if !changed.is_empty() && !self.asleep {
+            self.deck.as_mut().expect("connected").update_keys(&changed)?;
+        }
+        Ok(())
     }
 
     fn view(&self, def: &crate::profile::KeyDef) -> KeyView {
@@ -296,7 +332,7 @@ impl Runner {
 
     pub fn page_views(&self) -> Vec<(KeyId, KeyView)> {
         self.profile.pages.get(self.nav.current())
-            .map(|p| p.keys.iter().map(|(id, def)| (*id, self.view(def))).collect())
+            .map(|p| p.keys.iter().map(|(id, def)| (*id, self.view_at(*id, def))).collect())
             .unwrap_or_default()
     }
 
@@ -423,6 +459,8 @@ impl Runner {
             if self.deck.take().is_some() {
                 tracing::info!("Ulanzi Studio started: deck released");
                 self.status.lock().expect("status lock").deck = crate::status::Part::Off;
+                // Ulanzi Studio runs its own copy of every plugin.
+                os.plugins_show(&[], &[]);
             }
             return Step::Wait;
         }
@@ -486,6 +524,7 @@ impl Runner {
             let mut d = open()?;
             self.set_up(d.as_mut())?;
             self.poll_mute(os);
+            self.arrange_plugins(os);
             d.show_page(&self.page_views())?;
             self.deck = Some(d);
             self.redraw = false;
@@ -502,9 +541,12 @@ impl Runner {
                 self.asleep = true;
                 tracing::debug!("PC locked: deck in standby");
             }
-            self.deck.as_mut().expect("connected").read(READ_TIMEOUT)?;
+            if let Some(Incoming::Key(DeckEvent::KeyUp(id))) = self.deck.as_mut().expect("connected").read(READ_TIMEOUT)? {
+                os.plugins_press(id, false);
+            }
             let (obs, discord) = (os.obs_events(), os.discord_events());
-            return self.apply_events(obs, discord);
+            self.apply_events(obs, discord)?;
+            return self.poll_plugins(os);
         }
         if std::mem::take(&mut self.asleep) {
             self.redraw = true;
@@ -516,6 +558,7 @@ impl Runner {
             self.deck = Some(d);
             set?;
             self.poll_mute(os);
+            self.arrange_plugins(os);
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
         }
@@ -524,7 +567,8 @@ impl Runner {
         let mut alive_due = redraw || self.last_alive.elapsed() >= KEEP_ALIVE;
         let pressed = match deck.read(READ_TIMEOUT)? {
             Some(Incoming::Key(DeckEvent::KeyDown(id))) => {
-                let def = self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned();
+                // A plugin's key is the plugin's alone.
+                let def = (!os.plugins_press(id, true)).then(|| self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned()).flatten();
                 tracing::debug!("key {id:?} -> {}", def.as_ref().map_or("(empty)", |d| d.action.as_str()));
                 def.map(Some)
             }
@@ -540,9 +584,11 @@ impl Runner {
                 s.firmware = fw;
                 None
             }
-            Some(Incoming::Key(DeckEvent::KeyUp(_))) if self.ptt_held => {
-                self.ptt_held = false;
-                os.discord(crate::discord::client::Cmd::Ptt(false));
+            Some(Incoming::Key(DeckEvent::KeyUp(id))) => {
+                os.plugins_press(id, false);
+                if std::mem::take(&mut self.ptt_held) {
+                    os.discord(crate::discord::client::Cmd::Ptt(false));
+                }
                 None
             }
             _ => None,
@@ -560,6 +606,7 @@ impl Runner {
                 match actions::press(&def, &mut self.nav, os, &|p| pages.contains_key(p)) {
                     Outcome::PageChanged => {
                         self.poll_mute(os);
+                        self.arrange_plugins(os);
                         let views = self.page_views();
                         self.deck.as_mut().expect("connected").show_page(&views)?;
                     }
@@ -577,6 +624,7 @@ impl Runner {
         }
         let (obs, discord) = (os.obs_events(), os.discord_events());
         self.apply_events(obs, discord)?;
+        self.poll_plugins(os)?;
         self.tick_timers()?;
         self.tick_dashboard(os)?;
         if alive_due {
@@ -1038,6 +1086,121 @@ mod tests {
         mock.borrow_mut().input.push_back(Incoming::Screen);
         run(&mut r, &mock, &opens, false, 1);
         assert_eq!(r.nav.current(), folder);
+    }
+
+    const PLUGIN: &str = "dev.deckd.test.demo.one";
+    const PK: KeyId = KeyId { col: 4, row: 2 };
+
+    /// Stands in for the plugin host: one plugin key at `PK`.
+    #[derive(Default)]
+    struct PluginOs {
+        locked: bool,
+        shows: Vec<(Vec<String>, Vec<(KeyId, String)>)>,
+        presses: Vec<(KeyId, bool)>,
+        pending: Vec<(KeyId, KeyView)>,
+        opened: usize,
+    }
+    impl Os for PluginOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
+        fn locked(&mut self) -> bool { self.locked }
+        fn plugins_show(&mut self, actions: &[String], visible: &[(KeyId, String, crate::profile::KeyDef)]) {
+            self.shows.push((actions.to_vec(), visible.iter().map(|(k, p, _)| (*k, p.clone())).collect()));
+        }
+        fn plugins_press(&mut self, key: KeyId, down: bool) -> bool {
+            self.presses.push((key, down));
+            key == PK
+        }
+        fn plugins_poll(&mut self) -> Vec<(KeyId, KeyView)> { std::mem::take(&mut self.pending) }
+    }
+
+    fn with_plugin_key() -> (Runner, Rc<RefCell<MockDeck>>, PluginOs) {
+        let (mut r, mock, _) = setup();
+        let page = r.nav.current().to_string();
+        let def = crate::profile::KeyDef { action: PLUGIN.into(), param: serde_json::Value::Null, title: "P".into(), font: serde_json::Value::Null, icons: vec![] };
+        r.profile.pages.get_mut(&page).unwrap().keys.insert(PK, def);
+        (r, mock, PluginOs::default())
+    }
+    fn turn(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, os: &mut PluginOs, input: Option<Incoming>) {
+        if let Some(i) = input { mock.borrow_mut().input.push_back(i); }
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        r.step(&mut open, false, os, &|| "12:00:00".into());
+    }
+    fn picture() -> KeyView {
+        KeyView { text: "42".into(), font: serde_json::Value::Null, icon: Some(("png".into(), vec![1])) }
+    }
+    fn on_deck(mock: &Rc<RefCell<MockDeck>>) -> Option<KeyView> {
+        mock.borrow().shown.last().unwrap().iter().find(|(k, _)| *k == PK).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn plugin_key_shows_plugin_picture() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        assert!(os.shows.last().unwrap().0.contains(&PLUGIN.to_string()));
+        assert!(os.shows.last().unwrap().1.contains(&(PK, r.nav.current().to_string())));
+        os.pending = vec![(PK, picture())];
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(mock.borrow().updated.last().unwrap(), &vec![(PK, picture())]);
+        assert!(r.page_views().contains(&(PK, picture())), "a redraw keeps it");
+    }
+
+    #[test]
+    fn key_down_and_up_reach_the_plugin() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, Some(key("4_2")));
+        turn(&mut r, &mock, &mut os, Some(up("4_2")));
+        assert_eq!(os.presses, [(PK, true), (PK, false)]);
+    }
+
+    #[test]
+    fn native_key_still_does_its_action() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        let start = r.nav.current().to_string();
+        turn(&mut r, &mock, &mut os, None);
+        turn(&mut r, &mock, &mut os, Some(Incoming::Screen));
+        assert_ne!(r.nav.current(), start);
+        let shown = os.shows.last().unwrap().1.clone();
+        assert!(shown.iter().all(|(_, p)| p == r.nav.current()), "the new page's keys");
+    }
+
+    #[test]
+    fn locked_pc_sends_no_presses_and_no_pictures() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        os.locked = true;
+        os.pending = vec![(PK, picture())];
+        turn(&mut r, &mock, &mut os, Some(key("4_2")));
+        turn(&mut r, &mock, &mut os, Some(up("4_2")));
+        assert_eq!(os.presses, [(PK, false)], "a held key is still released");
+        assert!(mock.borrow().updated.is_empty());
+        os.locked = false;
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(on_deck(&mock), Some(picture()), "kept for the unlock");
+    }
+
+    #[test]
+    fn reload_reports_again() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        let n = os.shows.len();
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(os.shows.len(), n, "nothing changed");
+        r.reload(crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap());
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(os.shows.len(), n + 1);
+        assert!(!os.shows.last().unwrap().0.contains(&PLUGIN.to_string()));
+    }
+
+    #[test]
+    fn ulanzi_studio_ends_the_plugins() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        r.step(&mut open, true, &mut os, &|| "12:00:00".into());
+        assert_eq!(os.shows.last().unwrap(), &(vec![], vec![]));
     }
 
     #[test]

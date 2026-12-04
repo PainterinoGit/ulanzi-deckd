@@ -475,6 +475,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         .collect();
     let mut os = actions::WinOs::default();
     os.obs = Some(obs::client::ObsClient::start(Box::new(obs::client::obs_config), mics));
+    os.plugins = Some(plugins::host::Host::new(deckd_dir()?.join("plugins"), config::get().plugins.node.clone()));
     let token_path = deckd_dir()?.join("twitch.bin");
     let twitch = match (twitch_client_id(), twitch::store::load(&token_path)) {
         (Ok(id), Some(t)) => Some(twitch::api::Twitch::new(TWITCH_API, TWITCH_ID, &id, t, token_path)),
