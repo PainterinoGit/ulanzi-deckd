@@ -43,6 +43,11 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--editor") {
         window::run();
     }
+    // The guard of the default microphone: no log (only the service writes it), no single-instance lock.
+    if std::env::args().nth(1).as_deref() == Some(voice::guard::OPTION) {
+        voice::guard::run(std::io::stdin().lock(), voice::restore_windows_default);
+        return Ok(());
+    }
     let log_dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd");
     log::init(&log_dir, false)?;
     tracing::info!("deckd {} on {}", env!("CARGO_PKG_VERSION"), log::windows_version());

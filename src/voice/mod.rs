@@ -3,9 +3,34 @@
 pub mod devices;
 pub mod dsp;
 pub mod engine;
+pub mod guard;
 pub mod spectral;
 
 pub use engine::Voice;
+
+/// The microphone of `deckd.toml` becomes the default again if the cable still is; for the guard and the end of
+/// the Windows session, which cannot reach the running voice changer.
+pub fn restore_default(devices: &dyn devices::Devices, deckd_toml: &std::path::Path) {
+    devices::give_back_default(devices, &crate::config::load(deckd_toml).voice.microphone);
+}
+
+/// Windows is ending the session. With the voice changer switched off the microphone is the user's business.
+pub fn end_of_session() {
+    if deckd_toml().is_some_and(|p| crate::config::load(&p).voice.enabled) {
+        restore_windows_default();
+    }
+}
+
+fn deckd_toml() -> Option<std::path::PathBuf> {
+    Some(std::path::Path::new(&std::env::var("APPDATA").ok()?).join(r"deckd\deckd.toml"))
+}
+
+/// `restore_default` with the real devices and settings.
+pub fn restore_windows_default() {
+    if let Some(path) = deckd_toml() {
+        restore_default(&devices::WinDevices, &path);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mod {
@@ -129,6 +154,19 @@ mod tests {
         assert_eq!((s.active, s.muted, s.chat, s.monitor), (Some(Mod::Alien), true, true, true));
         s.apply(Cmd::Normal);
         assert_eq!((s.active, s.muted), (None, true), "normal voice keeps the microphone muted");
+    }
+
+    #[test]
+    fn end_of_session_gives_the_default_back() {
+        use devices::tests::{Fake, CABLE_OUT, MIC};
+        let path = std::env::temp_dir().join(format!("deckd-voice-end-{}.toml", std::process::id()));
+        let mut c = crate::config::Config::default();
+        c.voice.microphone = MIC.0.into();
+        c.save(&path).unwrap();
+        let fake = Fake::with(CABLE_OUT.0);
+        restore_default(&fake, &path);
+        assert_eq!(*fake.default.lock().unwrap(), MIC.0);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

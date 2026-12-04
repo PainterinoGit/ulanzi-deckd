@@ -2,6 +2,7 @@
 //! threads; one more thread opens the devices and reopens them when they go away.
 use super::devices::{find_cable, give_back_default, take_default, Devices, WinDevices};
 use super::dsp::{Chain, Fault};
+use super::guard::Guard;
 use super::{Cmd, Mod, State};
 use crate::config::VoiceCfg;
 use anyhow::Context;
@@ -264,6 +265,8 @@ pub struct Voice {
     shared: Arc<Shared>,
     stop: Option<Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Runs once the default microphone is given back.
+    after: Option<Box<dyn FnOnce()>>,
 }
 
 impl Voice {
@@ -280,13 +283,24 @@ impl Voice {
             }
         });
         let _ = give.send((cfg, devices, audio));
-        Voice { shared, stop: Some(stop), thread: thread.map_err(|e| tracing::warn!("voice changer not started: {e}")).ok() }
+        Voice { shared, stop: Some(stop), thread: thread.map_err(|e| tracing::warn!("voice changer not started: {e}")).ok(), after: None }
     }
 
-    /// The real devices.
+    pub fn then(mut self, after: impl FnOnce() + 'static) -> Voice {
+        self.after = Some(Box::new(after));
+        self
+    }
+
+    /// The real devices, watched by the guard (started first: it must exist before the cable becomes the default).
     pub fn windows(cfg: VoiceCfg) -> Voice {
+        let guard = std::env::current_exe().and_then(|exe| Guard::start(&exe))
+            .map_err(|e| tracing::warn!("voice changer: no guard for the default microphone: {e}")).ok();
         let audio = WinAudio { microphone: cfg.microphone.clone() };
-        Voice::start(cfg, Box::new(WinDevices), Box::new(audio))
+        Voice::start(cfg, Box::new(WinDevices), Box::new(audio)).then(move || {
+            if let Some(g) = guard {
+                g.release();
+            }
+        })
     }
 
     pub fn send(&self, c: Cmd) {
@@ -307,6 +321,9 @@ impl Drop for Voice {
         self.stop = None;
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+        if let Some(after) = self.after.take() {
+            after();
         }
     }
 }
@@ -631,6 +648,31 @@ mod tests {
         shared.fail(Fault::NotFinite);
         s.tick();
         assert_eq!((shared.state().active, shared.wanted()), (None, None));
+    }
+
+    #[test]
+    fn drop_gives_back_before_releasing_the_guard() {
+        struct Noting(Fake, Arc<std::sync::Mutex<Vec<String>>>);
+        impl Devices for Noting {
+            fn capture(&self) -> Vec<(String, String)> { self.0.capture() }
+            fn render(&self) -> Vec<(String, String)> { self.0.render() }
+            fn default_capture(&self) -> Option<String> { self.0.default_capture() }
+            fn default_render(&self) -> Option<String> { self.0.default_render() }
+            fn set_default(&self, id: &str) -> anyhow::Result<()> {
+                self.1.lock().unwrap().push(id.to_string());
+                self.0.set_default(id)
+            }
+        }
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = order.clone();
+        let voice = Voice::start(cfg(), Box::new(Noting(Fake::with(MIC.0), order.clone())), Box::new(FakeAudio::default()))
+            .then(move || seen.lock().unwrap().push("guard released".into()));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !voice.state().available && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        drop(voice);
+        assert_eq!(*order.lock().unwrap(), [CABLE_OUT.0, MIC.0, "guard released"]);
     }
 
     #[test]
