@@ -81,7 +81,9 @@ fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str) {
 
 fn file(url: &str, dir: &Path, folder: &str) -> Option<(Vec<u8>, &'static str)> {
     let path = decode(url.split(['?', '#']).next()?)?;
-    let relative = path.strip_prefix('/')?.strip_prefix(folder)?.strip_prefix('/')?;
+    let path = path.strip_prefix('/')?;
+    // Ulanzi's page code looks for the folder in its address; built pages take the origin for it.
+    let relative = path.strip_prefix(folder).and_then(|p| p.strip_prefix('/')).unwrap_or(path);
     let file = inside(dir, relative).filter(|f| f.is_file())?;
     let mut bytes = Vec::new();
     std::fs::File::open(&file).ok()?.take(FILE_MAX + 1).read_to_end(&mut bytes).ok()?;
@@ -166,6 +168,8 @@ mod tests {
         let r = get(&s, "/demo.ulanziPlugin/ui/index.html?port=1");
         assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("<p>hi</p>"), "{r}");
         assert!(r.contains("text/html"));
+        // Built pages (Vite) take the origin for the plugin folder.
+        assert!(get(&s, "/ui/index.html").ends_with("<p>hi</p>"));
         let r = get(&s, "/demo.ulanziPlugin/ui/my%20page/a.js");
         assert!(r.starts_with("HTTP/1.1 200") && r.contains("text/javascript"), "{r}");
     }
