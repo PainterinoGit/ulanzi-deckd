@@ -25,6 +25,7 @@ mod sysmon;
 mod tray;
 mod update;
 mod twitch;
+mod voice;
 mod winio;
 mod window;
 
