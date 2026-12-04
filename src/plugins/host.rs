@@ -263,6 +263,11 @@ impl Host {
         true
     }
 
+    /// True while there is a process to listen to.
+    pub fn active(&self) -> bool {
+        self.server.is_some()
+    }
+
     /// Lets go of every held key: the deck that held it is gone.
     pub fn release(&mut self) {
         for (_, (plugin, ctx, param)) in std::mem::take(&mut self.pressed) {

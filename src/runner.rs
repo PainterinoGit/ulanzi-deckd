@@ -7,6 +7,8 @@ use crate::render::key_view;
 use std::time::{Duration, Instant};
 
 pub const READ_TIMEOUT: Duration = Duration::from_millis(500);
+/// While plugins run, the wait for a key is cut into slices so their pictures go out between them.
+const PLUGIN_SLICE: Duration = Duration::from_millis(20);
 pub const KEEP_ALIVE: Duration = Duration::from_secs(5);
 /// How often the Ton key re-reads Windows mute (catches keyboard mute keys).
 pub const MUTE_POLL: Duration = Duration::from_millis(500);
@@ -243,6 +245,19 @@ impl Runner {
             self.deck.as_mut().expect("connected").update_keys(&changed)?;
         }
         Ok(())
+    }
+
+    /// Waits up to `READ_TIMEOUT` for the deck.
+    fn wait_input(&mut self, os: &mut dyn Os) -> anyhow::Result<Option<Incoming>> {
+        let until = Instant::now() + READ_TIMEOUT;
+        loop {
+            let wait = if os.plugins_active() { PLUGIN_SLICE } else { READ_TIMEOUT };
+            let got = self.deck.as_mut().expect("connected").read(wait)?;
+            if got.is_some() || wait == READ_TIMEOUT || Instant::now() >= until {
+                return Ok(got);
+            }
+            self.poll_plugins(os)?;
+        }
     }
 
     fn view(&self, def: &crate::profile::KeyDef) -> KeyView {
@@ -569,10 +584,10 @@ impl Runner {
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
         }
-        let deck = self.deck.as_mut().expect("connected");
         // A new profile may have changed what the display shows.
         let mut alive_due = redraw || self.last_alive.elapsed() >= KEEP_ALIVE;
-        let pressed = match deck.read(READ_TIMEOUT)? {
+        let input = self.wait_input(os)?;
+        let pressed = match input {
             Some(Incoming::Key(DeckEvent::KeyDown(id))) => {
                 // A plugin's key is the plugin's alone.
                 let def = (!os.plugins_press(id, true)).then(|| self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned()).flatten();
@@ -1107,8 +1122,11 @@ mod tests {
         pending: Vec<(KeyId, String, KeyView)>,
         opened: usize,
         released: usize,
+        active: bool,
+        polls: usize,
     }
     impl Os for PluginOs {
+        fn plugins_active(&self) -> bool { self.active }
         fn plugins_release(&mut self) { self.released += 1; }
         fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
         fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
@@ -1120,7 +1138,7 @@ mod tests {
             self.presses.push((key, down));
             key == PK
         }
-        fn plugins_poll(&mut self) -> Vec<(KeyId, String, KeyView)> { std::mem::take(&mut self.pending) }
+        fn plugins_poll(&mut self) -> Vec<(KeyId, String, KeyView)> { self.polls += 1; std::mem::take(&mut self.pending) }
     }
 
     fn with_plugin_key() -> (Runner, Rc<RefCell<MockDeck>>, PluginOs) {
@@ -1228,6 +1246,23 @@ mod tests {
         let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
         r.step(&mut open, true, &mut os, &|| "12:00:00".into());
         assert_eq!(os.shows.last(), Some(&(vec![], vec![])));
+    }
+
+    #[test]
+    fn plugin_pictures_do_not_wait_for_a_key() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(mock.borrow().waits, [READ_TIMEOUT], "without plugins: one long wait, as before");
+        os.active = true;
+        os.polls = 0;
+        mock.borrow_mut().waits.clear();
+        let since = std::time::Instant::now();
+        turn(&mut r, &mock, &mut os, None);
+        assert!(since.elapsed() >= READ_TIMEOUT, "a turn is no shorter than before");
+        assert!(mock.borrow().waits.iter().all(|w| *w <= Duration::from_millis(30)));
+        assert!(os.polls > 5);
+        turn(&mut r, &mock, &mut os, Some(key("4_2")));
+        assert_eq!(os.presses, [(PK, true)], "a key ends the wait and arrives");
     }
 
     #[test]

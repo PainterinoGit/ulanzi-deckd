@@ -18,7 +18,7 @@ const PER_PROCESS: usize = 2;
 const QUEUE: usize = 32;
 const HELLO: Duration = Duration::from_secs(5);
 /// How often a connection looks for something to send.
-const TURN: Duration = Duration::from_millis(50);
+const TURN: Duration = Duration::from_millis(15);
 
 /// An expected plugin: its process and, once connected, the way to it. Dropping the sender ends that connection.
 struct Slot {

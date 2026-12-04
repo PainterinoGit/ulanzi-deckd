@@ -17,10 +17,13 @@ pub struct MockDeck {
     pub screen: super::ScreenView,
     /// Next read() fails once, like an unplugged deck.
     pub fail_next: bool,
+    /// How long each read() was allowed to wait.
+    pub waits: Vec<Duration>,
 }
 
 impl Deck for MockDeck {
-    fn read(&mut self, _timeout: Duration) -> anyhow::Result<Option<Incoming>> {
+    fn read(&mut self, timeout: Duration) -> anyhow::Result<Option<Incoming>> {
+        self.waits.push(timeout);
         if std::mem::take(&mut self.fail_next) {
             anyhow::bail!("mock: device gone");
         }
