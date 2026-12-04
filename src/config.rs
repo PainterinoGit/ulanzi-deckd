@@ -10,6 +10,15 @@ pub struct Config {
     pub twitch: TwitchCfg,
     pub log: LogCfg,
     pub plugins: PluginsCfg,
+    pub voice: VoiceCfg,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct VoiceCfg {
+    pub enabled: bool,
+    /// Windows device id of the real microphone.
+    pub microphone: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -62,7 +71,7 @@ impl Default for ClockCfg {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { discord: DiscordCfg::default(), clock: ClockCfg::default(), twitch: TwitchCfg::default(), log: LogCfg::default(), plugins: PluginsCfg::default() }
+        Config { discord: DiscordCfg::default(), clock: ClockCfg::default(), twitch: TwitchCfg::default(), log: LogCfg::default(), plugins: PluginsCfg::default(), voice: VoiceCfg::default() }
     }
 }
 
@@ -93,7 +102,7 @@ pub fn load_checked(path: &std::path::Path) -> Result<Config, String> {
 
 /// Keys in the file that deckd does not know ("section.key"), for a warning in the log.
 pub fn unknown_keys(text: &str) -> Vec<String> {
-    const KNOWN: [&str; 5] = ["discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node"];
+    const KNOWN: [&str; 7] = ["discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone"];
     let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
     let mut out = Vec::new();
     for (section, v) in &table {
@@ -128,11 +137,17 @@ impl Config {
              level = {}\n\n\
              [plugins]\n\
              # Full path of a node.exe for plugins; empty: Node on PATH, else the one of Ulanzi Studio.\n\
-             node = {}\n",
+             node = {}\n\n\
+             [voice]\n\
+             # Voice changer (setup page): on, and the id of the real microphone.\n\
+             enabled = {}\n\
+             microphone = {}\n",
             toml::Value::String(self.clock.folder.clone()),
             toml::Value::String(self.twitch.client_id.clone()),
             toml::Value::String(self.log.level.clone()),
             toml::Value::String(self.plugins.node.clone()),
+            self.voice.enabled,
+            toml::Value::String(self.voice.microphone.clone()),
         );
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -166,6 +181,18 @@ mod tests {
     }
 
     #[test]
+    fn voice_config_round_trips() {
+        assert!(unknown_keys("[voice]\nenabled = true\nmicrophone = \"x\"").is_empty());
+        assert!(!Config::default().voice.enabled);
+        let path = std::env::temp_dir().join(format!("deckd-cfg-voice-{}.toml", std::process::id()));
+        let mut c = Config::default();
+        c.voice = VoiceCfg { enabled: true, microphone: "{0.0.1.00000000}.{m}".into() };
+        c.save(&path).unwrap();
+        assert_eq!(load(&path), c);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn node_path_is_known_and_kept() {
         assert!(unknown_keys("[plugins]\nnode = \"x\"").is_empty());
         let path = std::env::temp_dir().join(format!("deckd-cfg-node-{}.toml", std::process::id()));
@@ -196,7 +223,7 @@ mod tests {
     #[test]
     fn saved_file_has_comments_and_loads_back() {
         let p = tmp("save", None);
-        let c = Config { plugins: Default::default(),
+        let c = Config { plugins: Default::default(), voice: Default::default(),
             discord: DiscordCfg { output_devices: vec!["Kopfhörer (Realtek".into(), "a \"quoted\" name".into()] },
             clock: ClockCfg { folder: "Dash".into() },
             twitch: TwitchCfg { client_id: "abc123".into() },

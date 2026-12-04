@@ -93,12 +93,17 @@ pub fn redact(text: &str, id: &Identity) -> String {
     pairs.into_iter().fold(text.to_string(), |t, (n, w)| replace_ci(&t, &n, w))
 }
 
-/// deckd.toml without the Twitch client ID (an ID, so it never leaves the PC).
+/// deckd.toml without the Twitch client ID and the microphone's device id (IDs never leave the PC).
 fn config_text(text: &str) -> String {
     text.lines()
-        .map(|l| match l.trim_start().strip_prefix("client_id") {
-            Some(rest) if rest.trim_start().starts_with('=') && rest.trim_start()[1..].trim() != "\"\"" => "client_id = \"<set>\"".to_string(),
-            _ => l.to_string(),
+        .map(|l| {
+            let set = |key: &&str| l.trim_start().strip_prefix(*key)
+                .and_then(|rest| rest.trim_start().strip_prefix('='))
+                .is_some_and(|value| value.trim() != "\"\"");
+            match ["client_id", "microphone"].into_iter().find(set) {
+                Some(key) => format!("{key} = \"<set>\""),
+                None => l.to_string(),
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -311,6 +316,13 @@ mod tests {
         assert!(status_text(&s).contains("profile: yes, 3 pages, from Ulanzi Studio\n"), "{}", status_text(&s));
         s.profile_source = None;
         assert!(status_text(&s).contains("profile: yes, 3 pages, file gone\n"), "{}", status_text(&s));
+    }
+
+    #[test]
+    fn bug_report_hides_the_microphone_id() {
+        let t = config_text("[voice]\nenabled = true\nmicrophone = \"{0.0.1.00000000}.{abc}\"\n");
+        assert!(t.contains("microphone = \"<set>\"") && !t.contains("abc"), "{t}");
+        assert!(config_text("microphone = \"\"\n").contains("microphone = \"\""));
     }
 
     #[test]

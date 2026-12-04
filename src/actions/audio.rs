@@ -3,7 +3,7 @@
 
 use windows::core::{interface, IUnknown, GUID, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::Media::Audio::{eConsole, eMultimedia, eCommunications, eRender, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::Media::Audio::{eCapture, eConsole, eMultimedia, eCommunications, eRender, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
 
 /// Undocumented but stable since Vista; every audio switcher (incl. Ulanzi's) uses it.
@@ -29,27 +29,38 @@ fn enumerator() -> anyhow::Result<IMMDeviceEnumerator> {
     Ok(unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? })
 }
 
-fn default_device() -> anyhow::Result<IMMDevice> {
-    Ok(unsafe { enumerator()?.GetDefaultAudioEndpoint(eRender, eMultimedia)? })
+fn default_device_of(flow: EDataFlow) -> anyhow::Result<IMMDevice> {
+    Ok(unsafe { enumerator()?.GetDefaultAudioEndpoint(flow, eMultimedia)? })
 }
 
-/// Endpoint id of the default playback device, e.g. "{0.0.0.00000000}.{guid}".
-pub fn default_render_id() -> anyhow::Result<String> {
+fn default_device() -> anyhow::Result<IMMDevice> {
+    default_device_of(eRender)
+}
+
+fn default_id(flow: EDataFlow) -> anyhow::Result<String> {
     unsafe {
-        let p = default_device()?.GetId()?;
+        let p = default_device_of(flow)?.GetId()?;
         let id = p.to_string();
         CoTaskMemFree(Some(p.0 as _));
         Ok(id?)
     }
 }
 
-/// Active playback devices as (id, friendly name), for the editor's list.
-pub fn render_devices() -> anyhow::Result<Vec<(String, String)>> {
+/// Endpoint id of the default playback device, e.g. "{0.0.0.00000000}.{guid}".
+pub fn default_render_id() -> anyhow::Result<String> {
+    default_id(eRender)
+}
+
+pub fn default_capture_id() -> anyhow::Result<String> {
+    default_id(eCapture)
+}
+
+fn devices(flow: EDataFlow) -> anyhow::Result<Vec<(String, String)>> {
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Media::Audio::DEVICE_STATE_ACTIVE;
     use windows::Win32::System::Com::STGM_READ;
     unsafe {
-        let all = enumerator()?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let all = enumerator()?.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
         (0..all.GetCount()?).map(|i| {
             let dev = all.Item(i)?;
             let p = dev.GetId()?;
@@ -59,6 +70,16 @@ pub fn render_devices() -> anyhow::Result<Vec<(String, String)>> {
             Ok((id?, name))
         }).collect()
     }
+}
+
+/// Active playback devices as (id, friendly name), for the editor's list.
+pub fn render_devices() -> anyhow::Result<Vec<(String, String)>> {
+    devices(eRender)
+}
+
+/// Active recording devices as (id, friendly name).
+pub fn capture_devices() -> anyhow::Result<Vec<(String, String)>> {
+    devices(eCapture)
 }
 
 /// Makes `id` the default playback device for console, multimedia and communications.
