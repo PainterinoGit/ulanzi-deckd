@@ -447,16 +447,21 @@ impl Runner {
     }
 
     /// The clock (under deckd no profile wheel): opens the Dashboard folder, a second press goes back.
-    /// The folder is found by its title: the profile's choice, else `[clock] folder` in deckd.toml.
+    /// The folder is found by name (the profile's choice, else `[clock] folder` in deckd.toml): the title of
+    /// a folder key, or without one the page of that name.
     fn clock_key(&self) -> Option<crate::profile::KeyDef> {
+        const FOLDER: &str = "com.ulanzi.ulanzideck.page.folder";
         let chosen = &self.profile.screen.clock_folder;
         let name = if chosen.is_empty() { crate::config::get().clock.folder.clone() } else { chosen.clone() };
-        let dash = self.profile.pages.values().flat_map(|p| p.keys.values())
-            .find(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && k.title == name)?;
+        let key = self.profile.pages.values().flat_map(|p| p.keys.values()).find(|k| k.action == FOLDER && k.title == name).cloned();
+        let dash = key.or_else(|| {
+            let id = self.profile.pages.iter().find(|(_, p)| p.name == name)?.0;
+            Some(crate::profile::KeyDef { action: FOLDER.into(), param: serde_json::json!({"ProfileUUID": id}), title: name.clone(), font: serde_json::Value::Null, icons: vec![] })
+        })?;
         if dash.param["ProfileUUID"].as_str() == Some(self.nav.current()) {
-            Some(crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.back".into(), ..dash.clone() })
+            Some(crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.back".into(), ..dash })
         } else {
-            Some(dash.clone())
+            Some(dash)
         }
     }
 
@@ -1144,6 +1149,25 @@ mod tests {
         r.step(&mut open, false, &mut os, &time);
         let m = mock.borrow();
         assert_eq!((m.slept, m.shown.len(), m.display.len()), (1, 2, 1), "the page and the clock come back at once");
+    }
+
+    #[test]
+    fn clock_display_finds_the_page_without_a_key_for_it() {
+        let (mut r, mock, opens) = setup();
+        let folder = r.profile.pages.values().flat_map(|p| p.keys.values())
+            .find(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && k.title == "Apps").unwrap().param["ProfileUUID"].as_str().unwrap().to_string();
+        for page in r.profile.pages.values_mut() {
+            page.keys.retain(|_, k| k.title != "Apps");
+        }
+        r.profile.pages.get_mut(&folder).unwrap().name = "Apps".into();
+        r.profile.screen.clock_folder = "Apps".into();
+        let start = r.nav.current().to_string();
+        mock.borrow_mut().input.push_back(Incoming::Screen);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(r.nav.current(), folder);
+        mock.borrow_mut().input.push_back(Incoming::Screen);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(r.nav.current(), start);
     }
 
     #[test]
