@@ -28,6 +28,8 @@ pub enum Msg {
     Connected { uuid: String },
     State(Vec<Entry>),
     Settings { ctx: Ctx, settings: Value },
+    /// The older way to save the same (`paramfromplugin`).
+    Param { ctx: Ctx, param: Value },
     GetSettings { ctx: Ctx },
     Global { settings: Value },
     GetGlobal,
@@ -111,7 +113,7 @@ pub fn parse(raw: &str) -> Option<Msg> {
     Some(match cmd {
         "state" => Msg::State(v["param"]["statelist"].as_array()?.iter().filter_map(entry).collect()),
         "setSettings" => Msg::Settings { ctx: ctx(&v), settings: v["settings"].clone() },
-        "paramfromplugin" => Msg::Settings { ctx: ctx(&v), settings: v["param"].clone() },
+        "paramfromplugin" => Msg::Param { ctx: ctx(&v), param: v["param"].clone() },
         "getSettings" => Msg::GetSettings { ctx: ctx(&v) },
         "setGlobalSettings" => Msg::Global { settings: v["settings"].clone() },
         "getGlobalSettings" => Msg::GetGlobal,
@@ -180,9 +182,8 @@ mod tests {
             m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             p(m)
         };
-        for (cmd, field) in [("setSettings", "settings"), ("paramfromplugin", "param")] {
-            assert_eq!(with(cmd, json!({field: {"n": 2}})), Some(Msg::Settings { ctx: c(), settings: json!({"n": 2}) }));
-        }
+        assert_eq!(with("setSettings", json!({"settings": {"n": 2}})), Some(Msg::Settings { ctx: c(), settings: json!({"n": 2}) }));
+        assert_eq!(with("paramfromplugin", json!({"param": {"n": 2}})), Some(Msg::Param { ctx: c(), param: json!({"n": 2}) }));
         assert_eq!(with("getSettings", json!({})), Some(Msg::GetSettings { ctx: c() }));
         assert_eq!(with("setGlobalSettings", json!({"settings": 1})), Some(Msg::Global { settings: json!(1) }));
         assert_eq!(with("getGlobalSettings", json!({})), Some(Msg::GetGlobal));
