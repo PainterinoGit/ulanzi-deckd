@@ -147,7 +147,13 @@ only switch on plugins you trust.
 
 Plugins need Node.js: `[plugins] node` in `deckd.toml`, else Node on `PATH`, else the one Ulanzi Studio ships.
 A plugin runs only while a key of your profile uses one of its actions; actions deckd does itself stay with deckd.
-Not there yet: settings pages, a plugin view in the editor, Stream Deck plugins.
+A plugin key's settings page opens in the editor when you select the key (own profile, saved, deck plugged in).
+The page is the plugin's own and foreign code too: it may reach its plugin on this PC and load pictures over
+`https`, nothing else from the internet. What you type there is saved as the plugin sends it – key settings in
+`profile.json`, plugin-wide settings (possibly logins) unencrypted in `plugins\state.json`.
+
+Not there yet: file choosers and extra windows of settings pages, a plugin view in the editor, adding plugin
+actions to keys there (keys come from your Ulanzi profile), Stream Deck plugins.
 
 ## Day to day
 

@@ -1,6 +1,7 @@
-//! The loopback WebSocket server plugins connect to. The SDK has no authentication: only plugins deckd
-//! started are let in (checked by the process behind the connection), one connection each, never a web page.
-use super::proto::{self, Msg};
+//! The loopback WebSocket server plugins connect to. The SDK has no authentication: plugins deckd started
+//! are let in by the process behind the connection (no web origin), one connection each; of web pages only
+//! the one settings page deckd opened, by its origin and key.
+use super::proto::{self, Ctx, Msg};
 use std::collections::HashMap;
 use std::net::{SocketAddr, SocketAddrV4, TcpListener, TcpStream};
 use windows_sys::Win32::NetworkManagement::IpHelper::*;
@@ -20,12 +21,40 @@ const HELLO: Duration = Duration::from_secs(5);
 /// How often a connection looks for something to send.
 const TURN: Duration = Duration::from_millis(15);
 
+/// `http://<32 random hex digits>.localhost:<port>`: ports are public to every local program, so the host
+/// name is the secret that proves a connection comes from the page deckd opened.
+fn secret_origin(origin: &str) -> bool {
+    let name = origin.strip_prefix("http://").and_then(|o| o.split_once(".localhost:"));
+    name.is_some_and(|(name, port)| name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()) && port.parse::<u16>().is_ok())
+}
+
+/// The settings page that may connect: one at a time, from one web origin, for one key.
+#[derive(Debug, Clone)]
+pub struct Page {
+    pub origin: String,
+    pub ctx: Ctx,
+}
+
+/// Who a message came from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum From {
+    Plugin(String),
+    Page,
+}
+
 /// An expected plugin: its process and, once connected, the way to it. Dropping the sender ends that connection.
 struct Slot {
     pid: u32,
     link: Option<(usize, Sender<String>)>,
 }
 type Plugins = HashMap<String, Slot>;
+
+struct PageSlot {
+    page: Page,
+    /// The connection that last got in; stays after it ends, so that its last words still count.
+    serial: Option<usize>,
+    link: Option<(usize, Sender<String>)>,
+}
 
 #[derive(Default)]
 struct Shared {
@@ -34,11 +63,16 @@ struct Shared {
     open: Mutex<Vec<u32>>,
     serial: AtomicUsize,
     plugins: Mutex<Plugins>,
+    page: Mutex<Option<PageSlot>>,
 }
 
 impl Shared {
     fn open(&self) -> MutexGuard<'_, Vec<u32>> {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn page(&self) -> MutexGuard<'_, Option<PageSlot>> {
+        self.page.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn plugins(&self) -> MutexGuard<'_, Plugins> {
@@ -50,7 +84,7 @@ pub struct Server {
     port: u16,
     shared: Arc<Shared>,
     /// Bounded: a flooding plugin waits instead of filling memory.
-    incoming: Option<Receiver<(String, Msg)>>,
+    incoming: Option<Receiver<(From, usize, Msg)>>,
     accept: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -67,11 +101,14 @@ impl Server {
                     return;
                 }
                 let Ok(stream) = stream else { continue };
-                // Only processes deckd started get as far as a thread: others cannot occupy anything.
-                let Some(pid) = stream.peer_addr().ok().zip(stream.local_addr().ok()).and_then(|(peer, local)| owner(peer, local)) else { continue };
-                if !s.plugins().values().any(|slot| slot.pid == pid) {
+                // Only processes deckd started get as far as a thread, and while a settings page is open
+                // whoever sends its origin: others cannot occupy anything.
+                let pid = stream.peer_addr().ok().zip(stream.local_addr().ok()).and_then(|(peer, local)| owner(peer, local));
+                let plugin = pid.is_some_and(|pid| s.plugins().values().any(|slot| slot.pid == pid));
+                if !plugin && s.page().is_none() {
                     continue;
                 }
+                let pid = pid.unwrap_or(0);
                 {
                     let mut open = s.open();
                     if open.len() >= CONNECTIONS || open.iter().filter(|p| **p == pid).count() >= PER_PROCESS {
@@ -101,6 +138,21 @@ impl Server {
         self.shared.plugins().insert(id.to_string(), Slot { pid, link: None });
     }
 
+    /// Lets one settings page connect; an earlier one is cut off.
+    pub fn open_page(&self, page: Page) {
+        *self.shared.page() = secret_origin(&page.origin).then_some(PageSlot { page, serial: None, link: None });
+    }
+
+    pub fn close_page(&self) {
+        *self.shared.page() = None;
+    }
+
+    pub fn send_page(&self, message: String) {
+        if let Some(PageSlot { link: Some((_, to)), .. }) = self.shared.page().as_ref() {
+            let _ = to.send(message);
+        }
+    }
+
     pub fn forget(&self, id: &str) {
         self.shared.plugins().remove(id);
     }
@@ -112,8 +164,11 @@ impl Server {
     }
 
     /// Messages since the last call, non-blocking.
-    pub fn poll(&self) -> Vec<(String, Msg)> {
-        self.incoming.iter().flat_map(|r| r.try_iter().take(1000)).collect()
+    pub fn poll(&self) -> Vec<(From, Msg)> {
+        let current = self.shared.page().as_ref().and_then(|p| p.serial);
+        // What an earlier page still had on its way would hit the key of this one.
+        let counts = |(from, serial, msg): (From, usize, Msg)| (from != From::Page || Some(serial) == current).then_some((from, msg));
+        self.incoming.iter().flat_map(|r| r.try_iter().take(1000)).filter_map(counts).collect()
     }
 }
 
@@ -121,6 +176,7 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         self.shared.plugins().clear();
+        self.close_page();
         // Frees a connection thread that waits for room.
         self.incoming = None;
         // Wakes the accept call.
@@ -133,13 +189,10 @@ impl Drop for Server {
 
 // The signature is tungstenite's.
 #[allow(clippy::result_large_err)]
-fn no_web_pages(request: &Request, response: Response) -> Result<Response, ErrorResponse> {
-    if request.headers().contains_key("origin") {
-        let mut refused = ErrorResponse::new(None);
-        *refused.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
-        return Err(refused);
-    }
-    Ok(response)
+fn refuse() -> Result<Response, ErrorResponse> {
+    let mut refused = ErrorResponse::new(None);
+    *refused.status_mut() = tungstenite::http::StatusCode::FORBIDDEN;
+    Err(refused)
 }
 
 /// The one established connection from `peer` to `server`: addresses and ports must all match.
@@ -174,19 +227,32 @@ fn owner(peer: SocketAddr, server: SocketAddr) -> Option<u32> {
     None
 }
 
-fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSender<(String, Msg)>) {
+/// Without a web origin it is a plugin, known by its process; with one it is the settings page.
+fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSender<(From, usize, Msg)>) {
     let _ = stream.set_read_timeout(Some(HELLO));
     let _ = stream.set_write_timeout(Some(HELLO));
     let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MESSAGE_MAX)).max_frame_size(Some(MESSAGE_MAX));
-    let Ok(mut ws) = tungstenite::accept_hdr_with_config(stream, no_web_pages, Some(config)) else { return };
+    let web = std::cell::Cell::new(false);
+    #[allow(clippy::result_large_err)]
+    let gate = |request: &Request, response: Response| {
+        let welcome = match request.headers().get("origin") {
+            None => shared.plugins().values().any(|slot| slot.pid == pid),
+            Some(o) => {
+                web.set(true);
+                shared.page().as_ref().is_some_and(|p| o.as_bytes() == p.page.origin.as_bytes())
+            }
+        };
+        if welcome { Ok(response) } else { refuse() }
+    };
+    let Ok(mut ws) = tungstenite::accept_hdr_with_config(stream, gate, Some(config)) else { return };
     let since = Instant::now();
-    let id = loop {
+    let (uuid, key) = loop {
         if since.elapsed() > HELLO || shared.stop.load(Ordering::SeqCst) {
             return;
         }
         match ws.read() {
-            Ok(m) => match m.to_text().ok().and_then(proto::parse) {
-                Some(Msg::Connected { uuid }) => break uuid,
+            Ok(m) => match m.to_text().ok().and_then(|t| Some((proto::parse(t)?, proto::context(t)?))) {
+                Some((Msg::Connected { uuid }, key)) => break (uuid, key),
                 _ if m.is_ping() || m.is_pong() => {}
                 _ => return,
             },
@@ -195,22 +261,47 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
     };
     let (to, outgoing) = std::sync::mpsc::channel();
     let serial = shared.serial.fetch_add(1, Ordering::SeqCst);
-    match shared.plugins().get_mut(&id) {
-        Some(slot) if slot.pid == pid && slot.link.is_none() => slot.link = Some((serial, to)),
-        _ => return,
-    }
-    if incoming.send((id.clone(), Msg::Connected { uuid: id.clone() })).is_ok() {
+    let from = match web.get() {
+        false => match shared.plugins().get_mut(&uuid) {
+            Some(slot) if slot.pid == pid && slot.link.is_none() => {
+                slot.link = Some((serial, to));
+                From::Plugin(uuid.clone())
+            }
+            _ => return,
+        },
+        true => match shared.page().as_mut() {
+            Some(slot) if !key.action.is_empty() && key.fits(&slot.page.ctx) && slot.link.is_none() => {
+                slot.link = Some((serial, to));
+                slot.serial = Some(serial);
+                From::Page
+            }
+            _ => return,
+        },
+    };
+    if incoming.send((from.clone(), serial, Msg::Connected { uuid: uuid.clone() })).is_ok() {
         let _ = ws.get_mut().set_read_timeout(Some(TURN));
-        exchange(&mut ws, &id, &outgoing, incoming);
+        exchange(&mut ws, &from, serial, &outgoing, incoming);
     }
-    if let Some(slot) = shared.plugins().get_mut(&id) {
-        if slot.link.as_ref().is_some_and(|(s, _)| *s == serial) {
-            slot.link = None;
+    let mine = |link: &Option<(usize, Sender<String>)>| link.as_ref().is_some_and(|(s, _)| *s == serial);
+    match &from {
+        From::Plugin(id) => {
+            if let Some(slot) = shared.plugins().get_mut(id) {
+                if mine(&slot.link) {
+                    slot.link = None;
+                }
+            }
+        }
+        From::Page => {
+            if let Some(slot) = shared.page().as_mut() {
+                if mine(&slot.link) {
+                    slot.link = None;
+                }
+            }
         }
     }
 }
 
-fn exchange(ws: &mut tungstenite::WebSocket<TcpStream>, id: &str, outgoing: &Receiver<String>, incoming: &SyncSender<(String, Msg)>) {
+fn exchange(ws: &mut tungstenite::WebSocket<TcpStream>, from: &From, serial: usize, outgoing: &Receiver<String>, incoming: &SyncSender<(From, usize, Msg)>) {
     use std::io::ErrorKind::{TimedOut, WouldBlock};
     loop {
         loop {
@@ -227,7 +318,7 @@ fn exchange(ws: &mut tungstenite::WebSocket<TcpStream>, id: &str, outgoing: &Rec
         match ws.read() {
             Ok(m) => {
                 if let Some(msg) = m.to_text().ok().and_then(proto::parse) {
-                    if incoming.send((id.to_string(), msg)).is_err() {
+                    if incoming.send((from.clone(), serial, msg)).is_err() {
                         return;
                     }
                 }
@@ -269,7 +360,7 @@ mod tests {
         c.send(Message::text(format!(r#"{{"cmd":"connected","code":0,"uuid":"{id}"}}"#))).unwrap();
         c
     }
-    fn wait(s: &Server, n: usize) -> Vec<(String, Msg)> {
+    fn wait(s: &Server, n: usize) -> Vec<(From, Msg)> {
         let mut all = Vec::new();
         let since = Instant::now();
         while all.len() < n && since.elapsed() < Duration::from_secs(3) {
@@ -291,11 +382,11 @@ mod tests {
     fn accepts_allowed_plugin_and_exchanges() {
         let s = server();
         let mut c = hello(s.port(), ID);
-        assert_eq!(wait(&s, 1), [(ID.to_string(), Msg::Connected { uuid: ID.into() })]);
+        assert_eq!(wait(&s, 1), [(From::Plugin(ID.into()), Msg::Connected { uuid: ID.into() })]);
         s.send(ID, "to plugin".into());
         assert_eq!(c.read().unwrap().to_text().unwrap(), "to plugin");
         c.send(Message::text(r#"{"cmd":"getGlobalSettings"}"#)).unwrap();
-        assert_eq!(wait(&s, 1), [(ID.to_string(), Msg::GetGlobal)]);
+        assert_eq!(wait(&s, 1), [(From::Plugin(ID.into()), Msg::GetGlobal)]);
         s.forget(ID);
         assert!(closed(&mut c));
     }
@@ -382,6 +473,103 @@ mod tests {
         let _silent: Vec<_> = (0..2).map(|_| TcpStream::connect(("127.0.0.1", s.port())).unwrap()).collect();
         std::thread::sleep(Duration::from_millis(200));
         assert!(connect(s.port(), None).is_none());
+    }
+
+    const ORIGIN: &str = "http://0123456789abcdef0123456789abcdef.localhost:5000";
+
+    fn page() -> Page {
+        Page { origin: ORIGIN.into(), ctx: Ctx { action: "a.b.c.d.one".into(), key: "0_0".into(), actionid: "id1".into() } }
+    }
+    fn hello_with(port: u16, origin: &str, uuid: &str) -> Client {
+        let mut c = connect(port, Some(origin)).unwrap();
+        c.send(Message::text(format!(r#"{{"cmd":"connected","code":0,"uuid":"{uuid}"}}"#))).unwrap();
+        c
+    }
+    fn page_hello(port: u16, origin: &str, key: &str) -> Option<Client> {
+        let mut c = connect(port, Some(origin))?;
+        c.send(Message::text(format!(r#"{{"cmd":"connected","code":0,"uuid":"a.b.c.d.one","key":"{key}","actionid":"id1"}}"#))).ok()?;
+        Some(c)
+    }
+
+    #[test]
+    fn page_with_the_right_origin_connects() {
+        let s = Server::start().unwrap();
+        s.open_page(page());
+        let mut c = page_hello(s.port(), ORIGIN, "0_0").unwrap();
+        assert_eq!(wait(&s, 1), [(From::Page, Msg::Connected { uuid: "a.b.c.d.one".into() })]);
+        s.send_page("to page".into());
+        assert_eq!(c.read().unwrap().to_text().unwrap(), "to page");
+        c.send(Message::text(r#"{"cmd":"getGlobalSettings"}"#)).unwrap();
+        assert_eq!(wait(&s, 1), [(From::Page, Msg::GetGlobal)]);
+        assert!(closed(&mut page_hello(s.port(), ORIGIN, "0_0").unwrap()), "one connection");
+    }
+
+    #[test]
+    fn other_origins_stay_out() {
+        let s = Server::start().unwrap();
+        assert!(connect(s.port(), Some(ORIGIN)).is_none(), "no page open");
+        s.open_page(page());
+        assert!(connect(s.port(), Some("http://127.0.0.2:5001")).is_none());
+        assert!(connect(s.port(), None).is_none(), "an unknown process without an origin");
+        assert!(s.poll().is_empty());
+    }
+
+    #[test]
+    fn page_may_name_only_its_action() {
+        let s = Server::start().unwrap();
+        for (hello, welcome) in [(r#""uuid":"a.b.c.d.two""#, false), (r#""uuid":"a.b.c.d.one","actionid":"id2""#, false), (r#""key":"0_0","actionid":"id1""#, false), (r#""uuid":"a.b.c.d.one""#, true)] {
+            s.open_page(page());
+            let mut c = connect(s.port(), Some(ORIGIN)).unwrap();
+            c.send(Message::text(format!(r#"{{"cmd":"connected","code":0,{hello}}}"#))).unwrap();
+            if welcome {
+                assert_eq!(wait(&s, 1).len(), 1, "{hello}");
+            } else {
+                assert!(closed(&mut c), "{hello}");
+            }
+        }
+    }
+
+    #[test]
+    fn page_for_another_key_is_closed() {
+        let s = Server::start().unwrap();
+        s.open_page(page());
+        assert!(closed(&mut page_hello(s.port(), ORIGIN, "1_0").unwrap()));
+        assert!(s.poll().is_empty());
+    }
+
+    #[test]
+    fn closing_or_replacing_the_page_disconnects_it() {
+        let s = Server::start().unwrap();
+        s.open_page(page());
+        let mut first = page_hello(s.port(), ORIGIN, "0_0").unwrap();
+        wait(&s, 1);
+        s.open_page(page());
+        assert!(closed(&mut first));
+        let mut second = page_hello(s.port(), ORIGIN, "0_0").unwrap();
+        assert_eq!(wait(&s, 1).len(), 1);
+        s.close_page();
+        assert!(closed(&mut second));
+        assert!(connect(s.port(), Some(ORIGIN)).is_none());
+    }
+
+    #[test]
+    fn an_origin_that_could_be_guessed_is_not_accepted() {
+        let s = Server::start().unwrap();
+        for origin in ["http://127.0.0.2:5000", "http://localhost:5000", "http://short.localhost:5000", "http://0123456789abcdef0123456789abcdef.example:5000"] {
+            s.open_page(Page { origin: origin.into(), ..page() });
+            assert!(connect(s.port(), Some(origin)).is_none(), "{origin}");
+        }
+    }
+
+    #[test]
+    fn web_origins_and_plugin_processes_do_not_mix() {
+        let s = server();
+        assert!(connect(s.port(), Some(ORIGIN)).is_none(), "no page open");
+        s.open_page(page());
+        assert!(connect(s.port(), Some("http://evil.example")).is_none());
+        // A connection with the page's origin is the page, whichever process it is: it cannot take a plugin's place.
+        assert!(closed(&mut hello_with(s.port(), ORIGIN, ID)));
+        assert!(s.poll().is_empty());
     }
 
     #[test]

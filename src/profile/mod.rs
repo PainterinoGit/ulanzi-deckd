@@ -113,7 +113,7 @@ pub struct Screen {
     pub clock_folder: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub name: String,
     pub start_page: String,
@@ -125,7 +125,7 @@ pub struct Profile {
     pub font: serde_json::Value,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Page {
     /// Only for humans (and the later editor); references use the page IDs.
     pub name: String,

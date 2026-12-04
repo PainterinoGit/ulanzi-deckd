@@ -74,5 +74,12 @@ Index → key: `col = index % 5`, `row = index / 5`, key name `"{col}_{row}"` as
 - From the plugin: `state` (`type` 0 manifest state, 1 base64, 2 file, 3/4 GIF – ignored), `setSettings`,
   `paramfromplugin`, `getSettings`, global settings, `openurl` (http/https), `hotkey`, `toast`, `logMessage`.
   The SDK acknowledges what it receives by echoing it with a `code`; deckd ignores those.
-- The SDK has no authentication: deckd accepts only connections of processes it started.
+- The SDK has no authentication: deckd accepts connections of processes it started (no web origin) and of the
+  one open settings page.
+- Settings page: `PropertyInspectorPath`, opened with `address`, `port`, `uuid`, `key`, `actionid`, `language`. It is
+  served as `http://<random>.localhost:<port>/<folder>.ulanziPlugin/…` and also from that origin's root (built pages
+  take the origin for the plugin folder). The random name is the secret: only this origin may connect.
+- The page sends `connected` (some pages name only `uuid`); deckd answers `add` and `didReceiveSettings`.
+  `sendToPlugin` and `sendToPropertyInspector` are passed on, `setSettings` and `paramfromplugin` saved, global
+  settings and `openurl` (http/https) handled; `hotkey` and `toast` from a page are ignored.
 - Not documented by Ulanzi and so deckd's choice: the order of `run` and `keyup`, and `add`/`clear` on page changes.

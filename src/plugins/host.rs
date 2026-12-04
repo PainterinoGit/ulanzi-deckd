@@ -1,7 +1,7 @@
 //! Runs the plugins the profile uses and keeps their pictures. Without one: no server, no process, no fonts.
 use super::icon::{Job, Painter};
 use super::proto::{self, Ctx, Entry, Msg};
-use super::server::Server;
+use super::server::{From, Server};
 use super::{native, process, store, Plugin};
 use crate::device::KeyView;
 use crate::key::KeyId;
@@ -13,6 +13,14 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const NOTICE_MAX: usize = 200;
+/// Web addresses one opened settings page may open (help and login links).
+const PAGE_URLS: u8 = 3;
+/// A key's settings; the editor can only save a profile of a few MB.
+const PARAM_MAX: usize = 256 * 1024;
+/// A settings page the editor no longer asks for is gone (window closed).
+const PAGE_KEPT: Duration = Duration::from_secs(30);
+/// What a plugin saves is written at most this often per key.
+const SAVE_PAUSE: Duration = Duration::from_secs(1);
 const RESTART_LINES: u8 = 3;
 /// How long after a key press its plugin may open a page or send hotkeys.
 const AFTER_PRESS: Duration = Duration::from_secs(3);
@@ -23,6 +31,10 @@ const NOTICE_PAUSE: Duration = Duration::from_secs(10);
 pub trait Child {
     fn pid(&self) -> u32;
     fn exited(&mut self) -> bool;
+    /// What it listens on; its settings page may talk to that.
+    fn ports(&self) -> Vec<u16> {
+        Vec::new()
+    }
 }
 
 pub type Spawn = Box<dyn FnMut(&Plugin, u16) -> anyhow::Result<Box<dyn Child>>>;
@@ -35,8 +47,18 @@ pub enum Want {
     Notice(String),
 }
 
+/// Settings a plugin saved: the key's `param` in the profile from now on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Save {
+    pub page: String,
+    pub key: KeyId,
+    pub action: String,
+    pub param: Value,
+}
+
 #[derive(Default)]
 pub struct Poll {
+    pub saves: Vec<Save>,
     /// Key, the action the picture is for, picture.
     pub views: Vec<(KeyId, String, KeyView)>,
     pub wants: Vec<Want>,
@@ -58,6 +80,13 @@ struct Past {
     warned: u8,
 }
 
+/// What a plugin saved for one key: not yet offered, and when and what was offered last.
+#[derive(Default)]
+struct Saving {
+    next: Option<Save>,
+    last: Option<Value>,
+}
+
 /// What a plugin may still ask of the PC.
 #[derive(Default)]
 struct Asks {
@@ -74,8 +103,10 @@ impl Asks {
 }
 
 /// A key on screen that belongs to a running plugin.
+#[derive(Clone)]
 struct Shown {
     key: KeyId,
+    page: String,
     plugin: String,
     ctx: Ctx,
     def: KeyDef,
@@ -94,12 +125,37 @@ pub struct Host {
     server: Option<Server>,
     painter: Option<Painter>,
     shown: Vec<Shown>,
+    /// The key whose settings page the editor shows; on screen or not.
+    editing: Option<Shown>,
+    /// When saves were last handed out.
+    flushed: Option<Instant>,
+    /// When the page last opened a web address, and how many it has.
+    page_opened: Option<Instant>,
+    page_urls: u8,
+    /// The page's origin and when the editor last asked for it.
+    page_seen: Option<(String, Instant)>,
     /// Last picture per key place on screen.
     views: HashMap<String, KeyView>,
-    /// What plugins saved, per key place and per plugin. Kept in memory; the profile gets it with the settings pages.
+    /// What plugins saved, per plugin and key place, until the profile says the same.
     settings: HashMap<(String, String), Value>,
+    saving: HashMap<(String, String), Saving>,
     global: HashMap<String, Value>,
+    /// Global settings not yet in `state.json`.
+    unsaved_global: std::collections::BTreeSet<String>,
+    global_written: Option<Instant>,
     pressed: HashMap<KeyId, (String, Ctx, Value)>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.write_global();
+    }
+}
+
+/// Only web addresses are opened.
+fn web(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
 }
 
 fn spawn_node(node: String) -> Spawn {
@@ -118,14 +174,17 @@ impl Child for process::Process {
     fn exited(&mut self) -> bool {
         process::Process::exited(self)
     }
+    fn ports(&self) -> Vec<u16> {
+        process::Process::ports(self)
+    }
 }
 
 impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
             spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
-            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), views: HashMap::new(),
-            settings: HashMap::new(), global: HashMap::new(), pressed: HashMap::new(),
+            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), editing: None, flushed: None, page_opened: None, page_urls: 0, page_seen: None, views: HashMap::new(),
+            settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(),
         }
     }
 
@@ -154,6 +213,12 @@ impl Host {
         if self.actions.as_deref() != Some(actions) {
             self.found = store::scan(&self.root, &mut self.warned);
             self.enabled = store::enabled(&self.root, &mut self.warned);
+            // What is not written yet is newer than the file.
+            for (id, settings) in store::global(&self.root) {
+                if !self.unsaved_global.contains(&id) {
+                    self.global.insert(id, settings);
+                }
+            }
             self.actions = Some(actions.to_vec());
         }
         let wanted: Vec<Plugin> = store::used(&self.found, &self.enabled, actions).into_iter().cloned().collect();
@@ -164,6 +229,9 @@ impl Host {
             }
             self.running.remove(&id);
             self.pressed.retain(|_, (p, ..)| *p != id);
+            if self.editing.as_ref().is_some_and(|e| e.plugin == id) {
+                self.close_page();
+            }
             tracing::info!("plugin {id} ended: no key uses it");
         }
         for plugin in wanted {
@@ -221,26 +289,135 @@ impl Host {
 
     /// Tells plugins which keys left the screen and which came.
     fn arrange(&mut self, visible: &[(KeyId, String, KeyDef)]) {
+        // Another action now sits where the edited key was.
+        if self.editing.as_ref().is_some_and(|e| visible.iter().any(|(key, page, def)| *key == e.key && *page == e.page && def.action != e.ctx.action)) {
+            self.close_page();
+        }
+        let edited_id = self.editing.as_ref().map(|e| e.ctx.actionid.clone());
+        // The plugin keeps the edited key also off screen, and already has it when it comes on.
+        let kept = |s: &Shown| edited_id.as_deref() == Some(s.ctx.actionid.as_str());
         let next: Vec<Shown> = visible.iter().filter(|(_, _, def)| !native(&def.action)).filter_map(|(key, page, def)| {
             let plugin = self.running.values().find(|r| r.plugin.actions.iter().any(|a| a.uuid == def.action))?.plugin.id.clone();
             let slot = key.to_string();
             let ctx = Ctx { action: def.action.clone(), actionid: proto::actionid(page, &slot), key: slot };
-            Some(Shown { key: *key, plugin, ctx, def: def.clone() })
+            Some(Shown { key: *key, page: page.clone(), plugin, ctx, def: def.clone() })
         }).collect();
-        let same = |a: &Shown, b: &Shown| a.plugin == b.plugin && a.ctx == b.ctx && a.def == b.def;
+        // Settings are not what a key is: a new `param` is told, the key stays.
+        let same = |a: &Shown, b: &Shown| a.plugin == b.plugin && a.ctx == b.ctx && a.def.action == b.def.action && a.def.title == b.def.title && a.def.font == b.def.font && a.def.icons == b.def.icons;
         let old = std::mem::replace(&mut self.shown, next);
         let left: Vec<&Shown> = old.iter().filter(|o| !self.shown.iter().any(|n| same(o, n))).collect();
-        let mut clear: BTreeMap<&str, Vec<Ctx>> = BTreeMap::new();
         for s in &left {
             self.views.remove(&s.ctx.actionid);
+        }
+        let mut clear: BTreeMap<&str, Vec<Ctx>> = BTreeMap::new();
+        for s in left.iter().filter(|s| !kept(s)) {
             clear.entry(&s.plugin).or_default().push(s.ctx.clone());
         }
         for (plugin, keys) in clear {
             self.send(plugin, proto::clear(&keys));
         }
-        for s in self.shown.iter().filter(|n| !old.iter().any(|o| same(o, n))) {
+        let mut edited = Vec::new();
+        for (i, s) in self.shown.iter().enumerate() {
+            let Some(before) = old.iter().find(|o| same(o, s)) else { continue };
+            let echo = self.saving.get(&(s.plugin.clone(), s.ctx.actionid.clone())).and_then(|v| v.last.as_ref()).is_some_and(|p| *p == s.def.param);
+            if before.def.param != s.def.param && !echo {
+                edited.push(i);
+            }
+        }
+        for i in edited {
+            let at = (self.shown[i].plugin.clone(), self.shown[i].ctx.actionid.clone());
+            self.settings.remove(&at);
+            self.saving.remove(&at);
+            self.tell_settings(&self.shown[i]);
+        }
+        for s in self.shown.iter().filter(|n| !old.iter().any(|o| same(o, n)) && !kept(n)) {
             // Not connected yet: the keys are added when it is.
             self.send(&s.plugin, proto::add(&s.ctx, &self.param(s)));
+        }
+    }
+
+    fn tell_settings(&self, s: &Shown) {
+        self.send(&s.plugin, self.settings_message(s));
+    }
+
+    /// The key a plugin knows as `actionid`.
+    fn known(&self, plugin: &str, actionid: &str) -> Option<Shown> {
+        self.shown.iter().chain(self.editing.as_ref()).find(|s| s.plugin == plugin && s.ctx.actionid == actionid).cloned()
+    }
+
+    fn send_page(&self, message: String) {
+        if let Some(server) = &self.server {
+            server.send_page(message);
+        }
+    }
+
+    fn settings_message(&self, s: &Shown) -> String {
+        json!({"cmd": "didReceiveSettings", "uuid": s.ctx.action, "key": s.ctx.key, "actionid": s.ctx.actionid, "settings": self.param(s)}).to_string()
+    }
+
+    fn global_message(&self, plugin: &str) -> String {
+        json!({"cmd": "didReceiveGlobalSettings", "uuid": plugin, "settings": self.global.get(plugin).unwrap_or(&Value::Null)}).to_string()
+    }
+
+    fn keep_global(&mut self, plugin: &str, settings: Value) {
+        if self.global.get(plugin) != Some(&settings) {
+            self.global.insert(plugin.to_string(), settings);
+            self.unsaved_global.insert(plugin.to_string());
+        }
+    }
+
+    /// A plugin's settings for the key `s`.
+    fn keep(&mut self, s: &Shown, settings: Value) {
+        if settings.to_string().len() > PARAM_MAX {
+            if self.warned.insert(self.root.join(&s.plugin).join("oversized")) {
+                tracing::warn!("plugin {}: settings of a key are too big and not kept", s.plugin);
+            }
+            return;
+        }
+        let at = (s.plugin.clone(), s.ctx.actionid.clone());
+        let save = Save { page: s.page.clone(), key: s.key, action: s.ctx.action.clone(), param: settings.clone() };
+        let saving = self.saving.entry(at.clone()).or_default();
+        let known = saving.last.as_ref().unwrap_or(&s.def.param);
+        saving.next = (*known != settings).then_some(save);
+        self.settings.insert(at, settings);
+    }
+
+    /// Saves whose pause is over; global settings go straight into `state.json`.
+    fn due_saves(&mut self, now: Instant) -> Vec<Save> {
+        if !self.unsaved_global.is_empty() && self.global_written.is_none_or(|t| now.saturating_duration_since(t) >= SAVE_PAUSE) {
+            self.global_written = Some(now);
+            self.write_global();
+        }
+        // One pause for all keys: they share one file.
+        if self.flushed.is_some_and(|t| now.saturating_duration_since(t) < SAVE_PAUSE) {
+            return Vec::new();
+        }
+        let mut due = Vec::new();
+        for saving in self.saving.values_mut() {
+            if let Some(save) = saving.next.take() {
+                saving.last = Some(save.param.clone());
+                due.push(save);
+            }
+        }
+        if !due.is_empty() {
+            self.flushed = Some(now);
+        }
+        due.sort_by_key(|s| s.key);
+        due
+    }
+
+    fn write_global(&mut self) {
+        for id in std::mem::take(&mut self.unsaved_global) {
+            if let Some(settings) = self.global.get(&id) {
+                if let Err(e) = store::set_global(&self.root, &id, settings) {
+                    // Once until it works again: the same write fails the same way.
+                    if self.warned.insert(self.root.join("state.json.global")) {
+                        tracing::warn!("global settings of plugin {id} not saved: {e}");
+                    }
+                } else {
+                    self.warned.remove(&self.root.join("state.json.global"));
+                }
+            }
         }
     }
 
@@ -268,6 +445,109 @@ impl Host {
         self.server.is_some()
     }
 
+    /// The editor shows the settings page of this key; `origin`: where it is served from. Returns the port.
+    /// Asking again keeps the page; without that it ends after `PAGE_KEPT`.
+    pub fn open_page(&mut self, page: &str, key: KeyId, def: &KeyDef, origin: &str) -> anyhow::Result<Vec<u16>> {
+        let same = self.editing.as_ref().is_some_and(|e| e.page == page && e.key == key && e.ctx.action == def.action)
+            && self.page_seen.as_ref().is_some_and(|(o, _)| o == origin);
+        if let (true, Some(port)) = (same, self.server.as_ref().map(Server::port)) {
+            self.page_seen = Some((origin.to_string(), Instant::now()));
+            self.refresh_page(def);
+            let plugin = self.editing.as_ref().map(|e| e.plugin.clone()).unwrap_or_default();
+            return Ok(self.page_ports(port, &plugin));
+        }
+        self.close_page();
+        self.page_urls = 0;
+        let plugin = self.running.values().find(|r| r.plugin.actions.iter().any(|a| a.uuid == def.action)).filter(|r| r.child.is_some());
+        let (Some(plugin), Some(server)) = (plugin.map(|r| r.plugin.id.clone()), &self.server) else { anyhow::bail!("the plugin is not running") };
+        let slot = key.to_string();
+        let ctx = Ctx { action: def.action.clone(), actionid: proto::actionid(page, &slot), key: slot };
+        server.open_page(super::server::Page { origin: origin.to_string(), ctx: ctx.clone() });
+        let port = server.port();
+        let edited = Shown { key, page: page.to_string(), plugin, ctx, def: def.clone() };
+        let at = (edited.plugin.clone(), edited.ctx.actionid.clone());
+        // With nothing waiting to be written, the profile is right.
+        if self.saving.get(&at).is_none_or(|s| s.next.is_none()) {
+            self.settings.remove(&at);
+            self.saving.remove(&at);
+        }
+        if !self.shown.iter().any(|s| s.ctx.actionid == edited.ctx.actionid) {
+            self.send(&edited.plugin, proto::add(&edited.ctx, &self.param(&edited)));
+        }
+        let ports = self.page_ports(port, &edited.plugin);
+        self.editing = Some(edited);
+        self.page_seen = Some((origin.to_string(), Instant::now()));
+        Ok(ports)
+    }
+
+    /// The plugin server first, then what the plugin itself listens on.
+    fn page_ports(&self, port: u16, plugin: &str) -> Vec<u16> {
+        let own = self.running.get(plugin).and_then(|r| r.child.as_ref()).map(|c| c.ports()).unwrap_or_default();
+        std::iter::once(port).chain(own).collect()
+    }
+
+    /// The profile may have other settings for the edited key by now.
+    fn refresh_page(&mut self, def: &KeyDef) {
+        let Some(edited) = self.editing.as_mut().filter(|e| e.def.param != def.param) else { return };
+        edited.def = def.clone();
+        let edited = edited.clone();
+        let at = (edited.plugin.clone(), edited.ctx.actionid.clone());
+        if self.saving.get(&at).and_then(|s| s.last.as_ref()).is_some_and(|p| *p == def.param) {
+            return;
+        }
+        self.settings.remove(&at);
+        self.saving.remove(&at);
+        self.tell_settings(&edited);
+        self.send_page(self.settings_message(&edited));
+    }
+
+    pub fn close_page(&mut self) {
+        self.page_seen = None;
+        let Some(edited) = self.editing.take() else { return };
+        if let Some(server) = &self.server {
+            server.close_page();
+        }
+        if !self.shown.iter().any(|s| s.ctx.actionid == edited.ctx.actionid) {
+            self.send(&edited.plugin, proto::clear(std::slice::from_ref(&edited.ctx)));
+        }
+    }
+
+    /// One message of the open settings page: it speaks for its own key only.
+    fn from_page(&mut self, msg: Msg, now: Instant, out: &mut Poll) {
+        let Some(s) = self.editing.clone() else { return };
+        let own = |ctx: &Ctx| ctx.fits(&s.ctx);
+        match msg {
+            Msg::Connected { .. } => {
+                self.send_page(proto::add(&s.ctx, &self.param(&s)));
+                self.send_page(self.settings_message(&s));
+            }
+            Msg::ToPlugin { payload, .. } => self.send(&s.plugin, proto::to_plugin(&s.ctx, &payload)),
+            Msg::GetSettings { ctx } if own(&ctx) => self.send_page(self.settings_message(&s)),
+            Msg::Settings { ctx, settings } if own(&ctx) => {
+                self.keep(&s, settings);
+                self.tell_settings(&s);
+            }
+            Msg::Param { ctx, param } if own(&ctx) => {
+                self.keep(&s, param.clone());
+                self.send(&s.plugin, proto::event("paramfromplugin", &s.ctx, &param));
+            }
+            Msg::Global { settings } => {
+                self.keep_global(&s.plugin, settings);
+                self.send(&s.plugin, self.global_message(&s.plugin));
+            }
+            Msg::GetGlobal => self.send_page(self.global_message(&s.plugin)),
+            Msg::OpenUrl { url } => {
+                if web(&url) && self.page_urls < PAGE_URLS && self.page_opened.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1)) {
+                    self.page_opened = Some(now);
+                    self.page_urls += 1;
+                    out.wants.push(Want::Url(url));
+                }
+            }
+            Msg::Log { text } => tracing::debug!("settings page of {}: {}", s.plugin, text.chars().take(NOTICE_MAX).collect::<String>()),
+            _ => {}
+        }
+    }
+
     /// Lets go of every held key: the deck that held it is gone.
     pub fn release(&mut self) {
         for (_, (plugin, ctx, param)) in std::mem::take(&mut self.pressed) {
@@ -286,14 +566,22 @@ impl Host {
     pub fn poll(&mut self, now: Instant) -> Poll {
         let mut out = Poll::default();
         self.watch(now);
+        if self.page_seen.as_ref().is_some_and(|(_, at)| now.saturating_duration_since(*at) > PAGE_KEPT) {
+            self.close_page();
+        }
         // Of many pictures for one key only the newest is drawn.
         let mut newest: HashMap<String, (String, Entry)> = HashMap::new();
-        for (plugin, msg) in self.server.as_ref().map(Server::poll).unwrap_or_default() {
+        for (from, msg) in self.server.as_ref().map(Server::poll).unwrap_or_default() {
+            let From::Plugin(plugin) = from else {
+                self.from_page(msg, now, &mut out);
+                continue;
+            };
             match msg {
                 Msg::Connected { .. } => {
                     let Some(r) = self.running.get_mut(&plugin) else { continue };
                     r.connected = true;
-                    for s in self.shown.iter().filter(|s| s.plugin == plugin) {
+                    let off_screen = self.editing.iter().filter(|e| !self.shown.iter().any(|s| s.ctx.actionid == e.ctx.actionid));
+                    for s in self.shown.iter().chain(off_screen).filter(|s| s.plugin == plugin) {
                         self.send(&plugin, proto::add(&s.ctx, &self.param(s)));
                     }
                 }
@@ -302,29 +590,34 @@ impl Host {
                         newest.insert(e.ctx.actionid.clone(), (plugin.clone(), e));
                     }
                 }
-                Msg::Settings { ctx, settings } => {
-                    if self.shown.iter().any(|s| s.plugin == plugin && s.ctx.actionid == ctx.actionid) {
-                        self.settings.insert((plugin, ctx.actionid), settings);
+                Msg::Settings { ctx, settings: new } | Msg::Param { ctx, param: new } => {
+                    if let Some(s) = self.known(&plugin, &ctx.actionid) {
+                        self.keep(&s, new);
+                        if self.editing.as_ref().is_some_and(|e| e.ctx.actionid == s.ctx.actionid) {
+                            self.send_page(self.settings_message(&s));
+                        }
                     }
                 }
                 Msg::GetSettings { ctx } => {
-                    if let Some(s) = self.shown.iter().find(|s| s.plugin == plugin && s.ctx.actionid == ctx.actionid) {
-                        let answer = json!({"cmd": "didReceiveSettings", "uuid": s.ctx.action, "key": s.ctx.key, "actionid": s.ctx.actionid, "settings": self.param(s)});
-                        self.send(&plugin, answer.to_string());
+                    if let Some(s) = self.known(&plugin, &ctx.actionid) {
+                        self.tell_settings(&s);
                     }
                 }
                 Msg::Global { settings } => {
-                    self.global.insert(plugin, settings);
+                    self.keep_global(&plugin, settings);
+                    if self.editing.as_ref().is_some_and(|e| e.plugin == plugin) {
+                        self.send_page(self.global_message(&plugin));
+                    }
                 }
-                Msg::GetGlobal => {
-                    let answer = json!({"cmd": "didReceiveGlobalSettings", "uuid": plugin, "settings": self.global.get(&plugin).unwrap_or(&Value::Null)});
-                    self.send(&plugin, answer.to_string());
+                Msg::GetGlobal => self.send(&plugin, self.global_message(&plugin)),
+                Msg::ToPage { ctx, payload } => {
+                    if let Some(e) = self.editing.as_ref().filter(|e| e.plugin == plugin && e.ctx.actionid == ctx.actionid) {
+                        self.send_page(proto::to_page(&e.ctx, &payload));
+                    }
                 }
                 Msg::OpenUrl { url } => {
-                    let lower = url.to_ascii_lowercase();
-                    let web = lower.starts_with("https://") || lower.starts_with("http://");
                     let Some(r) = self.running.get_mut(&plugin) else { continue };
-                    if web && r.asks.fresh(now) && std::mem::take(&mut r.asks.url) {
+                    if web(&url) && r.asks.fresh(now) && std::mem::take(&mut r.asks.url) {
                         out.wants.push(Want::Url(url));
                     }
                 }
@@ -343,6 +636,8 @@ impl Host {
                     }
                 }
                 Msg::Log { text } => tracing::debug!("plugin {plugin}: {}", text.chars().take(NOTICE_MAX).collect::<String>()),
+                // Only a page talks to its plugin this way.
+                Msg::ToPlugin { .. } => {}
                 // The D200 has nothing to show for it.
                 Msg::Alert { .. } => {}
             }
@@ -367,6 +662,7 @@ impl Host {
             }
         }
         out.views.sort_by_key(|(k, _, _)| *k);
+        out.saves = self.due_saves(now);
         out
     }
 
@@ -498,6 +794,7 @@ mod tests {
             let p = h.poll(Instant::now());
             all.views.extend(p.views);
             all.wants.extend(p.wants);
+            all.saves.extend(p.saves);
             std::thread::sleep(Duration::from_millis(10));
         }
         all
@@ -678,6 +975,280 @@ mod tests {
         assert_eq!((a["cmd"].as_str(), &a["settings"]), (Some("didReceiveSettings"), &json!({"n": 2})));
         let g = p.hear();
         assert_eq!((g["cmd"].as_str(), &g["settings"]), (Some("didReceiveGlobalSettings"), &json!({"g": 1})));
+    }
+
+    fn set(p: &mut Plug, id: &str, settings: Value) {
+        p.say(json!({"cmd": "setSettings", "uuid": ONE, "key": "0_0", "actionid": id, "settings": settings}));
+    }
+    fn saved(n: u64) -> Save {
+        Save { page: "page".into(), key: K, action: ONE.into(), param: json!({"n": n}) }
+    }
+
+    #[test]
+    fn set_settings_is_offered_for_saving_once() {
+        let (mut h, _f, mut p, id) = up("host-save");
+        set(&mut p, &id, json!({"n": 2}));
+        assert_eq!(settle(&mut h).saves, [saved(2)]);
+        set(&mut p, &id, json!({"n": 2}));
+        assert!(h.poll(Instant::now() + Duration::from_secs(5)).saves.is_empty());
+        assert!(settle(&mut h).saves.is_empty());
+    }
+
+    #[test]
+    fn unchanged_settings_are_not_saved() {
+        let (mut h, _f, mut p, id) = up("host-same");
+        set(&mut p, &id, json!({"n": 1}));
+        assert!(settle(&mut h).saves.is_empty());
+    }
+
+    #[test]
+    fn saves_are_thinned_to_one_a_second() {
+        let (mut h, _f, mut p, id) = up("host-thin");
+        set(&mut p, &id, json!({"n": 2}));
+        assert_eq!(settle(&mut h).saves.len(), 1);
+        set(&mut p, &id, json!({"n": 3}));
+        set(&mut p, &id, json!({"n": 4}));
+        assert!(settle(&mut h).saves.is_empty(), "too soon");
+        // Also when the key left the screen meanwhile.
+        h.show(&actions(), &[], Instant::now());
+        assert_eq!(h.poll(Instant::now() + Duration::from_secs(2)).saves, [saved(4)]);
+    }
+
+    fn shown_with(n: u64) -> Vec<(KeyId, String, KeyDef)> {
+        vec![(K, "page".into(), KeyDef { param: json!({"n": n}), ..def() })]
+    }
+
+    #[test]
+    fn reload_with_the_saved_param_sends_nothing() {
+        let (mut h, _f, mut p, id) = up("host-echo");
+        set(&mut p, &id, json!({"n": 2}));
+        settle(&mut h);
+        h.show(&actions(), &shown_with(2), Instant::now());
+        h.press(K, true);
+        let heard = p.hear();
+        assert_eq!((heard["cmd"].as_str(), &heard["param"]), (Some("keydown"), &json!({"n": 2})));
+    }
+
+    #[test]
+    fn param_edited_elsewhere_is_told_as_new_settings() {
+        let (mut h, _f, mut p, id) = up("host-edited");
+        set(&mut p, &id, json!({"n": 2}));
+        settle(&mut h);
+        h.show(&actions(), &shown_with(7), Instant::now());
+        let heard = p.hear();
+        assert_eq!((heard["cmd"].as_str(), heard["actionid"].as_str(), &heard["settings"]), (Some("didReceiveSettings"), Some(id.as_str()), &json!({"n": 7})));
+        h.press(K, true);
+        assert_eq!(p.hear()["param"], json!({"n": 7}));
+    }
+
+    #[test]
+    fn global_settings_survive_a_new_host() {
+        let (mut h, _f, mut p, _) = up("host-global");
+        p.say(json!({"cmd": "setGlobalSettings", "uuid": ID, "settings": {"g": 1}}));
+        settle(&mut h);
+        let root = h.root.clone();
+        drop(h);
+        assert_eq!(store::global(&root).get(ID), Some(&json!({"g": 1})));
+        assert!(store::enabled(&root, &mut Default::default()).contains(ID));
+        let mut h = Host::new(root, String::new());
+        h.spawn = Box::new(|_, _| Ok(Box::new(FakeChild(Rc::new(Fake { alive: Cell::new(1), ..Default::default() }))) as Box<dyn Child>));
+        h.show(&actions(), &[], Instant::now());
+        let mut p = Plug::connect(&mut h);
+        p.say(json!({"cmd": "getGlobalSettings", "uuid": ID}));
+        settle(&mut h);
+        assert_eq!(p.hear()["settings"], json!({"g": 1}));
+    }
+
+    const ORIGIN: &str = "http://0123456789abcdef0123456789abcdef.localhost:5000";
+
+    /// A settings page, connected to the port `open_page` gave.
+    fn page_of(port: u16, id: &str) -> Plug {
+        use tungstenite::client::IntoClientRequest;
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut r = format!("ws://127.0.0.1:{port}").into_client_request().unwrap();
+        r.headers_mut().insert("origin", ORIGIN.parse().unwrap());
+        let (ws, _) = tungstenite::client(r, tcp).unwrap();
+        let mut p = Plug(ws);
+        p.say(json!({"cmd": "connected", "code": 0, "uuid": ONE, "key": "0_0", "actionid": id}));
+        p
+    }
+    /// A running plugin with the settings page of its key `K` open.
+    fn open(tag: &str) -> (Host, Rc<Fake>, Plug, Plug, String) {
+        let (mut h, f, p, id) = up(tag);
+        let port = h.open_page("page", K, &def(), ORIGIN).unwrap()[0];
+        let mut page = page_of(port, &id);
+        settle(&mut h);
+        assert_eq!(page.hear()["cmd"], "add");
+        assert_eq!(page.hear()["settings"], json!({"n": 1}));
+        (h, f, p, page, id)
+    }
+    fn say_as(p: &mut Plug, id: &str, cmd: &str, extra: Value) {
+        let mut m = json!({"cmd": cmd, "uuid": ONE, "key": "0_0", "actionid": id});
+        m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p.say(m);
+    }
+
+    #[test]
+    fn page_and_plugin_talk() {
+        let (mut h, _f, mut p, mut page, id) = open("page-talk");
+        // Some pages never name their key: the page was opened for one anyway.
+        page.say(json!({"cmd": "setSettings", "uuid": ONE, "settings": {"n": 2}}));
+        settle(&mut h);
+        assert_eq!(p.hear()["settings"], json!({"n": 2}));
+        say_as(&mut page, &id, "sendToPlugin", json!({"payload": {"ask": 1}}));
+        settle(&mut h);
+        let heard = p.hear();
+        assert_eq!((heard["cmd"].as_str(), heard["actionid"].as_str(), &heard["payload"]), (Some("sendToPlugin"), Some(id.as_str()), &json!({"ask": 1})));
+        say_as(&mut p, &id, "sendToPropertyInspector", json!({"payload": [2]}));
+        say_as(&mut p, "someoneelse", "sendToPropertyInspector", json!({"payload": [3]}));
+        say_as(&mut p, &id, "setSettings", json!({"settings": {"n": 9}}));
+        settle(&mut h);
+        assert_eq!(page.hear()["payload"], json!([2]));
+        let told = page.hear();
+        assert_eq!((told["cmd"].as_str(), &told["settings"]), (Some("didReceiveSettings"), &json!({"n": 9})));
+    }
+
+    #[test]
+    fn page_settings_are_saved_and_told_to_the_plugin() {
+        let (mut h, _f, mut p, mut page, id) = open("page-save");
+        say_as(&mut page, &id, "setSettings", json!({"settings": {"n": 5}}));
+        assert_eq!(settle(&mut h).saves, [saved(5)]);
+        let told = p.hear();
+        assert_eq!((told["cmd"].as_str(), &told["settings"]), (Some("didReceiveSettings"), &json!({"n": 5})));
+        say_as(&mut page, &id, "paramfromplugin", json!({"param": {"n": 6}}));
+        settle(&mut h);
+        let told = p.hear();
+        assert_eq!((told["cmd"].as_str(), &told["param"]), (Some("paramfromplugin"), &json!({"n": 6})));
+        say_as(&mut page, &id, "setGlobalSettings", json!({"settings": {"g": 1}}));
+        settle(&mut h);
+        assert_eq!(p.hear()["cmd"], "didReceiveGlobalSettings");
+        say_as(&mut page, &id, "getGlobalSettings", json!({}));
+        settle(&mut h);
+        assert_eq!(page.hear()["settings"], json!({"g": 1}));
+    }
+
+    #[test]
+    fn page_cannot_speak_for_another_key_or_act_on_the_pc() {
+        let (mut h, _f, _p, mut page, id) = open("page-narrow");
+        h.press(K, true);
+        say_as(&mut page, "someoneelse", "setSettings", json!({"settings": {"n": 5}}));
+        say_as(&mut page, &id, "hotkey", json!({"keylist": "k"}));
+        say_as(&mut page, &id, "toast", json!({"msg": "m"}));
+        say_as(&mut page, &id, "openurl", json!({"url": "file:///c:/x"}));
+        say_as(&mut page, &id, "openurl", json!({"url": "https://example.org"}));
+        say_as(&mut page, &id, "openurl", json!({"url": "https://example.org/2"}));
+        let out = settle(&mut h);
+        assert!(out.saves.is_empty());
+        assert_eq!(out.wants, [Want::Url("https://example.org".into())]);
+    }
+
+    #[test]
+    fn page_of_a_key_off_screen_adds_and_clears_it() {
+        let (mut h, _f, mut p, _) = up("page-off");
+        h.show(&actions(), &[], Instant::now());
+        assert_eq!(p.hear()["cmd"], "clear");
+        h.open_page("folder", K, &def(), ORIGIN).unwrap();
+        let add = p.hear();
+        assert_eq!((add["cmd"].as_str(), add["actionid"].as_str()), (Some("add"), Some(proto::actionid("folder", "0_0").as_str())));
+        let id = add["actionid"].as_str().unwrap().to_string();
+        say_as(&mut p, &id, "state", json!({}));
+        p.state(&id, 0, ("state", json!(1)), "x");
+        say_as(&mut p, &id, "setSettings", json!({"settings": {"n": 3}}));
+        let out = settle(&mut h);
+        assert!(out.views.is_empty(), "not on the deck");
+        assert_eq!(out.saves.len(), 1);
+        h.show(&actions(), &[], Instant::now());
+        h.close_page();
+        assert_eq!(p.hear()["cmd"], "clear");
+    }
+
+    const K2: KeyId = KeyId { col: 1, row: 0 };
+
+    #[test]
+    fn a_page_message_on_its_way_never_reaches_the_next_key() {
+        let (mut h, _f, _p, mut page, _) = open("page-late");
+        // As pages that name only their action send it, just as the user picks the next key.
+        page.say(json!({"cmd": "setSettings", "uuid": ONE, "settings": {"n": 7}}));
+        std::thread::sleep(Duration::from_millis(100));
+        h.open_page("page", K2, &def(), ORIGIN).unwrap();
+        assert!(settle(&mut h).saves.is_empty());
+    }
+
+    #[test]
+    fn saves_of_several_keys_leave_together_at_most_once_a_second() {
+        let (mut h, _f) = host("host-batch");
+        h.show(&actions(), &[(K, "page".into(), def()), (K2, "page".into(), def())], Instant::now());
+        let mut p = Plug::connect(&mut h);
+        settle(&mut h);
+        let set = |p: &mut Plug, key: KeyId, n: u64| p.say(json!({"cmd": "setSettings", "uuid": ONE, "key": key.to_string(), "actionid": proto::actionid("page", &key.to_string()), "settings": {"n": n}}));
+        set(&mut p, K, 2);
+        assert_eq!(settle(&mut h).saves.len(), 1);
+        set(&mut p, K2, 3);
+        assert!(settle(&mut h).saves.is_empty(), "the file was just written");
+        set(&mut p, K, 4);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(h.poll(Instant::now() + Duration::from_secs(2)).saves.len(), 2);
+    }
+
+    #[test]
+    fn oversized_settings_are_not_taken() {
+        let (mut h, _f, mut p, id) = up("host-big");
+        say_as(&mut p, &id, "setSettings", json!({"settings": {"n": "x".repeat(300 * 1024)}}));
+        say_as(&mut p, &id, "getSettings", json!({}));
+        assert!(settle(&mut h).saves.is_empty());
+        assert_eq!(p.hear()["settings"], json!({"n": 1}));
+    }
+
+    #[test]
+    fn a_page_opens_only_a_few_web_addresses() {
+        let (mut h, _f, _p, mut page, id) = open("page-few");
+        let start = Instant::now();
+        let mut opened = 0;
+        for n in 1..=6u64 {
+            say_as(&mut page, &id, "openurl", json!({"url": "https://example.org"}));
+            std::thread::sleep(Duration::from_millis(60));
+            opened += h.poll(start + Duration::from_secs(2 * n)).wants.len();
+        }
+        assert_eq!(opened, 3);
+    }
+
+    #[test]
+    fn page_closes_when_the_key_changes() {
+        let (mut h, _f, _p, mut page, _) = open("page-gone");
+        let other = KeyDef { action: "other.action".into(), ..def() };
+        h.show(&actions(), &[(K, "page".into(), other)], Instant::now());
+        assert!(page.0.read().map_or(true, |m| m.is_close()));
+    }
+
+    #[test]
+    fn asking_again_keeps_the_page_and_tells_new_settings() {
+        let (mut h, _f, mut p, mut page, id) = open("page-again");
+        h.open_page("page", K, &def(), ORIGIN).unwrap();
+        say_as(&mut page, &id, "sendToPlugin", json!({"payload": 1}));
+        settle(&mut h);
+        assert_eq!(p.hear()["cmd"], "sendToPlugin", "no second add in between");
+        h.open_page("page", K, &KeyDef { param: json!({"n": 8}), ..def() }, ORIGIN).unwrap();
+        assert_eq!(p.hear()["settings"], json!({"n": 8}));
+        assert_eq!(page.hear()["settings"], json!({"n": 8}));
+    }
+
+    #[test]
+    fn abandoned_page_is_closed() {
+        let (mut h, _f, _p, mut page, _) = open("page-old");
+        h.poll(Instant::now() + Duration::from_secs(20));
+        h.open_page("page", K, &def(), ORIGIN).unwrap();
+        h.poll(Instant::now() + Duration::from_secs(20));
+        assert!(h.editing.is_some(), "still wanted");
+        h.poll(Instant::now() + Duration::from_secs(31));
+        assert!(h.editing.is_none());
+        assert!(page.0.read().map_or(true, |m| m.is_close()));
+    }
+
+    #[test]
+    fn no_page_without_a_running_plugin() {
+        let (mut h, _f) = host("page-none");
+        assert!(h.open_page("page", K, &def(), ORIGIN).is_err());
     }
 
     #[test]

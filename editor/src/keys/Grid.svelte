@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { BACK, copyKey, FOLDER, moveKey, parentOf, SCREEN, SLOTS, type Action } from "../lib/doc";
+  import { api } from "../lib/api.svelte";
+  import { BACK, clockPage, copyKey, FOLDER, moveKey, parentOf, SCREEN, SLOTS, type Action } from "../lib/doc";
   import { t } from "../lib/i18n";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
@@ -18,6 +19,13 @@
     const k = keys[slot];
     if (k?.action === FOLDER) store.open(k.param.ProfileUUID);
     else if (k?.action === BACK) store.open(parentOf(store.doc!, store.page));
+  }
+
+  async function followClock() {
+    // Until the profile names a folder, deckd.toml's choice counts.
+    const name = store.doc?.clock_folder || (await api("GET", "/api/status").then((r) => r.data.config?.clock_folder).catch(() => ""));
+    const page = store.doc && clockPage(store.doc, name);
+    if (page) store.open(page);
   }
 
   function drop(e: DragEvent, slot: string) {
@@ -54,7 +62,7 @@
       {/if}
     </button>
   {/each}
-  <button type="button" class="display" class:selected={selected === SCREEN} data-screen aria-pressed={selected === SCREEN} onclick={() => (selected = SCREEN)}>
+  <button type="button" class="display" class:selected={selected === SCREEN} data-screen aria-pressed={selected === SCREEN} onclick={() => (selected = SCREEN)} ondblclick={followClock}>
     {#if background && icons[background]}<img src={icons[background]} alt="" />{/if}
     <span>{t("clock")}</span>
   </button>

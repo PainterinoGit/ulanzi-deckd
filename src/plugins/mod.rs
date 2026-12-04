@@ -1,6 +1,7 @@
 //! Host for Ulanzi plugins. Nothing of it runs unless a switched-on plugin has a key.
 pub mod host;
 pub mod icon;
+pub mod pages;
 pub mod process;
 pub mod proto;
 pub mod server;
@@ -30,6 +31,8 @@ pub struct Plugin {
 pub struct Action {
     pub uuid: String,
     pub name: String,
+    /// The settings page, relative to the plugin folder; "" = none.
+    pub page: String,
     /// One picture per state; an empty path where there is none.
     pub states: Vec<PathBuf>,
 }
@@ -106,6 +109,6 @@ mod tests {
 }
 
 /// Actions deckd does itself stay with deckd.
-fn native(action: &str) -> bool {
+pub(crate) fn native(action: &str) -> bool {
     crate::catalog::catalog().iter().any(|a| a.id == action)
 }

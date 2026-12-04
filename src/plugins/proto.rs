@@ -28,6 +28,8 @@ pub enum Msg {
     Connected { uuid: String },
     State(Vec<Entry>),
     Settings { ctx: Ctx, settings: Value },
+    /// The older way to save the same (`paramfromplugin`).
+    Param { ctx: Ctx, param: Value },
     GetSettings { ctx: Ctx },
     Global { settings: Value },
     GetGlobal,
@@ -36,6 +38,9 @@ pub enum Msg {
     Toast { text: String },
     Alert { ctx: Ctx },
     Log { text: String },
+    /// From a settings page for its plugin, and the other way round.
+    ToPlugin { ctx: Ctx, payload: Value },
+    ToPage { ctx: Ctx, payload: Value },
 }
 
 /// Stable per key place, so a plugin recognises a key again.
@@ -57,8 +62,33 @@ pub fn clear(keys: &[Ctx]) -> String {
     json!({"cmd": "clear", "param": list}).to_string()
 }
 
+pub fn to_plugin(ctx: &Ctx, payload: &Value) -> String {
+    pass("sendToPlugin", ctx, payload)
+}
+
+pub fn to_page(ctx: &Ctx, payload: &Value) -> String {
+    pass("sendToPropertyInspector", ctx, payload)
+}
+
+fn pass(cmd: &str, ctx: &Ctx, payload: &Value) -> String {
+    json!({"cmd": cmd, "uuid": ctx.action, "key": ctx.key, "actionid": ctx.actionid, "payload": payload}).to_string()
+}
+
 fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
+}
+
+impl Ctx {
+    /// A settings page speaks for the one key it was opened for: what it names of it must be right, and
+    /// pages built with some of Ulanzi's kits name nothing but the action.
+    pub fn fits(&self, opened: &Ctx) -> bool {
+        [(&self.action, &opened.action), (&self.key, &opened.key), (&self.actionid, &opened.actionid)].iter().all(|(said, is)| said.is_empty() || said == is)
+    }
+}
+
+/// The key a message speaks about.
+pub fn context(raw: &str) -> Option<Ctx> {
+    serde_json::from_str::<Value>(raw).ok().map(|v| ctx(&v))
 }
 
 fn ctx(v: &Value) -> Ctx {
@@ -91,7 +121,7 @@ pub fn parse(raw: &str) -> Option<Msg> {
     Some(match cmd {
         "state" => Msg::State(v["param"]["statelist"].as_array()?.iter().filter_map(entry).collect()),
         "setSettings" => Msg::Settings { ctx: ctx(&v), settings: v["settings"].clone() },
-        "paramfromplugin" => Msg::Settings { ctx: ctx(&v), settings: v["param"].clone() },
+        "paramfromplugin" => Msg::Param { ctx: ctx(&v), param: v["param"].clone() },
         "getSettings" => Msg::GetSettings { ctx: ctx(&v) },
         "setGlobalSettings" => Msg::Global { settings: v["settings"].clone() },
         "getGlobalSettings" => Msg::GetGlobal,
@@ -100,6 +130,8 @@ pub fn parse(raw: &str) -> Option<Msg> {
         "toast" => Msg::Toast { text: text(&v["msg"]) },
         "showAlert" => Msg::Alert { ctx: ctx(&v) },
         "logMessage" => Msg::Log { text: text(&v["message"]) },
+        "sendToPlugin" => Msg::ToPlugin { ctx: ctx(&v), payload: v["payload"].clone() },
+        "sendToPropertyInspector" => Msg::ToPage { ctx: ctx(&v), payload: v["payload"].clone() },
         _ => return None,
     })
 }
@@ -158,9 +190,8 @@ mod tests {
             m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             p(m)
         };
-        for (cmd, field) in [("setSettings", "settings"), ("paramfromplugin", "param")] {
-            assert_eq!(with(cmd, json!({field: {"n": 2}})), Some(Msg::Settings { ctx: c(), settings: json!({"n": 2}) }));
-        }
+        assert_eq!(with("setSettings", json!({"settings": {"n": 2}})), Some(Msg::Settings { ctx: c(), settings: json!({"n": 2}) }));
+        assert_eq!(with("paramfromplugin", json!({"param": {"n": 2}})), Some(Msg::Param { ctx: c(), param: json!({"n": 2}) }));
         assert_eq!(with("getSettings", json!({})), Some(Msg::GetSettings { ctx: c() }));
         assert_eq!(with("setGlobalSettings", json!({"settings": 1})), Some(Msg::Global { settings: json!(1) }));
         assert_eq!(with("getGlobalSettings", json!({})), Some(Msg::GetGlobal));
@@ -169,6 +200,17 @@ mod tests {
         assert_eq!(with("toast", json!({"msg": "m"})), Some(Msg::Toast { text: "m".into() }));
         assert_eq!(with("showAlert", json!({})), Some(Msg::Alert { ctx: c() }));
         assert_eq!(with("logMessage", json!({"message": "l"})), Some(Msg::Log { text: "l".into() }));
+    }
+
+    #[test]
+    fn pages_and_plugins_pass_things_on() {
+        let sent = |s: String| (v(s.clone()), parse(&s));
+        let (m, back) = sent(to_plugin(&c(), &json!([1])));
+        assert_eq!((m["cmd"].as_str(), &m["payload"]), (Some("sendToPlugin"), &json!([1])));
+        assert_eq!(back, Some(Msg::ToPlugin { ctx: c(), payload: json!([1]) }));
+        let (m, back) = sent(to_page(&c(), &json!({"a": 1})));
+        assert_eq!(m["cmd"], "sendToPropertyInspector");
+        assert_eq!(back, Some(Msg::ToPage { ctx: c(), payload: json!({"a": 1}) }));
     }
 
     #[test]

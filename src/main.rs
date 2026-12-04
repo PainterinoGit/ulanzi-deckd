@@ -237,6 +237,17 @@ fn open_window(view: &'static str) -> anyhow::Result<()> {
 /// Keys the editor asked to try, for the deck loop.
 static PRESSES: std::sync::Mutex<Vec<(String, key::KeyId)>> = std::sync::Mutex::new(Vec::new());
 
+type PageAsk = (setup::plugin_page::Ask, std::sync::mpsc::SyncSender<setup::plugin_page::Answer>);
+/// What the editor wants for plugin settings pages; the deck loop answers.
+static PAGES: std::sync::Mutex<Vec<PageAsk>> = std::sync::Mutex::new(Vec::new());
+
+fn ask_deck_loop(ask: setup::plugin_page::Ask) -> setup::plugin_page::Answer {
+    let (to, answer) = std::sync::mpsc::sync_channel(1);
+    PAGES.lock().unwrap_or_else(|e| e.into_inner()).push((ask, to));
+    // The loop turns at least every 2 s.
+    answer.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or(Err("notrunning"))
+}
+
 /// Waits up to `d` for tray commands; Err when deckd should quit or restart.
 fn tray_wait(rx: &std::sync::mpsc::Receiver<tray::TrayCmd>, d: std::time::Duration) -> Result<(), Exit> {
     let until = std::time::Instant::now() + d;
@@ -327,6 +338,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
             discord: DEVICES.clone(),
         },
         pick: Box::new(setup::lists::pick),
+        plugin_pages: setup::plugin_page::PluginPages::new(deckd_dir()?.join("plugins"), Box::new(ask_deck_loop)),
         press: Box::new(|page, key| PRESSES.lock().unwrap_or_else(|e| e.into_inner()).push((page.to_string(), key))),
         // The API already refused a replace that was not asked for.
         import: Box::new(|_| take_over()),
@@ -502,6 +514,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         runner.reload(p);
         status.lock().expect("status lock").profile_source = Some(s);
     };
+    let mut save_failed = false;
     loop {
         let ulanzi = guard::ulanzi_running();
         if ulanzi_was_running && !ulanzi && source == profile::Source::Ulanzi {
@@ -515,8 +528,9 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         ulanzi_was_running = ulanzi;
         // Hand edits and take-overs (tray, setup page, CLI) only write the file; this is where they take effect.
         let presses = std::mem::take(&mut *PRESSES.lock().unwrap_or_else(|e| e.into_inner()));
-        // A key to try was probably just saved: look at the file first.
-        if looked.elapsed() >= PROFILE_LOOK || !presses.is_empty() {
+        let pages = std::mem::take(&mut *PAGES.lock().unwrap_or_else(|e| e.into_inner()));
+        // A key to try or to set up was probably just saved: look at the file first.
+        if looked.elapsed() >= PROFILE_LOOK || !presses.is_empty() || !pages.is_empty() {
             looked = std::time::Instant::now();
             let seen = watch.changed().then(|| match profile::load_current(&dir, &root) {
                 Ok((p, s, None)) => {
@@ -541,7 +555,21 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         for (page, key) in presses {
             runner.test_press(&page, key, &mut os);
         }
+        for (ask, answer) in pages {
+            // The editor may have stopped waiting.
+            let _ = answer.send(runner.plugin_page(&mut os, ask));
+        }
         let pause = if runner.step(&mut open, ulanzi, &mut os, &local_hms) == Step::Wait { 2000 } else { 0 };
+        // Ulanzi Studio's profile is only read: its plugin settings last until deckd ends.
+        let saves = runner.take_saves();
+        if source == profile::Source::Own && !saves.is_empty() {
+            match deckd_dir().and_then(|d| profile::own::set_params(&d.join(profile::own::DIR), &saves)) {
+                Ok(_) => save_failed = false,
+                // Once until it works again: a locked file fails the same way every second.
+                Err(e) if !std::mem::replace(&mut save_failed, true) => tracing::warn!("plugin settings not saved: {e:#}"),
+                Err(_) => {}
+            }
+        }
         if let Err(exit) = tray_wait(tray, std::time::Duration::from_millis(pause)) {
             tracing::info!("{exit:?} from the tray or setup page");
             return Ok(exit);

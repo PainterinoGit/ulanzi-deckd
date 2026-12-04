@@ -127,3 +127,49 @@ export function pageTree(doc: Doc): { id: string; depth: number }[] {
 export function parentOf(doc: Doc, id: string): string {
   return pageTree(doc).map((p) => p.id).find((p) => targets(doc.pages[p]).includes(id)) ?? doc.start_page;
 }
+
+/** Equal as data: the order of names does not count (the service writes them sorted). */
+function equal(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const names = Object.keys(a);
+  return names.length === Object.keys(b).length && names.every((n) => n in b && equal(a[n], b[n]));
+}
+
+/** A plugin saved settings: if `theirs` differs from `saved` only in settings of keys, which I did not change
+ *  myself, they go into both; otherwise null. */
+export function mergeParams(saved: Doc, mine: Doc, theirs: Doc): { saved: Doc; mine: Doc } | null {
+  const rest = structuredClone(theirs);
+  const taken: [string, string, Key][] = [];
+  for (const [page, p] of Object.entries(rest.pages ?? {})) {
+    for (const [slot, key] of Object.entries(p.keys ?? {})) {
+      const old = saved.pages[page]?.keys[slot];
+      if (!old || old.action !== key.action || equal(old.param, key.param)) continue;
+      const own = mine.pages[page]?.keys[slot];
+      if (!own || own.action !== key.action || !(equal(own.param, old.param) || equal(own.param, key.param))) return null;
+      taken.push([page, slot, structuredClone(key)]);
+      key.param = old.param;
+    }
+  }
+  if (!equal(rest, saved)) return null;
+  if (mine === saved) return { saved: theirs, mine: theirs };
+  const next = taken.length ? edit(mine, (d) => taken.forEach(([page, slot, key]) => void (d.pages[page].keys[slot].param = key.param))) : mine;
+  return { saved: theirs, mine: next };
+}
+
+const folderKeys = (doc: Doc) => Object.values(doc.pages).flatMap((p) => Object.values(p.keys).filter((k) => k.action === FOLDER));
+
+/** The page the clock display opens: by the title of a folder key, else by the page's name (as the service does). */
+export function clockPage(doc: Doc, name: string): string | undefined {
+  const key = folderKeys(doc).find((k) => k.title === name);
+  const id = key ? String(key.param?.ProfileUUID) : Object.keys(doc.pages).find((p) => doc.pages[p].name === name);
+  return id && doc.pages[id] ? id : undefined;
+}
+
+/** What the clock's folder can be: every folder key, and the pages no folder key opens. */
+export function clockChoices(doc: Doc): string[] {
+  const keys = folderKeys(doc);
+  const opened = new Set(keys.map((k) => String(k.param?.ProfileUUID)));
+  const lone = Object.entries(doc.pages).filter(([id]) => id !== doc.start_page && !opened.has(id)).map(([, p]) => p.name);
+  return [...keys.map((k) => k.title), ...lone];
+}

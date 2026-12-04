@@ -88,6 +88,8 @@ pub struct Api {
     pub pick: Box<dyn FnMut(&str) -> anyhow::Result<Option<PathBuf>> + Send>,
     /// "Test: press key": hands a key (page, place) to the deck loop.
     pub press: Box<dyn FnMut(&str, crate::key::KeyId) + Send>,
+    /// Settings pages of plugins.
+    pub plugin_pages: crate::setup::plugin_page::PluginPages,
     pub logins: Logins,
     pub update: crate::update::Updater,
 }
@@ -150,6 +152,19 @@ impl Api {
             ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
             ("POST", "/api/editor/screen-picture") => return self.editor.add_screen_picture(body),
             ("POST", "/api/editor/press") => return self.press(parsed()),
+            ("POST", "/api/editor/plugin/close") => return self.plugin_pages.close(),
+            ("POST", "/api/editor/plugin/open") => {
+                let v = parsed().unwrap_or_default();
+                let (page, slot) = (v["page"].as_str().unwrap_or_default(), v["slot"].as_str().unwrap_or_default());
+                // The saved profile says what the key is: the page is never chosen by the request.
+                return match self.editor.action_at(page, slot) {
+                    Some(action) => self.plugin_pages.open(page, slot, &action),
+                    None => {
+                        self.plugin_pages.close();
+                        (404, json!({"error": "no such key"}).to_string())
+                    }
+                };
+            }
             ("GET", "/api/editor/online") => Ok(self.online.state()),
             ("POST", p) if p.starts_with("/api/editor/online-") => match parsed() {
                 Some(v) => return self.online_route(&p["/api/editor/online-".len()..], &v),
@@ -475,6 +490,7 @@ mod tests {
                 online: crate::setup::online::Online::with(self.dir.join("icon-cache"), self.dir.join("icon-packs"),
                     "http://127.0.0.1:9/".into(), "http://127.0.0.1:9/".into(), 1 << 20),
                 press: Box::new(|_, _| {}),
+                plugin_pages: crate::setup::plugin_page::PluginPages::new(self.dir.join("plugins"), Box::new(|_| Err("nodeck"))),
                 logins: Logins::default(),
             }
         }
@@ -669,6 +685,17 @@ mod tests {
         assert_eq!([press("0_0"), press("1_0"), press("4_1"), press("zz")], [400, 400, 404, 400]);
         assert_eq!(press("2_0"), 200);
         assert_eq!(*pressed.lock().unwrap(), [("a".to_string(), "2_0".to_string())]);
+    }
+
+    #[test]
+    fn a_gone_key_takes_its_plugin_page_along() {
+        let e = Env::new("gone-page");
+        let mut api = e.api();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        api.plugin_pages = crate::setup::plugin_page::PluginPages::new(e.dir.join("plugins"), Box::new(move |a| { log.lock().unwrap().push(a); Ok(vec![]) }));
+        assert_eq!(api.handle("POST", "/api/editor/plugin/open", br#"{"page":"no","slot":"0_0"}"#).0, 404);
+        assert_eq!(*asked.lock().unwrap(), [crate::setup::plugin_page::Ask::Close]);
     }
 
     #[test]

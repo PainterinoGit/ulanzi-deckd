@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addFolder, addKey, copyKey, deleteKey, deletePage, moveKey, pageTree, renamePage, SLOTS } from "../src/lib/doc";
+import { mergeParams, updateKey as changed } from "../src/lib/doc";
+import { sample as base } from "./sample";
 import { action, sample } from "./sample";
 
 describe("document operations", () => {
@@ -64,5 +66,35 @@ describe("document operations", () => {
     d.pages.loose = { name: "Loose", keys: {} };
     d.pages.sub.keys["1_0"] = { ...d.pages.main.keys["0_0"], param: { ProfileUUID: "main" } };
     expect(pageTree(d).map((p) => [p.id, p.depth])).toEqual([["main", 0], ["sub", 1], ["loose", 0]]);
+  });
+});
+
+describe("mergeParams", () => {
+  const saved = base();
+  const set = (d: typeof saved, v: Record<string, unknown>) => changed(d, "main", "1_0", (k) => void (k.param = v));
+  const theirs = JSON.parse(JSON.stringify(set(saved, { Path: "plugin" })));
+
+  it("mergeParams takes a plugin's save and keeps my other edits", () => {
+    const mine = changed(saved, "main", "1_0", (k) => void (k.title = "mine"));
+    const r = mergeParams(saved, mine, theirs)!;
+    expect(r.saved).toEqual(theirs);
+    expect(r.mine.pages.main.keys["1_0"]).toMatchObject({ title: "mine", param: { Path: "plugin" } });
+    const clean = mergeParams(saved, saved, theirs)!;
+    expect(clean.mine).toBe(clean.saved);
+  });
+
+  it("mergeParams refuses other differences", () => {
+    const title = changed(theirs, "main", "1_0", (k) => void (k.title = "theirs"));
+    const action = changed(theirs, "main", "1_0", (k) => void (k.action = "other"));
+    const gone = structuredClone(theirs);
+    delete gone.pages.main.keys["1_0"];
+    for (const t of [title, action, gone, { ...theirs, brightness: 1 }]) expect(mergeParams(saved, saved, t)).toBeNull();
+  });
+
+  it("mergeParams keeps my own edit of the same param", () => {
+    expect(mergeParams(saved, set(saved, { Path: "mine" }), theirs)).toBeNull();
+    const gone = structuredClone(saved);
+    delete gone.pages.main.keys["1_0"];
+    expect(mergeParams(saved, gone, theirs)).toBeNull();
   });
 });

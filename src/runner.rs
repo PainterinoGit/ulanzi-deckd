@@ -57,6 +57,9 @@ pub struct Runner {
     history: std::collections::HashMap<String, Vec<f64>>,
     /// Pictures plugins drew, per page and key, with the action they belong to.
     plugin_views: std::collections::HashMap<(String, KeyId), (String, KeyView)>,
+    /// What plugins saved per key, with the settings the file had before.
+    kept: std::collections::HashMap<(String, KeyId), (serde_json::Value, crate::plugins::host::Save)>,
+    saves: Vec<crate::plugins::host::Save>,
 }
 
 /// What Discord last told us; reset when the connection ends.
@@ -198,18 +201,52 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, plugin_views: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
-    pub fn reload(&mut self, profile: Profile) {
+    pub fn reload(&mut self, mut profile: Profile) {
+        // A file that does not have a plugin's save (Ulanzi's is only read) keeps getting it, until the file
+        // changes those settings itself.
+        self.kept.retain(|(page, key), (before, save)| {
+            let found = profile.pages.get_mut(page).and_then(|p| p.keys.get_mut(key)).filter(|d| d.action == save.action && d.param == *before);
+            found.map(|d| d.param = save.param.clone()).is_some()
+        });
         {
             let mut s = self.status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
+        // The same again (a plugin's own save read back): nothing to redraw.
+        if self.profile == profile {
+            return;
+        }
         self.nav.rebase(&profile.start_page, |p| profile.pages.contains_key(p));
         self.profile = profile;
         self.redraw = true;
+    }
+
+    /// A wish of the editor about a plugin's settings page.
+    pub fn plugin_page(&mut self, os: &mut dyn Os, ask: crate::setup::plugin_page::Ask) -> crate::setup::plugin_page::Answer {
+        use crate::setup::plugin_page::Ask;
+        let Ask::Open { page, key, action, origin } = ask else {
+            os.plugins_close_page();
+            return Ok(Vec::new());
+        };
+        // Without the deck nothing listens to the plugins.
+        if self.deck.is_none() {
+            os.plugins_close_page();
+            return Err("nodeck");
+        }
+        let Some(def) = self.profile.pages.get(&page).and_then(|p| p.keys.get(&key)).filter(|d| d.action == action) else {
+            os.plugins_close_page();
+            return Err("notrunning");
+        };
+        os.plugins_open_page(&page, key, def, &origin).map_err(|_| "notrunning")
+    }
+
+    /// Settings plugins saved, for the caller to write into the profile file.
+    pub fn take_saves(&mut self) -> Vec<crate::plugins::host::Save> {
+        std::mem::take(&mut self.saves)
     }
 
     fn view_at(&self, id: KeyId, def: &crate::profile::KeyDef) -> KeyView {
@@ -234,7 +271,17 @@ impl Runner {
     fn poll_plugins(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
         let page = self.nav.current().to_string();
         let mut changed = Vec::new();
-        for (id, action, view) in os.plugins_poll() {
+        let pictures = os.plugins_poll();
+        for save in os.plugins_saves() {
+            let key = self.profile.pages.get_mut(&save.page).and_then(|p| p.keys.get_mut(&save.key));
+            if let Some(def) = key.filter(|d| d.action == save.action) {
+                let before = std::mem::replace(&mut def.param, save.param.clone());
+                let kept = self.kept.entry((save.page.clone(), save.key)).or_insert_with(|| (before, save.clone()));
+                kept.1 = save.clone();
+                self.saves.push(save);
+            }
+        }
+        for (id, action, view) in pictures {
             // The host may still know an older profile (reload while locked).
             let Some(def) = self.profile.pages.get(&page).and_then(|p| p.keys.get(&id)).filter(|d| d.action == action) else { continue };
             self.plugin_views.insert((page.clone(), id), (def.action.clone(), view.clone()));
@@ -400,16 +447,21 @@ impl Runner {
     }
 
     /// The clock (under deckd no profile wheel): opens the Dashboard folder, a second press goes back.
-    /// The folder is found by its title: the profile's choice, else `[clock] folder` in deckd.toml.
+    /// The folder is found by name (the profile's choice, else `[clock] folder` in deckd.toml): the title of
+    /// a folder key, or without one the page of that name.
     fn clock_key(&self) -> Option<crate::profile::KeyDef> {
+        const FOLDER: &str = "com.ulanzi.ulanzideck.page.folder";
         let chosen = &self.profile.screen.clock_folder;
         let name = if chosen.is_empty() { crate::config::get().clock.folder.clone() } else { chosen.clone() };
-        let dash = self.profile.pages.values().flat_map(|p| p.keys.values())
-            .find(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && k.title == name)?;
+        let key = self.profile.pages.values().flat_map(|p| p.keys.values()).find(|k| k.action == FOLDER && k.title == name).cloned();
+        let dash = key.or_else(|| {
+            let id = self.profile.pages.iter().find(|(_, p)| p.name == name)?.0;
+            Some(crate::profile::KeyDef { action: FOLDER.into(), param: serde_json::json!({"ProfileUUID": id}), title: name.clone(), font: serde_json::Value::Null, icons: vec![] })
+        })?;
         if dash.param["ProfileUUID"].as_str() == Some(self.nav.current()) {
-            Some(crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.back".into(), ..dash.clone() })
+            Some(crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.back".into(), ..dash })
         } else {
-            Some(dash.clone())
+            Some(dash)
         }
     }
 
@@ -1100,6 +1152,25 @@ mod tests {
     }
 
     #[test]
+    fn clock_display_finds_the_page_without_a_key_for_it() {
+        let (mut r, mock, opens) = setup();
+        let folder = r.profile.pages.values().flat_map(|p| p.keys.values())
+            .find(|k| k.action == "com.ulanzi.ulanzideck.page.folder" && k.title == "Apps").unwrap().param["ProfileUUID"].as_str().unwrap().to_string();
+        for page in r.profile.pages.values_mut() {
+            page.keys.retain(|_, k| k.title != "Apps");
+        }
+        r.profile.pages.get_mut(&folder).unwrap().name = "Apps".into();
+        r.profile.screen.clock_folder = "Apps".into();
+        let start = r.nav.current().to_string();
+        mock.borrow_mut().input.push_back(Incoming::Screen);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(r.nav.current(), folder);
+        mock.borrow_mut().input.push_back(Incoming::Screen);
+        run(&mut r, &mock, &opens, false, 1);
+        assert_eq!(r.nav.current(), start);
+    }
+
+    #[test]
     fn clock_display_opens_the_folder_the_profile_names() {
         let (mut r, mock, opens) = setup();
         let folder = r.profile.pages.values().flat_map(|p| p.keys.values())
@@ -1124,8 +1195,16 @@ mod tests {
         released: usize,
         active: bool,
         polls: usize,
+        saves: Vec<crate::plugins::host::Save>,
+        pages: Vec<String>,
     }
     impl Os for PluginOs {
+        fn plugins_open_page(&mut self, page: &str, key: KeyId, def: &crate::profile::KeyDef, origin: &str) -> anyhow::Result<Vec<u16>> {
+            self.pages.push(format!("{page} {key} {} {origin}", def.action));
+            Ok(vec![4711])
+        }
+        fn plugins_close_page(&mut self) { self.pages.push("close".into()) }
+        fn plugins_saves(&mut self) -> Vec<crate::plugins::host::Save> { std::mem::take(&mut self.saves) }
         fn plugins_active(&self) -> bool { self.active }
         fn plugins_release(&mut self) { self.released += 1; }
         fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { self.opened += 1; Ok(()) }
@@ -1263,6 +1342,70 @@ mod tests {
         assert!(os.polls > 5);
         turn(&mut r, &mock, &mut os, Some(key("4_2")));
         assert_eq!(os.presses, [(PK, true)], "a key ends the wait and arrives");
+    }
+
+    #[test]
+    fn plugin_save_changes_the_key_without_redrawing() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        let page = r.nav.current().to_string();
+        let save = |action: &str| crate::plugins::host::Save { page: page.clone(), key: PK, action: action.into(), param: serde_json::json!({"n": 2}) };
+        os.saves = vec![save("dev.deckd.test.demo.old")];
+        turn(&mut r, &mock, &mut os, None);
+        assert!(r.take_saves().is_empty(), "the key has another action by now");
+        os.saves = vec![save(PLUGIN)];
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(r.take_saves(), [save(PLUGIN)]);
+        assert_eq!(r.profile.pages[&page].keys[&PK].param, serde_json::json!({"n": 2}));
+        // The file watcher reads back what was just written: nothing to redraw.
+        let shown = mock.borrow().shown.len();
+        let mut same = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        let def = r.profile.pages[&page].keys[&PK].clone();
+        same.pages.get_mut(&page).unwrap().keys.insert(PK, def);
+        r.reload(same);
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(mock.borrow().shown.len(), shown);
+    }
+
+    #[test]
+    fn settings_page_needs_the_deck_and_the_right_action() {
+        use crate::setup::plugin_page::Ask;
+        let (mut r, mock, mut os) = with_plugin_key();
+        let page = r.nav.current().to_string();
+        let ask = |action: &str| Ask::Open { page: page.clone(), key: PK, action: action.into(), origin: "o".into() };
+        assert_eq!(r.plugin_page(&mut os, ask(PLUGIN)), Err("nodeck"));
+        assert_eq!(os.pages, ["close"], "no deck, no page");
+        os.pages.clear();
+        turn(&mut r, &mock, &mut os, None);
+        assert_eq!(r.plugin_page(&mut os, ask("dev.deckd.test.demo.old")), Err("notrunning"), "the key has another action");
+        assert_eq!(r.plugin_page(&mut os, ask(PLUGIN)), Ok(vec![4711]));
+        assert_eq!(r.plugin_page(&mut os, Ask::Close), Ok(vec![]));
+        os.pages.remove(0);
+        assert_eq!(os.pages, [format!("{page} {PK} {PLUGIN} o"), "close".to_string()]);
+        // A key that went or changed takes its open page along.
+        assert_eq!(r.plugin_page(&mut os, ask("dev.deckd.test.demo.old")), Err("notrunning"));
+        assert_eq!(os.pages.last().unwrap(), "close");
+    }
+
+    #[test]
+    fn plugin_settings_outlast_a_reload_of_the_unchanged_file() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        let page = r.nav.current().to_string();
+        let file = r.profile.clone();
+        let action = file.pages[&page].keys[&PK].action.clone();
+        os.saves.push(crate::plugins::host::Save { page: page.clone(), key: PK, action, param: serde_json::json!({"kept": 1}) });
+        turn(&mut r, &mock, &mut os, None);
+        let mut other = file.clone();
+        other.name = "renamed".into();
+        r.reload(other);
+        assert_eq!(r.profile.pages[&page].keys[&PK].param, serde_json::json!({"kept": 1}));
+        let mut edited = file.clone();
+        edited.pages.get_mut(&page).unwrap().keys.get_mut(&PK).unwrap().param = serde_json::json!({"by": "user"});
+        r.reload(edited);
+        assert_eq!(r.profile.pages[&page].keys[&PK].param, serde_json::json!({"by": "user"}));
+        r.reload(file.clone());
+        assert_eq!(r.profile.pages[&page].keys[&PK].param, file.pages[&page].keys[&PK].param, "forgotten once the file changed it");
     }
 
     #[test]

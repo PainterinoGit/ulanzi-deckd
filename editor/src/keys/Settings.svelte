@@ -7,6 +7,7 @@
   import type { Store } from "../lib/store.svelte";
   import { dragged, ICON, iconPath } from "./drag";
   import Field from "./Field.svelte";
+  import PluginPage from "./PluginPage.svelte";
   import IconPicker from "./IconPicker.svelte";
 
   let { store, catalog, selected }: { store: Store; catalog: Action[]; selected: string } = $props();
@@ -94,8 +95,14 @@
         <Field field={f} param={key.param} at={here} onchange={(patch, where) => changeAt(where ?? here, (k) => void (k.param = { ...k.param, ...patch }))} />
       {/each}
     {:else}
-      <p class="hint">{t("unknownAction")}</p>
-      <pre>{JSON.stringify(key.param, null, 1)}</pre>
+      {#key `${here} ${key.action}`}
+        <PluginPage page={store.page} slot={selected} dirty={store.dirty}>
+          {#snippet unknown()}
+            <p class="hint">{t("unknownAction")}</p>
+            <pre>{JSON.stringify(key.param, null, 1)}</pre>
+          {/snippet}
+        </PluginPage>
+      {/key}
     {/if}
 
     {#if testable}

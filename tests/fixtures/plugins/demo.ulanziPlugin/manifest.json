@@ -1,6 +1,6 @@
 {
   "Name": "Demo", "Version": "1.0.0", "UUID": "dev.deckd.test.demo", "Type": "JavaScript", "CodePath": "plugin/app.js",
   "Actions": [
-    { "Name": "One", "UUID": "dev.deckd.test.demo.one", "States": [{ "Name": "off", "Image": "assets/off.png" }, { "Name": "on", "Image": "assets/on.png" }] }
+    { "Name": "One", "UUID": "dev.deckd.test.demo.one", "PropertyInspectorPath": "ui/one.html", "States": [{ "Name": "off", "Image": "assets/off.png" }, { "Name": "on", "Image": "assets/on.png" }] }
   ]
 }

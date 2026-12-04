@@ -50,6 +50,15 @@ pub trait Os {
     fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, String, crate::device::KeyView)> {
         Vec::new()
     }
+    /// The editor shows (still) the settings page of this key; returns the plugin server's port.
+    fn plugins_open_page(&mut self, _page: &str, _key: crate::key::KeyId, _def: &crate::profile::KeyDef, _origin: &str) -> anyhow::Result<Vec<u16>> {
+        anyhow::bail!("no plugins")
+    }
+    fn plugins_close_page(&mut self) {}
+    /// Settings plugins saved since the last call.
+    fn plugins_saves(&mut self) -> Vec<crate::plugins::host::Save> {
+        Vec::new()
+    }
     /// True while plugin processes run: their pictures should not wait for the next key.
     fn plugins_active(&self) -> bool {
         false
@@ -92,6 +101,7 @@ pub struct WinOs {
     pub discord: Option<crate::discord::client::DiscordClient>,
     sysmon: crate::sysmon::sample::Sampler,
     pub plugins: Option<crate::plugins::host::Host>,
+    plugin_saves: Vec<crate::plugins::host::Save>,
 }
 
 /// False when Windows does not say: better a lit deck than a dead one.
@@ -161,7 +171,19 @@ impl Os for WinOs {
                 tracing::debug!("a plugin asked for something deckd could not do");
             }
         }
+        self.plugin_saves.extend(out.saves);
         out.views
+    }
+    fn plugins_open_page(&mut self, page: &str, key: crate::key::KeyId, def: &crate::profile::KeyDef, origin: &str) -> anyhow::Result<Vec<u16>> {
+        self.plugins.as_mut().ok_or_else(|| anyhow::anyhow!("no plugin host"))?.open_page(page, key, def, origin)
+    }
+    fn plugins_close_page(&mut self) {
+        if let Some(h) = &mut self.plugins {
+            h.close_page();
+        }
+    }
+    fn plugins_saves(&mut self) -> Vec<crate::plugins::host::Save> {
+        std::mem::take(&mut self.plugin_saves)
     }
     fn discord(&mut self, c: crate::discord::client::Cmd) {
         match &self.discord {

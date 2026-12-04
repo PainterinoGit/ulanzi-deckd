@@ -73,6 +73,12 @@ describe("device settings in the keys view", () => {
     expect($("#clock-view")).toBeNull();
   });
 
+  it("offers pages no folder key opens as the clock's folder", async () => {
+    await open({ pages: { a: { name: "Main", keys: {} }, b: { name: "Alone", keys: {} } } });
+    await click("[data-screen]");
+    expect([...$<HTMLSelectElement>("#clock-folder").options].map((o) => o.value)).toEqual(["Alone", "Dashboard"]);
+  });
+
   it("chooses the folder the clock display opens", async () => {
     const folder = (title: string) => ({ action: "com.ulanzi.ulanzideck.page.folder", title, param: {}, font: {}, icons: [] });
     const s = await open({ pages: { a: { name: "Main", keys: { "0_0": folder("Dashboard"), "1_0": folder("System") } } } });

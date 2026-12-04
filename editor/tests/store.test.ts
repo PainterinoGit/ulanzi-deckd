@@ -113,3 +113,40 @@ describe("store", () => {
     expect([s.source, s.doc, s.dirty]).toEqual(["ulanzi", null, false]);
   });
 });
+
+describe("a plugin saves", () => {
+  const plugin = (n: string) => (d: any) => void (d.pages.main.keys["1_0"].param = { Path: n });
+  const path = (d: any) => d.pages.main.keys["1_0"].param.Path;
+
+  it("is taken quietly, unsaved edits and undo included", async () => {
+    const { p, s, rename } = await loaded();
+    rename("a");
+    p.byHand(plugin("plugin"));
+    await s.check();
+    expect([s.external, s.conflict, s.dirty, names(s), path(s.doc)]).toEqual([false, false, true, "a", "plugin"]);
+    s.undo();
+    expect([s.dirty, path(s.doc)]).toEqual([false, "plugin"]);
+  });
+
+  it("twice before my save does not stop it", async () => {
+    const p = profileFile();
+    const put = p.routes["PUT /api/editor/profile"] as any;
+    let n = 0;
+    p.routes["PUT /api/editor/profile"] = (c: any) => {
+      if (n++ < 2) p.byHand(plugin("p" + n));
+      return put(c);
+    };
+    const { s, rename } = await loaded(p);
+    rename("a");
+    await s.save();
+    expect([s.external, s.dirty, p.file.doc.pages.sub.name, path(p.file.doc)]).toEqual([false, false, "a", "p2"]);
+  });
+
+  it("just before my save does not stop it", async () => {
+    const { p, s, rename } = await loaded();
+    rename("a");
+    p.byHand(plugin("plugin"));
+    await s.save();
+    expect([s.external, s.dirty, p.file.doc.pages.sub.name, path(p.file.doc)]).toEqual([false, false, "a", "plugin"]);
+  });
+});

@@ -129,6 +129,7 @@ impl Editor {
             return reply(400, json!({"error": "expected a JSON object"}));
         };
         let file = self.dir.join(own::FILE);
+        let _writing = own::writing();
         let current = std::fs::read(&file).ok();
         let current_rev = current.as_deref().map(rev);
         let Some(current) = current.filter(|_| current_rev.as_deref() == v["rev"].as_str()) else {
