@@ -1,4 +1,5 @@
 //! Effects on blocks of mono samples, and the chain that falls back to the plain voice.
+use super::spectral::{Robot, Shifter};
 use super::Mod;
 use std::f32::consts::{PI, TAU};
 
@@ -19,13 +20,79 @@ fn raw(m: Mod, rate: u32) -> Box<dyn Effect> {
         Mod::Stadium => Box::new(Stadium { reverb: Reverb::new(rate, 2.8, 0.35), echo: Echo::new(rate, 0.33, 0.35) }),
         Mod::Echo => Box::new(Echo::new(rate, 0.28, 0.5)),
         Mod::Vocoder => Box::new(Vocoder::new(rate)),
-        Mod::Demon | Mod::Chipmunk | Mod::High | Mod::Robot | Mod::Alien => Box::new(Plain),
+        Mod::High => Box::new(Shifter::new(rate, 5.0, 1.18)),
+        Mod::Chipmunk => Box::new(Shifter::new(rate, 8.0, 1.35)),
+        Mod::Robot => Box::new(Robot::new()),
+        Mod::Demon => Box::new(Demon::new(rate)),
+        Mod::Alien => Box::new(Alien::new(rate)),
     }
 }
 
-struct Plain;
-impl Effect for Plain {
-    fn process(&mut self, _: &mut [f32]) {}
+/// Two deep voices at once, driven, in a hall.
+struct Demon {
+    low: Shifter,
+    lower: Shifter,
+    level: (Level, Level),
+    under: Vec<f32>,
+    room: Reverb,
+}
+
+impl Demon {
+    fn new(rate: u32) -> Self {
+        Demon {
+            low: Shifter::new(rate, -7.0, 0.82),
+            lower: Shifter::new(rate, -12.0, 0.75),
+            level: (Level::new(rate, 0.002), Level::new(rate, 0.002)),
+            under: Vec::new(),
+            room: Reverb::new(rate, 1.4, 0.25),
+        }
+    }
+}
+
+impl Effect for Demon {
+    fn process(&mut self, block: &mut [f32]) {
+        self.under.clear();
+        self.under.extend_from_slice(block);
+        self.low.process(block);
+        self.level.0.process(block);
+        self.lower.process(&mut self.under);
+        self.level.1.process(&mut self.under);
+        for (x, under) in block.iter_mut().zip(&self.under) {
+            *x = self.room.run(drive(*x + 0.6 * under, 2.5));
+        }
+    }
+}
+
+/// A raised voice that wavers, with a ringing second tone and a short flutter behind it.
+struct Alien {
+    up: Shifter,
+    waver: Wobble,
+    ring: f32,
+    step: f32,
+    flutter: Echo,
+}
+
+impl Alien {
+    fn new(rate: u32) -> Self {
+        Alien {
+            up: Shifter::new(rate, 4.0, 1.15),
+            waver: Wobble::new(rate, 7.0, 0.0018),
+            ring: 0.0,
+            step: 140.0 / rate as f32,
+            flutter: Echo::new(rate, 0.045, 0.45),
+        }
+    }
+}
+
+impl Effect for Alien {
+    fn process(&mut self, block: &mut [f32]) {
+        self.up.process(block);
+        for x in block {
+            let y = self.waver.run(*x);
+            self.ring = (self.ring + self.step).fract();
+            *x = self.flutter.run(0.65 * y + 0.55 * y * (TAU * self.ring).sin());
+        }
+    }
 }
 
 pub struct Noise(u32);
@@ -440,6 +507,36 @@ pub mod tests {
                 let loud = rms(&out[RATE as usize..]);
                 assert!((0.04..0.4).contains(&loud), "{m:?} {block}: rms {loud}");
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "writes every mod of a recording: VOICE_WAV and VOICE_OUT"]
+    fn render_the_recording() {
+        use rodio::Source;
+        let file = std::fs::File::open(std::env::var("VOICE_WAV").expect("VOICE_WAV")).unwrap();
+        let source = rodio::Decoder::new(std::io::BufReader::new(file)).unwrap();
+        let (rate, channels) = (source.sample_rate().get(), source.channels().get() as usize);
+        let all: Vec<f32> = source.collect();
+        let mono: Vec<f32> = all.chunks(channels).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect();
+        let out = std::path::PathBuf::from(std::env::var("VOICE_OUT").expect("VOICE_OUT"));
+        std::fs::create_dir_all(&out).unwrap();
+        for m in Mod::ALL {
+            let mut input = mono.clone();
+            input.resize(mono.len() + 2 * rate as usize, 0.0); // room for echoes
+            let wav: Vec<u8> = run(effect(m, rate).as_mut(), &input, 480).iter()
+                .flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+            let mut f = b"RIFF".to_vec();
+            f.extend((36 + wav.len() as u32).to_le_bytes());
+            f.extend(b"WAVEfmt ");
+            f.extend([16, 0, 0, 0, 1, 0, 1, 0]);
+            f.extend(rate.to_le_bytes());
+            f.extend((rate * 2).to_le_bytes());
+            f.extend([2, 0, 16, 0]);
+            f.extend(b"data");
+            f.extend((wav.len() as u32).to_le_bytes());
+            f.extend(wav);
+            std::fs::write(out.join(format!("{}.wav", m.name())), f).unwrap();
         }
     }
 

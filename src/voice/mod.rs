@@ -2,6 +2,7 @@
 #![allow(dead_code)] // until the engine uses it
 
 pub mod dsp;
+pub mod spectral;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mod {
