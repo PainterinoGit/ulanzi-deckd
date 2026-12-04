@@ -97,6 +97,16 @@ pub fn set_default(id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Sets one device's volume (0.0 to 1.0) and unmutes it.
+pub fn set_volume(id: &str, level: f32) -> anyhow::Result<()> {
+    unsafe {
+        let v: IAudioEndpointVolume = enumerator()?.GetDevice(&HSTRING::from(id))?.Activate(CLSCTX_ALL, None)?;
+        v.SetMasterVolumeLevelScalar(level, std::ptr::null())?;
+        v.SetMute(false, std::ptr::null())?;
+    }
+    Ok(())
+}
+
 /// DEVICE_STATE_ACTIVE = 1; disabled (2), not present (4) and unplugged (8) are refused.
 fn require_active(id: &str, state: u32) -> anyhow::Result<()> {
     anyhow::ensure!(state == 0x1, "audio device {id} not active (state {state:#x})");

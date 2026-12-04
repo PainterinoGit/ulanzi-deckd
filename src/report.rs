@@ -93,14 +93,14 @@ pub fn redact(text: &str, id: &Identity) -> String {
     pairs.into_iter().fold(text.to_string(), |t, (n, w)| replace_ci(&t, &n, w))
 }
 
-/// deckd.toml without the Twitch client ID and the microphone's device id (IDs never leave the PC).
+/// deckd.toml without the Twitch client ID and device ids (IDs never leave the PC).
 fn config_text(text: &str) -> String {
     text.lines()
         .map(|l| {
             let set = |key: &&str| l.trim_start().strip_prefix(*key)
                 .and_then(|rest| rest.trim_start().strip_prefix('='))
                 .is_some_and(|value| value.trim() != "\"\"");
-            match ["client_id", "microphone"].into_iter().find(set) {
+            match ["client_id", "microphone", "playback_before"].into_iter().find(set) {
                 Some(key) => format!("{key} = \"<set>\""),
                 None => l.to_string(),
             }
@@ -323,6 +323,8 @@ mod tests {
         let t = config_text("[voice]\nenabled = true\nmicrophone = \"{0.0.1.00000000}.{abc}\"\n");
         assert!(t.contains("microphone = \"<set>\"") && !t.contains("abc"), "{t}");
         assert!(config_text("microphone = \"\"\n").contains("microphone = \"\""));
+        let t = config_text("playback_before = \"{0.0.0.00000000}.{xyz}\"\n");
+        assert!(!t.contains("xyz"), "{t}");
     }
 
     #[test]

@@ -385,6 +385,9 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
             devices: Box::new(voice::devices::WinDevices),
             ask: Box::new(|a| VOICE_ASKS.lock().unwrap_or_else(|e| e.into_inner()).push(a)),
             state: Box::new(|| *VOICE_STATE.lock().unwrap_or_else(|e| e.into_inner())),
+            job: Default::default(),
+            start_install: Box::new(voice::cable::start),
+            before: None,
         },
     })
 }
@@ -543,6 +546,8 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         .map(|creds| discord::client::Auth { creds, path: discord_path, api: discord::auth::API.into() });
     tracing::info!("Discord: {}", if discord.is_some() { "logged in" } else { "not logged in (deckd --discord-login)" });
     os.discord = Some(discord::client::DiscordClient::start(discord));
+    // After a restart of Windows that VB-CABLE's installer asked for.
+    voice::cable::repair_playback(&voice::devices::WinDevices, &deckd_dir()?.join("deckd.toml"));
     // Dropped with `os` on every way out of here (quit, restart, error): the default microphone goes back then.
     os.voice = start_voice();
     let mut runner = Runner::new(profile, status.clone());

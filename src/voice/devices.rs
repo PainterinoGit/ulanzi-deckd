@@ -9,6 +9,8 @@ pub trait Devices: Send {
     fn default_capture(&self) -> Option<String>;
     fn default_render(&self) -> Option<String>;
     fn set_default(&self, id: &str) -> anyhow::Result<()>;
+    /// 0.0 to 1.0; also unmutes.
+    fn set_volume(&self, id: &str, level: f32) -> anyhow::Result<()>;
 }
 
 pub struct WinDevices;
@@ -29,6 +31,9 @@ impl Devices for WinDevices {
     fn set_default(&self, id: &str) -> anyhow::Result<()> {
         crate::actions::audio::set_default(id)
     }
+    fn set_volume(&self, id: &str, level: f32) -> anyhow::Result<()> {
+        crate::actions::audio::set_volume(id, level)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +52,7 @@ pub fn find_cable(d: &dyn Devices) -> Option<Cable> {
     Some(Cable { input: cable_end(d.render(), "CABLE Input")?, output: cable_end(d.capture(), "CABLE Output")? })
 }
 
-fn set(d: &dyn Devices, id: &str) {
+pub(super) fn set(d: &dyn Devices, id: &str) {
     if let Err(e) = d.set_default(id) {
         // The error names the device id; ids stay out of the log.
         tracing::warn!("voice changer: default microphone not changed: {}", e.to_string().replace(id, "<device>"));
@@ -88,7 +93,10 @@ pub mod tests {
     pub struct Fake {
         pub capture: Vec<(&'static str, &'static str)>,
         pub render: Vec<(&'static str, &'static str)>,
+        /// The default recording device.
         pub default: Mutex<String>,
+        pub playback: Mutex<String>,
+        pub volumes: Mutex<Vec<(String, f32)>>,
         pub set: Mutex<Vec<String>>,
     }
 
@@ -98,6 +106,8 @@ pub mod tests {
                 capture: vec![MIC, CABLE_OUT],
                 render: vec![("{0.0.0.00000000}.{sp}", "Lautsprecher (Realtek)"), CABLE_IN],
                 default: Mutex::new(default.into()),
+                playback: Mutex::new("{0.0.0.00000000}.{sp}".into()),
+                volumes: Mutex::default(),
                 set: Mutex::default(),
             }
         }
@@ -111,16 +121,21 @@ pub mod tests {
         fn capture(&self) -> Vec<(String, String)> { owned(&self.capture) }
         fn render(&self) -> Vec<(String, String)> { owned(&self.render) }
         fn default_capture(&self) -> Option<String> { Some(self.default.lock().unwrap().clone()) }
-        fn default_render(&self) -> Option<String> { Some(self.render[0].0.into()) }
+        fn default_render(&self) -> Option<String> { Some(self.playback.lock().unwrap().clone()) }
+        fn set_volume(&self, id: &str, level: f32) -> anyhow::Result<()> {
+            self.volumes.lock().unwrap().push((id.into(), level));
+            Ok(())
+        }
         fn set_default(&self, id: &str) -> anyhow::Result<()> {
-            *self.default.lock().unwrap() = id.into();
+            let playback = self.render.iter().any(|(i, _)| *i == id);
+            *if playback { &self.playback } else { &self.default }.lock().unwrap() = id.into();
             self.set.lock().unwrap().push(id.into());
             Ok(())
         }
     }
 
     fn cfg(microphone: &str) -> VoiceCfg {
-        VoiceCfg { enabled: true, microphone: microphone.into() }
+        VoiceCfg { enabled: true, microphone: microphone.into(), ..Default::default() }
     }
 
     #[test]

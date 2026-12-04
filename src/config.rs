@@ -19,6 +19,8 @@ pub struct VoiceCfg {
     pub enabled: bool,
     /// Windows device id of the real microphone.
     pub microphone: String,
+    /// Playback default from before VB-CABLE was installed, until it is given back.
+    pub playback_before: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -102,7 +104,7 @@ pub fn load_checked(path: &std::path::Path) -> Result<Config, String> {
 
 /// Keys in the file that deckd does not know ("section.key"), for a warning in the log.
 pub fn unknown_keys(text: &str) -> Vec<String> {
-    const KNOWN: [&str; 7] = ["discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone"];
+    const KNOWN: [&str; 8] = ["discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone", "voice.playback_before"];
     let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
     let mut out = Vec::new();
     for (section, v) in &table {
@@ -141,13 +143,16 @@ impl Config {
              [voice]\n\
              # Voice changer (setup page): on, and the id of the real microphone.\n\
              enabled = {}\n\
-             microphone = {}\n",
+             microphone = {}\n\
+             # Set while VB-CABLE is installed: the speakers to return to.\n\
+             playback_before = {}\n",
             toml::Value::String(self.clock.folder.clone()),
             toml::Value::String(self.twitch.client_id.clone()),
             toml::Value::String(self.log.level.clone()),
             toml::Value::String(self.plugins.node.clone()),
             self.voice.enabled,
             toml::Value::String(self.voice.microphone.clone()),
+            toml::Value::String(self.voice.playback_before.clone()),
         );
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -186,7 +191,7 @@ mod tests {
         assert!(!Config::default().voice.enabled);
         let path = std::env::temp_dir().join(format!("deckd-cfg-voice-{}.toml", std::process::id()));
         let mut c = Config::default();
-        c.voice = VoiceCfg { enabled: true, microphone: "{0.0.1.00000000}.{m}".into() };
+        c.voice = VoiceCfg { enabled: true, microphone: "{0.0.1.00000000}.{m}".into(), playback_before: "{0.0.0.00000000}.{s}".into() };
         c.save(&path).unwrap();
         assert_eq!(load(&path), c);
         let _ = std::fs::remove_file(path);

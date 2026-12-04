@@ -1,5 +1,6 @@
 //! The voice changer's section of the setup page: what is there, what is chosen, and the wishes for the deck loop.
 use crate::voice::State;
+use crate::voice::cable::{self, Defaults, Job};
 use crate::voice::devices::{Devices, find_cable};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -18,6 +19,11 @@ pub struct VoicePanel {
     pub ask: Box<dyn FnMut(Ask) + Send>,
     /// The voice changer as the deck loop last saw it.
     pub state: Box<dyn FnMut() -> State + Send>,
+    /// The installation of VB-CABLE.
+    pub job: Job,
+    pub start_install: Box<dyn FnMut(std::path::PathBuf, Job) + Send>,
+    /// The defaults while there was no cable yet: given back when it appears.
+    pub before: Option<Defaults>,
 }
 
 impl VoicePanel {
@@ -27,7 +33,31 @@ impl VoicePanel {
         self.devices.capture().into_iter().filter(|(_, name)| !cable(name)).collect()
     }
 
+    /// False if an installation already runs.
+    pub fn install(&mut self, config: &Path) -> bool {
+        let free = self.job.begin();
+        if free {
+            (self.start_install)(config.to_path_buf(), self.job.clone());
+        }
+        free
+    }
+
+    /// Notices a cable installed by hand while the page is open.
+    fn watch_cable(&mut self, config: &Path) {
+        // A running installation looks after this itself.
+        if self.job.running() {
+            return;
+        }
+        if find_cable(self.devices.as_ref()).is_none() {
+            self.before = Some(Defaults::of(self.devices.as_ref()));
+        } else if let Some(before) = self.before.take() {
+            cable::settle(self.devices.as_ref(), config, &before);
+        }
+    }
+
     pub fn view(&mut self, config: &Path) -> Value {
+        self.watch_cable(config);
+        let (install, error) = self.job.get();
         let c = crate::config::load(config).voice;
         let microphones = self.microphones();
         let default = self.devices.default_capture().filter(|d| microphones.iter().any(|(id, _)| id == d)).unwrap_or_default();
@@ -40,7 +70,7 @@ impl VoicePanel {
             "cable": find_cable(self.devices.as_ref()).is_some(),
             "available": state.available,
             "monitor": state.monitor,
-            "install": {"state": "idle", "error": ""},
+            "install": {"state": install, "error": error},
         })
     }
 
@@ -61,6 +91,9 @@ impl VoicePanel {
             }
             if on && find_cable(self.devices.as_ref()).is_none() {
                 return Ok(Err("VB-CABLE ist nicht installiert."));
+            }
+            if on && let Some(cable) = find_cable(self.devices.as_ref()) {
+                cable::configure(self.devices.as_ref(), &cable);
             }
             c.voice.enabled = on;
         }

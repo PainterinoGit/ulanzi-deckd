@@ -127,7 +127,10 @@ impl Api {
                 }
                 None => return bad_json(),
             },
-            ("POST", "/api/voice/cable") => return (501, json!({"error": "not built yet"}).to_string()),
+            ("POST", "/api/voice/cable") => match self.voice.install(&self.config_path()) {
+                true => Ok(json!({"started": true})),
+                false => return (409, json!({"error": "Die Installation läuft schon."}).to_string()),
+            },
             ("GET", "/api/update") => Ok(json!({"current": self.update.current(), "token": self.update.has_token()})),
             ("POST", "/api/update/token") => match parsed().and_then(|v| v["token"].as_str().map(str::to_string)) {
                 Some(t) => self.update.set_token(&t).map(|()| json!({"token": self.update.has_token()})),
@@ -519,6 +522,9 @@ mod tests {
                 devices: Box::new(Fake::with(MIC.0)),
                 ask: Box::new(move |a| asked.lock().unwrap().push(a)),
                 state: Box::new(Default::default),
+                job: Default::default(),
+                before: None,
+                start_install: Box::new(|_, _| {}),
             }
         }
     }
@@ -571,6 +577,34 @@ mod tests {
         assert!(crate::config::load(&e.dir.join("cfg").join("deckd.toml")).voice.enabled);
         assert_eq!(api.handle("POST", "/api/voice/monitor", br#"{"on":true}"#).0, 200);
         assert_eq!(*asked.lock().unwrap(), [Ask::Reload, Ask::Monitor(true)]);
+    }
+
+    #[test]
+    fn voice_api_starts_the_install_once() {
+        let e = Env::new("vi");
+        let mut api = e.api();
+        assert_eq!(api.handle("POST", "/api/voice/cable", b"{}").0, 200);
+        let (code, _) = json(api.handle("POST", "/api/voice/cable", b"{}"));
+        assert_eq!(code, 409);
+        assert_eq!(json(api.handle("GET", "/api/voice", b"")).1["install"]["state"], "downloading");
+    }
+
+    #[test]
+    fn voice_api_configures_a_cable_installed_by_hand() {
+        use crate::voice::devices::{tests::{Fake, CABLE_IN, CABLE_OUT, MIC}, Devices};
+        let e = Env::new("vh");
+        let mut api = e.api();
+        let mut none = Fake::with(MIC.0);
+        none.capture = vec![MIC];
+        none.render.truncate(1);
+        api.voice.devices = Box::new(none);
+        api.handle("GET", "/api/voice", b"");
+        let stolen = Fake::with(CABLE_OUT.0);
+        stolen.set_default(CABLE_IN.0).unwrap();
+        api.voice.devices = Box::new(stolen);
+        let (_, v) = json(api.handle("GET", "/api/voice", b""));
+        assert_eq!((&v["cable"], &v["default_microphone"], &v["microphone"]), (&serde_json::json!(true), &serde_json::json!(MIC.0), &serde_json::json!(MIC.0)));
+        assert_eq!(api.voice.devices.default_render().as_deref(), Some("{0.0.0.00000000}.{sp}"));
     }
 
     #[test]

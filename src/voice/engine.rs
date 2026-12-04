@@ -613,7 +613,7 @@ mod tests {
     }
 
     fn cfg() -> VoiceCfg {
-        VoiceCfg { enabled: true, microphone: MIC.0.into() }
+        VoiceCfg { enabled: true, microphone: MIC.0.into(), ..Default::default() }
     }
 
     #[test]
@@ -662,6 +662,7 @@ mod tests {
                 self.1.lock().unwrap().push(id.to_string());
                 self.0.set_default(id)
             }
+            fn set_volume(&self, id: &str, level: f32) -> anyhow::Result<()> { self.0.set_volume(id, level) }
         }
         let order = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = order.clone();
@@ -684,6 +685,7 @@ mod tests {
             fn default_capture(&self) -> Option<String> { self.0.default_capture() }
             fn default_render(&self) -> Option<String> { self.0.default_render() }
             fn set_default(&self, id: &str) -> anyhow::Result<()> { self.0.set_default(id) }
+            fn set_volume(&self, id: &str, level: f32) -> anyhow::Result<()> { self.0.set_volume(id, level) }
         }
         let fake = Arc::new(Fake::with(MIC.0));
         let voice = Voice::start(cfg(), Box::new(Both(fake.clone())), Box::new(FakeAudio::default()));
