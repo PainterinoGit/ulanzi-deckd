@@ -1,0 +1,186 @@
+//! Messages of Ulanzi's plugin protocol (as in its plugin-common-node): JSON text over a loopback WebSocket.
+use serde_json::{json, Value};
+
+/// One key as a plugin knows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ctx {
+    pub action: String,
+    pub key: String,
+    pub actionid: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Picture {
+    State(usize),
+    Data(String),
+    Path(String),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Entry {
+    pub ctx: Ctx,
+    pub picture: Picture,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Msg {
+    Connected { uuid: String },
+    State(Vec<Entry>),
+    Settings { ctx: Ctx, settings: Value },
+    GetSettings { ctx: Ctx },
+    Global { settings: Value },
+    GetGlobal,
+    OpenUrl { url: String },
+    Hotkey { keys: String },
+    Toast { text: String },
+    Alert { ctx: Ctx },
+    Log { text: String },
+}
+
+/// Stable per key place, so a plugin recognises a key again.
+pub fn actionid(page: &str, slot: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("{page}/{slot}")).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn add(ctx: &Ctx, param: &Value) -> String {
+    event("add", ctx, param)
+}
+
+pub fn event(cmd: &str, ctx: &Ctx, param: &Value) -> String {
+    json!({"cmd": cmd, "uuid": ctx.action, "key": ctx.key, "actionid": ctx.actionid, "param": param}).to_string()
+}
+
+pub fn clear(keys: &[Ctx]) -> String {
+    let list: Vec<_> = keys.iter().map(|c| json!({"uuid": c.action, "key": c.key, "actionid": c.actionid})).collect();
+    json!({"cmd": "clear", "param": list}).to_string()
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
+fn ctx(v: &Value) -> Ctx {
+    Ctx { action: text(&v["uuid"]), key: text(&v["key"]), actionid: text(&v["actionid"]) }
+}
+
+fn entry(v: &Value) -> Option<Entry> {
+    let picture = match v["type"].as_u64()? {
+        0 => Picture::State(v["state"].as_u64().unwrap_or(0) as usize),
+        1 => Picture::Data(text(&v["data"])),
+        2 => Picture::Path(text(&v["path"])),
+        3 => Picture::Data(text(&v["gifdata"])),
+        4 => Picture::Path(text(&v["gifpath"])),
+        _ => return None,
+    };
+    let shown = v["showtext"] == true;
+    Some(Entry { ctx: ctx(v), picture, text: shown.then(|| text(&v["textData"])) })
+}
+
+/// None for acknowledgements (the SDK echoes what it receives with a `code`), unknown and broken messages.
+pub fn parse(raw: &str) -> Option<Msg> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    let cmd = v["cmd"].as_str()?;
+    if cmd == "connected" {
+        return Some(Msg::Connected { uuid: text(&v["uuid"]) });
+    }
+    if !v["code"].is_null() {
+        return None;
+    }
+    Some(match cmd {
+        "state" => Msg::State(v["param"]["statelist"].as_array()?.iter().filter_map(entry).collect()),
+        "setSettings" => Msg::Settings { ctx: ctx(&v), settings: v["settings"].clone() },
+        "paramfromplugin" => Msg::Settings { ctx: ctx(&v), settings: v["param"].clone() },
+        "getSettings" => Msg::GetSettings { ctx: ctx(&v) },
+        "setGlobalSettings" => Msg::Global { settings: v["settings"].clone() },
+        "getGlobalSettings" => Msg::GetGlobal,
+        "openurl" => Msg::OpenUrl { url: text(&v["url"]) },
+        "hotkey" => Msg::Hotkey { keys: text(&v["keylist"]) },
+        "toast" => Msg::Toast { text: text(&v["msg"]) },
+        "showAlert" => Msg::Alert { ctx: ctx(&v) },
+        "logMessage" => Msg::Log { text: text(&v["message"]) },
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c() -> Ctx {
+        Ctx { action: "a.b.c.d.one".into(), key: "0_0".into(), actionid: "id1".into() }
+    }
+    fn v(s: String) -> Value {
+        serde_json::from_str(&s).unwrap()
+    }
+
+    #[test]
+    fn add_has_uuid_key_actionid_param() {
+        assert_eq!(v(add(&c(), &json!({"x": 1}))), json!({"cmd": "add", "uuid": "a.b.c.d.one", "key": "0_0", "actionid": "id1", "param": {"x": 1}}));
+        assert_eq!(v(event("run", &c(), &Value::Null))["cmd"], "run");
+        let id = actionid("page", "0_0");
+        assert_eq!(id.len(), 16);
+        assert_eq!(id, actionid("page", "0_0"));
+        assert_ne!(id, actionid("page2", "0_0"));
+    }
+
+    #[test]
+    fn clear_lists_contexts() {
+        assert_eq!(v(clear(&[c()])), json!({"cmd": "clear", "param": [{"uuid": "a.b.c.d.one", "key": "0_0", "actionid": "id1"}]}));
+    }
+
+    #[test]
+    fn parses_state_types() {
+        let item = |extra: Value| {
+            let mut i = json!({"uuid": "a.b.c.d.one", "key": "0_0", "actionid": "id1"});
+            i.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            i
+        };
+        let list = [
+            item(json!({"type": 0, "state": 1})), item(json!({"type": 1, "data": "D", "textData": "t", "showtext": true})),
+            item(json!({"type": 2, "path": "P", "textData": "hidden", "showtext": false})), item(json!({"type": 3, "gifdata": "G"})),
+            item(json!({"type": 4, "gifpath": "Q"})), item(json!({"type": 99})),
+        ];
+        let Some(Msg::State(e)) = parse(&json!({"cmd": "state", "uuid": "a.b.c.d", "param": {"statelist": list}}).to_string()) else { panic!() };
+        assert_eq!(e.iter().map(|e| (&e.picture, e.text.as_deref())).collect::<Vec<_>>(), [
+            (&Picture::State(1), None), (&Picture::Data("D".into()), Some("t")), (&Picture::Path("P".into()), None),
+            (&Picture::Data("G".into()), None), (&Picture::Path("Q".into()), None),
+        ]);
+        assert_eq!(e[0].ctx, c());
+    }
+
+    #[test]
+    fn parses_the_other_commands() {
+        let p = |v: Value| parse(&v.to_string());
+        let with = |cmd: &str, extra: Value| {
+            let mut m = json!({"cmd": cmd, "uuid": "a.b.c.d.one", "key": "0_0", "actionid": "id1"});
+            m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p(m)
+        };
+        for (cmd, field) in [("setSettings", "settings"), ("paramfromplugin", "param")] {
+            assert_eq!(with(cmd, json!({field: {"n": 2}})), Some(Msg::Settings { ctx: c(), settings: json!({"n": 2}) }));
+        }
+        assert_eq!(with("getSettings", json!({})), Some(Msg::GetSettings { ctx: c() }));
+        assert_eq!(with("setGlobalSettings", json!({"settings": 1})), Some(Msg::Global { settings: json!(1) }));
+        assert_eq!(with("getGlobalSettings", json!({})), Some(Msg::GetGlobal));
+        assert_eq!(with("openurl", json!({"url": "u"})), Some(Msg::OpenUrl { url: "u".into() }));
+        assert_eq!(with("hotkey", json!({"keylist": "k"})), Some(Msg::Hotkey { keys: "k".into() }));
+        assert_eq!(with("toast", json!({"msg": "m"})), Some(Msg::Toast { text: "m".into() }));
+        assert_eq!(with("showAlert", json!({})), Some(Msg::Alert { ctx: c() }));
+        assert_eq!(with("logMessage", json!({"message": "l"})), Some(Msg::Log { text: "l".into() }));
+    }
+
+    #[test]
+    fn ignores_acknowledgements() {
+        assert_eq!(parse(r#"{"cmd":"run","code":0,"uuid":"a.b.c.d"}"#), None);
+        assert_eq!(parse(r#"{"cmd":"connected","code":0,"uuid":"a.b.c.d"}"#), Some(Msg::Connected { uuid: "a.b.c.d".into() }));
+    }
+
+    #[test]
+    fn ignores_unknown_and_broken() {
+        for bad in ["", "[1]", "{", r#"{"cmd":"nope"}"#, r#"{"cmd":"state"}"#, r#"{"x":1}"#] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+}
