@@ -31,6 +31,7 @@ mod window;
 
 use runner::{Runner, Step};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 fn local_hms() -> String {
     let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
@@ -254,6 +255,36 @@ fn ask_deck_loop(ask: setup::plugin_page::Ask) -> setup::plugin_page::Answer {
     answer.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or(Err("notrunning"))
 }
 
+/// The voice changer: what the setup page wants, and what it may show.
+static VOICE_ASKS: Mutex<Vec<setup::voice::Ask>> = Mutex::new(Vec::new());
+static VOICE_STATE: std::sync::LazyLock<Mutex<voice::State>> = std::sync::LazyLock::new(Default::default);
+
+fn start_voice() -> Option<voice::Voice> {
+    // Read anew: the setup page changes it while deckd runs.
+    let cfg = config::load(&deckd_dir().ok()?.join("deckd.toml")).voice;
+    cfg.enabled.then(|| voice::Voice::windows(cfg))
+}
+
+fn serve_voice(os: &mut actions::WinOs) {
+    use actions::Os;
+    for ask in std::mem::take(&mut *VOICE_ASKS.lock().unwrap_or_else(|e| e.into_inner())) {
+        match ask {
+            setup::voice::Ask::Reload => {
+                // The old one first: it gives the default microphone back.
+                os.voice = None;
+                os.voice = start_voice();
+            }
+            setup::voice::Ask::Monitor(on) => {
+                let now = os.voice_state();
+                if now.enabled && now.monitor != on {
+                    let _ = os.voice(voice::Cmd::ToggleMonitor);
+                }
+            }
+        }
+    }
+    *VOICE_STATE.lock().unwrap_or_else(|e| e.into_inner()) = os.voice_state();
+}
+
 /// Waits up to `d` for tray commands; Err when deckd should quit or restart.
 fn tray_wait(rx: &std::sync::mpsc::Receiver<tray::TrayCmd>, d: std::time::Duration) -> Result<(), Exit> {
     let until = std::time::Instant::now() + d;
@@ -350,6 +381,11 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         import: Box::new(|_| take_over()),
         logins: Default::default(),
         update: update::Updater::new(&deckd_dir()?),
+        voice: setup::voice::VoicePanel {
+            devices: Box::new(voice::devices::WinDevices),
+            ask: Box::new(|a| VOICE_ASKS.lock().unwrap_or_else(|e| e.into_inner()).push(a)),
+            state: Box::new(|| *VOICE_STATE.lock().unwrap_or_else(|e| e.into_inner())),
+        },
     })
 }
 
@@ -508,8 +544,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
     tracing::info!("Discord: {}", if discord.is_some() { "logged in" } else { "not logged in (deckd --discord-login)" });
     os.discord = Some(discord::client::DiscordClient::start(discord));
     // Dropped with `os` on every way out of here (quit, restart, error): the default microphone goes back then.
-    let voice = config::get().voice.clone();
-    os.voice = voice.enabled.then(|| voice::Voice::windows(voice));
+    os.voice = start_voice();
     let mut runner = Runner::new(profile, status.clone());
     runner.standby_marker = Some(deckd_dir()?.join("standby-sent"));
     runner.devices = DEVICES.clone();
@@ -561,6 +596,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
                 profile_error_notice(&e, true);
             }
         }
+        serve_voice(&mut os);
         for (page, key) in presses {
             runner.test_press(&page, key, &mut os);
         }

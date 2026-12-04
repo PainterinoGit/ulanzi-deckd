@@ -6,6 +6,7 @@
   import type { Drafts } from "./drafts";
   import Step from "./Step.svelte";
   import Update from "./Update.svelte";
+  import Voice from "./Voice.svelte";
 
   type Cls = "" | "ok" | "wait" | "bad";
   type Line = { cls: Cls; text: string };
@@ -296,6 +297,8 @@
     </div>
     <Status id="t-login-st" {...twitchLogin} />
   </Step>
+
+  <Voice {unsaved} beat={s} />
 
   <Update {unsaved} />
 

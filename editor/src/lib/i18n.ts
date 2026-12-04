@@ -13,7 +13,7 @@ const T: Record<string, string> = {
     icon: "Icon", iconState: "Zustand {0}", edit: "Bearbeiten", add: "Hinzufügen", addFile: "Datei (Bild, ZIP, Pack) …", addFolder: "Ordner …", remove: "Entfernen", openFolder: "Ordner öffnen", targetPage: "Öffnet Seite",
     browse: "Durchsuchen …", record: "Aufnehmen", recording: "Tasten drücken …", recordHint: "Manche Kombinationen behält Windows für sich: diese eintippen.", notSet: "(nicht gesetzt)",
     listError_obs: "OBS ist nicht erreichbar: Wert eintippen oder OBS starten.", listError_discord: "Discord ist nicht verbunden: ID eintippen oder Discord starten.", listError_audio: "Die Audiogeräte lassen sich nicht lesen.",
-    group_pages: "Seiten", group_system: "System", group_sound: "Sound", group_audio: "Audio", group_obs: "OBS", group_discord: "Discord", group_monitor: "Anzeigen",
+    group_pages: "Seiten", group_system: "System", group_sound: "Sound", group_audio: "Audio", group_obs: "OBS", group_discord: "Discord", group_monitor: "Anzeigen", group_voice: "Voicechanger",
     keyUsed: "Nur auf eine leere Taste – diese zuerst löschen (Entf).", testKey: "Test: Taste drücken", library: "Bibliothek", kind_ulanzi: "Ulanzi", kind_folder: "Ordner", morePacks: "Weitere Icon-Packs", repoLabel: "GitHub-Adresse", repoGo: "Von GitHub laden", repoLoading: "Wird geladen: {0} MB", imported: "Hinzugefügt – in der Bibliothek ausgewählt.", stores: "Packs finden (öffnet den Browser):", licenceHint: "Beachte die Lizenz des jeweiligen Pakets.", hidePack: "Ausblenden", showPack: "Einblenden", hiddenPack: "Ausgeblendet: {0}", unlinkFolder: "Ordner entfernen", reallyUnlink: "Verknüpfung entfernen? Die Dateien bleiben.", dragHint: "Anklicken oder auf einen Zustand oben ziehen.", download: "Download", source: "Quelle", allSources: "Alle", loaded: "geladen", onlineMark: "online", symbolColour: "Symbolfarbe", background: "Hintergrund", unreachable: "Nicht erreichbar: {0}", noPreviews: "Vorschau nicht ladbar. Quelle neu wählen zum Wiederholen.", typeToSearch: "Mindestens 2 Zeichen tippen, um alle Quellen zu durchsuchen.", nothingFound: "Keine Icons gefunden.", downloadGo: "Herunterladen", preparing: "Liste wird geholt …", deleteSet: "Paket löschen", reallyDelete: "Wirklich löschen?", downloadFailed: "Download fehlgeschlagen: {0}", downloadHint: "Heruntergeladene Pakete funktionieren ohne Internet. Der Download läuft, solange dieses Fenster offen ist. Marken-Logos (Simple Icons) bleiben Marken ihrer Inhaber.", search: "Suchen", close: "Schließen",
     tabKeys: "Tasten", pages: "Seiten", addPage: "+ Seite", newPage: "Neue Seite", backKey: "Zurück", pageName: "Seitenname",
     deletePage: "Seite löschen …", deletePageAsk: "Diese Seite und die Ordnertasten, die sie öffnen, löschen?", delete: "Löschen",
@@ -49,6 +49,13 @@ const T: Record<string, string> = {
     help: "Probleme?", detailed: "Ausführliches Log (bis zum Neustart)", detailedHint: "Schreibt mehr ins Log, während du ein Problem nachstellst. Dauerhaft: [log] level = \"debug\" in deckd.toml.",
     done: "Fertig", doneHint: "Speichert alles und startet deckd neu.", doneOk: "Gespeichert. deckd startet neu.",
     expired: "Diese Seite ist abgelaufen – über „Einrichten …“ am deckd-Symbol im Infobereich neu öffnen.",
+    voice: "Voicechanger", voiceCableWhat: "Der Voicechanger braucht VB-CABLE, ein virtuelles Audiokabel: deckd gibt dein Mikrofon mit Effekt hinein, andere Programme hören das Ergebnis.",
+    voiceCablePaid: "Berufliche Nutzung braucht eine Lizenz von VB-Audio.", voiceInstall: "VB-CABLE herunterladen und installieren", voiceCableOk: "VB-CABLE ist installiert.",
+    voiceMic: "Dein Mikrofon", voiceOn: "Voicechanger eingeschaltet", voiceGone: "Nicht verfügbar: Mikrofon oder VB-CABLE fehlt.",
+    voiceMonitor: "Mich hören", voiceMonitorHint: "Mit Kopfhörern, sonst pfeift es. Was du hörst, hört auch der Stream (Desktop-Audio).",
+    voiceStandard: "In Discord, OBS und Spielen das Mikrofon „Standard“ wählen. Fest gewählte Geräte bleiben unverändert.", voiceWithout: "Läuft deckd nicht, ist nur das normale Mikrofon zu hören.",
+    voicePages: "Seite „Voicechanger“ anlegen", voicePagesDone: "Seiten angelegt: „Voicechanger“ auf der Startseite.", voicePagesNo: "Nicht angelegt: Es gibt die Seite schon, oder auf der Startseite ist keine Taste frei.",
+    voicePagesOwn: "Erst das Profil nach deckd übernehmen (Schritt 1).",
     problem: "Problem: {0}",
 };
 

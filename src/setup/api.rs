@@ -92,6 +92,7 @@ pub struct Api {
     pub plugin_pages: crate::setup::plugin_page::PluginPages,
     pub logins: Logins,
     pub update: crate::update::Updater,
+    pub voice: super::voice::VoicePanel,
 }
 
 impl Api {
@@ -110,6 +111,23 @@ impl Api {
             .ok().filter(|v| v.is_object());
         let r = match (method, path) {
             ("GET", "/api/status") => Ok(self.status_json()),
+            ("GET", "/api/voice") => Ok(self.voice.view(&self.config_path())),
+            ("POST", "/api/voice") => match parsed() {
+                Some(v) => match self.voice.change(&self.config_path(), &v) {
+                    Ok(Ok(())) => Ok(self.voice.view(&self.config_path())),
+                    Ok(Err(why)) => return (400, json!({"error": why}).to_string()),
+                    Err(e) => Err(e),
+                },
+                None => return bad_json(),
+            },
+            ("POST", "/api/voice/monitor") => match parsed().and_then(|v| v["on"].as_bool()) {
+                Some(on) => {
+                    (self.voice.ask)(super::voice::Ask::Monitor(on));
+                    Ok(json!({"on": on}))
+                }
+                None => return bad_json(),
+            },
+            ("POST", "/api/voice/cable") => return (501, json!({"error": "not built yet"}).to_string()),
             ("GET", "/api/update") => Ok(json!({"current": self.update.current(), "token": self.update.has_token()})),
             ("POST", "/api/update/token") => match parsed().and_then(|v| v["token"].as_str().map(str::to_string)) {
                 Some(t) => self.update.set_token(&t).map(|()| json!({"token": self.update.has_token()})),
@@ -492,9 +510,19 @@ mod tests {
                 press: Box::new(|_, _| {}),
                 plugin_pages: crate::setup::plugin_page::PluginPages::new(self.dir.join("plugins"), Box::new(|_| Err("nodeck"))),
                 logins: Logins::default(),
+                voice: self.panel(Default::default()),
+            }
+        }
+        fn panel(&self, asked: Asked) -> crate::setup::voice::VoicePanel {
+            use crate::voice::devices::tests::{Fake, MIC};
+            crate::setup::voice::VoicePanel {
+                devices: Box::new(Fake::with(MIC.0)),
+                ask: Box::new(move |a| asked.lock().unwrap().push(a)),
+                state: Box::new(Default::default),
             }
         }
     }
+    type Asked = std::sync::Arc<std::sync::Mutex<Vec<crate::setup::voice::Ask>>>;
     impl Drop for Env {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
@@ -505,6 +533,55 @@ mod tests {
 
     fn json(r: (u16, String)) -> (u16, Value) {
         (r.0, serde_json::from_str(&r.1).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn voice_api_lists_microphones_without_the_cable() {
+        use crate::voice::devices::tests::MIC;
+        let e = Env::new("vl");
+        let (code, v) = json(e.api().handle("GET", "/api/voice", b""));
+        assert_eq!((code, &v["cable"], &v["enabled"]), (200, &serde_json::json!(true), &serde_json::json!(false)));
+        assert_eq!(v["microphones"], serde_json::json!([{"value": MIC.0, "label": MIC.1}]));
+        assert_eq!(v["default_microphone"], MIC.0);
+    }
+
+    #[test]
+    fn voice_api_refuses_cable_or_unknown_microphone() {
+        use crate::voice::devices::tests::CABLE_OUT;
+        let e = Env::new("vr");
+        let asked = Asked::default();
+        let mut api = e.api();
+        api.voice = e.panel(asked.clone());
+        for body in [serde_json::json!({"microphone": CABLE_OUT.0}), serde_json::json!({"microphone": "{nothing}"}), serde_json::json!({"enabled": true})] {
+            assert_eq!(api.handle("POST", "/api/voice", body.to_string().as_bytes()).0, 400, "{body}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn voice_api_saves_and_signals() {
+        use crate::setup::voice::Ask;
+        use crate::voice::devices::tests::MIC;
+        let e = Env::new("vs");
+        let asked = Asked::default();
+        let mut api = e.api();
+        api.voice = e.panel(asked.clone());
+        let (code, v) = json(api.handle("POST", "/api/voice", serde_json::json!({"enabled": true, "microphone": MIC.0}).to_string().as_bytes()));
+        assert_eq!((code, &v["enabled"], &v["microphone"]), (200, &serde_json::json!(true), &serde_json::json!(MIC.0)));
+        assert!(crate::config::load(&e.dir.join("cfg").join("deckd.toml")).voice.enabled);
+        assert_eq!(api.handle("POST", "/api/voice/monitor", br#"{"on":true}"#).0, 200);
+        assert_eq!(*asked.lock().unwrap(), [Ask::Reload, Ask::Monitor(true)]);
+    }
+
+    #[test]
+    fn done_keeps_voice_settings() {
+        use crate::voice::devices::tests::MIC;
+        let e = Env::new("vd");
+        let mut api = e.api();
+        api.handle("POST", "/api/voice", serde_json::json!({"enabled": true, "microphone": MIC.0}).to_string().as_bytes());
+        assert_eq!(api.handle("POST", "/api/done", br#"{"clock_folder":"X"}"#).0, 299);
+        let c = crate::config::load(&e.dir.join("cfg").join("deckd.toml"));
+        assert_eq!((c.voice.enabled, c.voice.microphone.as_str()), (true, MIC.0));
     }
 
     #[test]
