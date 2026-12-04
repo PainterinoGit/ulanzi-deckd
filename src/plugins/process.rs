@@ -67,6 +67,10 @@ impl Process {
         }
     }
 
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
     }
@@ -88,6 +92,11 @@ pub struct Restart {
 }
 
 impl Restart {
+    /// Tries used since the last good run.
+    pub fn tries(&self) -> usize {
+        self.tries
+    }
+
     /// None: three tries are used up. Running for five minutes earns them back.
     pub fn next(&mut self, now: Instant) -> Option<Instant> {
         if self.started.is_some_and(|s| now.saturating_duration_since(s) >= Duration::from_secs(300)) {

@@ -132,7 +132,7 @@ pub struct Page {
     pub keys: BTreeMap<KeyId, KeyDef>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct KeyDef {
     pub action: String,
     pub param: serde_json::Value,

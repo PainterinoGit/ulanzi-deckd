@@ -1,6 +1,5 @@
 //! Plugin folders under `%APPDATA%\deckd\plugins\<name>.ulanziPlugin` and which of them are switched on.
 use super::{inside, Action, Plugin};
-use crate::profile::Profile;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -81,11 +80,10 @@ pub fn enabled(root: &Path) -> BTreeSet<String> {
 }
 
 /// Enabled, working plugins with at least one key; actions deckd does itself do not count.
-pub fn used<'a>(plugins: &'a [Plugin], enabled: &BTreeSet<String>, profile: &Profile) -> Vec<&'a Plugin> {
+pub fn used<'a>(plugins: &'a [Plugin], enabled: &BTreeSet<String>, actions: &[String]) -> Vec<&'a Plugin> {
     plugins.iter().filter(|p| {
         p.problem.is_none() && enabled.contains(&p.id)
-            && profile.pages.values().flat_map(|page| page.keys.values())
-                .any(|k| p.actions.iter().any(|a| a.uuid == k.action) && !super::native(&k.action))
+            && actions.iter().any(|k| p.actions.iter().any(|a| &a.uuid == k) && !super::native(k))
     }).collect()
 }
 
@@ -93,7 +91,6 @@ pub fn used<'a>(plugins: &'a [Plugin], enabled: &BTreeSet<String>, profile: &Pro
 mod tests {
     use super::*;
     use crate::profile::testutil::temp;
-    use crate::profile::{KeyDef, Page};
 
     const FIXTURES: &str = "tests/fixtures/plugins";
 
@@ -104,10 +101,8 @@ mod tests {
         std::fs::write(dir.join("plugin/app.js"), "").unwrap();
     }
 
-    fn profile(action: &str) -> Profile {
-        let key = KeyDef { action: action.into(), param: Value::Null, title: String::new(), font: Value::Null, icons: vec![] };
-        let page = Page { name: "p".into(), keys: [(crate::key::KeyId { col: 0, row: 0 }, key)].into() };
-        Profile { name: String::new(), start_page: "a".into(), pages: [("a".to_string(), page)].into(), brightness: 0, clock: Default::default(), screen: Default::default(), font: Value::Null }
+    fn profile(action: &str) -> Vec<String> {
+        vec![action.to_string()]
     }
 
     #[test]
