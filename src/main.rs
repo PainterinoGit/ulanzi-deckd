@@ -514,6 +514,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         runner.reload(p);
         status.lock().expect("status lock").profile_source = Some(s);
     };
+    let mut save_failed = false;
     loop {
         let ulanzi = guard::ulanzi_running();
         if ulanzi_was_running && !ulanzi && source == profile::Source::Ulanzi {
@@ -560,9 +561,13 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
         }
         let pause = if runner.step(&mut open, ulanzi, &mut os, &local_hms) == Step::Wait { 2000 } else { 0 };
         // Ulanzi Studio's profile is only read: its plugin settings last until deckd ends.
-        for s in runner.take_saves().into_iter().filter(|_| source == profile::Source::Own) {
-            if let Err(e) = deckd_dir().and_then(|d| profile::own::set_param(&d.join(profile::own::DIR), &s.page, s.key, &s.action, &s.param)) {
-                tracing::warn!("plugin settings not saved: {e:#}");
+        let saves = runner.take_saves();
+        if source == profile::Source::Own && !saves.is_empty() {
+            match deckd_dir().and_then(|d| profile::own::set_params(&d.join(profile::own::DIR), &saves)) {
+                Ok(_) => save_failed = false,
+                // Once until it works again: a locked file fails the same way every second.
+                Err(e) if !std::mem::replace(&mut save_failed, true) => tracing::warn!("plugin settings not saved: {e:#}"),
+                Err(_) => {}
             }
         }
         if let Err(exit) = tray_wait(tray, std::time::Duration::from_millis(pause)) {

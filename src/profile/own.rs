@@ -278,17 +278,25 @@ fn prune_backups(deckd_dir: &Path) {
     }
 }
 
-/// Writes the settings a plugin saved into one key. False: nothing to write (the key is gone, has another
-/// action, or has these settings already).
-pub fn set_param(dir: &Path, page: &str, key: KeyId, action: &str, param: &Value) -> anyhow::Result<bool> {
+/// Writes the settings plugins saved into their keys, in one go. A key that is gone, has another action or
+/// has these settings already is left alone. False: nothing to write.
+pub fn set_params(dir: &Path, saves: &[crate::plugins::host::Save]) -> anyhow::Result<bool> {
     let _writing = writing();
     let path = dir.join(FILE);
     let text = std::fs::read_to_string(&path)?;
     let mut doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
-    let slot = key.to_string();
-    let found = doc.get_mut("pages").and_then(|p| p.get_mut(page)).and_then(|p| p.get_mut("keys")).and_then(|k| k.get_mut(&slot));
-    let Some(found) = found.filter(|k| k["action"] == action && k["param"] != *param) else { return Ok(false) };
-    found["param"] = param.clone();
+    let mut changed = false;
+    for save in saves {
+        let slot = save.key.to_string();
+        let found = doc.get_mut("pages").and_then(|p| p.get_mut(&save.page)).and_then(|p| p.get_mut("keys")).and_then(|k| k.get_mut(&slot));
+        if let Some(found) = found.filter(|k| k["action"] == save.action.as_str() && k["param"] != save.param) {
+            found["param"] = save.param.clone();
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
     let new = serde_json::to_string_pretty(&doc)?;
     check(&new)?;
     // Aside and renamed, as the editor does: the deck never reads half a file.
@@ -770,6 +778,21 @@ mod tests {
         import(&u, &d).unwrap();
         assert!(before == snapshot(), "files under the Ulanzi folder changed");
         clean([u, d]);
+    }
+
+    fn set_param(dir: &Path, page: &str, key: KeyId, action: &str, param: &Value) -> anyhow::Result<bool> {
+        set_params(dir, &[crate::plugins::host::Save { page: page.into(), key, action: action.into(), param: param.clone() }])
+    }
+
+    #[test]
+    fn set_params_writes_all_it_can() {
+        let dir = temp("own-set-params");
+        let key = |c| KeyId { col: c, row: 0 };
+        std::fs::write(dir.join(FILE), r#"{"version":1,"name":"p","start_page":"p","font":{},"pages":{"p":{"name":"m","keys":{"0_0":{"action":"a.one","title":"","param":{},"font":{},"icons":[]},"1_0":{"action":"a.one","title":"","param":{},"font":{},"icons":[]}}}}}"#).unwrap();
+        let save = |k, n: u64| crate::plugins::host::Save { page: "p".into(), key: key(k), action: "a.one".into(), param: serde_json::json!({"n": n}) };
+        assert!(set_params(&dir, &[save(0, 1), save(4, 9), save(1, 2)]).unwrap());
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(FILE)).unwrap()).unwrap();
+        assert_eq!([&doc["pages"]["p"]["keys"]["0_0"]["param"]["n"], &doc["pages"]["p"]["keys"]["1_0"]["param"]["n"]], [1, 2]);
     }
 
     #[test]

@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const NOTICE_MAX: usize = 200;
+/// A key's settings; the editor can only save a profile of a few MB.
+const PARAM_MAX: usize = 256 * 1024;
 /// A settings page the editor no longer asks for is gone (window closed).
 const PAGE_KEPT: Duration = Duration::from_secs(30);
 /// What a plugin saves is written at most this often per key.
@@ -76,7 +78,7 @@ struct Past {
 #[derive(Default)]
 struct Saving {
     next: Option<Save>,
-    last: Option<(Instant, Value)>,
+    last: Option<Value>,
 }
 
 /// What a plugin may still ask of the PC.
@@ -119,6 +121,8 @@ pub struct Host {
     shown: Vec<Shown>,
     /// The key whose settings page the editor shows; on screen or not.
     editing: Option<Shown>,
+    /// When saves were last handed out.
+    flushed: Option<Instant>,
     /// When the page last opened a web address.
     page_opened: Option<Instant>,
     /// The page's origin and when the editor last asked for it.
@@ -169,7 +173,7 @@ impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
             spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
-            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), editing: None, page_opened: None, page_seen: None, views: HashMap::new(),
+            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), editing: None, flushed: None, page_opened: None, page_seen: None, views: HashMap::new(),
             settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(),
         }
     }
@@ -305,7 +309,7 @@ impl Host {
         let mut edited = Vec::new();
         for (i, s) in self.shown.iter().enumerate() {
             let Some(before) = old.iter().find(|o| same(o, s)) else { continue };
-            let echo = self.saving.get(&(s.plugin.clone(), s.ctx.actionid.clone())).and_then(|v| v.last.as_ref()).is_some_and(|(_, p)| *p == s.def.param);
+            let echo = self.saving.get(&(s.plugin.clone(), s.ctx.actionid.clone())).and_then(|v| v.last.as_ref()).is_some_and(|p| *p == s.def.param);
             if before.def.param != s.def.param && !echo {
                 edited.push(i);
             }
@@ -354,10 +358,16 @@ impl Host {
 
     /// A plugin's settings for the key `s`.
     fn keep(&mut self, s: &Shown, settings: Value) {
+        if settings.to_string().len() > PARAM_MAX {
+            if self.warned.insert(self.root.join(&s.plugin).join("oversized")) {
+                tracing::warn!("plugin {}: settings of a key are too big and not kept", s.plugin);
+            }
+            return;
+        }
         let at = (s.plugin.clone(), s.ctx.actionid.clone());
         let save = Save { page: s.page.clone(), key: s.key, action: s.ctx.action.clone(), param: settings.clone() };
         let saving = self.saving.entry(at.clone()).or_default();
-        let known = saving.last.as_ref().map_or(&s.def.param, |(_, p)| p);
+        let known = saving.last.as_ref().unwrap_or(&s.def.param);
         saving.next = (*known != settings).then_some(save);
         self.settings.insert(at, settings);
     }
@@ -368,14 +378,19 @@ impl Host {
             self.global_written = Some(now);
             self.write_global();
         }
+        // One pause for all keys: they share one file.
+        if self.flushed.is_some_and(|t| now.saturating_duration_since(t) < SAVE_PAUSE) {
+            return Vec::new();
+        }
         let mut due = Vec::new();
         for saving in self.saving.values_mut() {
-            if saving.last.as_ref().is_none_or(|(t, _)| now.saturating_duration_since(*t) >= SAVE_PAUSE) {
-                if let Some(save) = saving.next.take() {
-                    saving.last = Some((now, save.param.clone()));
-                    due.push(save);
-                }
+            if let Some(save) = saving.next.take() {
+                saving.last = Some(save.param.clone());
+                due.push(save);
             }
+        }
+        if !due.is_empty() {
+            self.flushed = Some(now);
         }
         due.sort_by_key(|s| s.key);
         due
@@ -458,7 +473,7 @@ impl Host {
         edited.def = def.clone();
         let edited = edited.clone();
         let at = (edited.plugin.clone(), edited.ctx.actionid.clone());
-        if self.saving.get(&at).and_then(|s| s.last.as_ref()).is_some_and(|(_, p)| *p == def.param) {
+        if self.saving.get(&at).and_then(|s| s.last.as_ref()).is_some_and(|p| *p == def.param) {
             return;
         }
         self.settings.remove(&at);
@@ -1126,6 +1141,43 @@ mod tests {
         h.show(&actions(), &[], Instant::now());
         h.close_page();
         assert_eq!(p.hear()["cmd"], "clear");
+    }
+
+    const K2: KeyId = KeyId { col: 1, row: 0 };
+
+    #[test]
+    fn a_page_message_on_its_way_never_reaches_the_next_key() {
+        let (mut h, _f, _p, mut page, _) = open("page-late");
+        // As pages that name only their action send it, just as the user picks the next key.
+        page.say(json!({"cmd": "setSettings", "uuid": ONE, "settings": {"n": 7}}));
+        std::thread::sleep(Duration::from_millis(100));
+        h.open_page("page", K2, &def(), ORIGIN).unwrap();
+        assert!(settle(&mut h).saves.is_empty());
+    }
+
+    #[test]
+    fn saves_of_several_keys_leave_together_at_most_once_a_second() {
+        let (mut h, _f) = host("host-batch");
+        h.show(&actions(), &[(K, "page".into(), def()), (K2, "page".into(), def())], Instant::now());
+        let mut p = Plug::connect(&mut h);
+        settle(&mut h);
+        let set = |p: &mut Plug, key: KeyId, n: u64| p.say(json!({"cmd": "setSettings", "uuid": ONE, "key": key.to_string(), "actionid": proto::actionid("page", &key.to_string()), "settings": {"n": n}}));
+        set(&mut p, K, 2);
+        assert_eq!(settle(&mut h).saves.len(), 1);
+        set(&mut p, K2, 3);
+        assert!(settle(&mut h).saves.is_empty(), "the file was just written");
+        set(&mut p, K, 4);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(h.poll(Instant::now() + Duration::from_secs(2)).saves.len(), 2);
+    }
+
+    #[test]
+    fn oversized_settings_are_not_taken() {
+        let (mut h, _f, mut p, id) = up("host-big");
+        say_as(&mut p, &id, "setSettings", json!({"settings": {"n": "x".repeat(300 * 1024)}}));
+        say_as(&mut p, &id, "getSettings", json!({}));
+        assert!(settle(&mut h).saves.is_empty());
+        assert_eq!(p.hear()["settings"], json!({"n": 1}));
     }
 
     #[test]

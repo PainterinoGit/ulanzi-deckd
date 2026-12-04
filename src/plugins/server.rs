@@ -51,6 +51,8 @@ type Plugins = HashMap<String, Slot>;
 
 struct PageSlot {
     page: Page,
+    /// The connection that last got in; stays after it ends, so that its last words still count.
+    serial: Option<usize>,
     link: Option<(usize, Sender<String>)>,
 }
 
@@ -82,7 +84,7 @@ pub struct Server {
     port: u16,
     shared: Arc<Shared>,
     /// Bounded: a flooding plugin waits instead of filling memory.
-    incoming: Option<Receiver<(From, Msg)>>,
+    incoming: Option<Receiver<(From, usize, Msg)>>,
     accept: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -138,7 +140,7 @@ impl Server {
 
     /// Lets one settings page connect; an earlier one is cut off.
     pub fn open_page(&self, page: Page) {
-        *self.shared.page() = secret_origin(&page.origin).then_some(PageSlot { page, link: None });
+        *self.shared.page() = secret_origin(&page.origin).then_some(PageSlot { page, serial: None, link: None });
     }
 
     pub fn close_page(&self) {
@@ -163,7 +165,10 @@ impl Server {
 
     /// Messages since the last call, non-blocking.
     pub fn poll(&self) -> Vec<(From, Msg)> {
-        self.incoming.iter().flat_map(|r| r.try_iter().take(1000)).collect()
+        let current = self.shared.page().as_ref().and_then(|p| p.serial);
+        // What an earlier page still had on its way would hit the key of this one.
+        let counts = |(from, serial, msg): (From, usize, Msg)| (from != From::Page || Some(serial) == current).then_some((from, msg));
+        self.incoming.iter().flat_map(|r| r.try_iter().take(1000)).filter_map(counts).collect()
     }
 }
 
@@ -223,7 +228,7 @@ fn owner(peer: SocketAddr, server: SocketAddr) -> Option<u32> {
 }
 
 /// Without a web origin it is a plugin, known by its process; with one it is the settings page.
-fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSender<(From, Msg)>) {
+fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSender<(From, usize, Msg)>) {
     let _ = stream.set_read_timeout(Some(HELLO));
     let _ = stream.set_write_timeout(Some(HELLO));
     let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MESSAGE_MAX)).max_frame_size(Some(MESSAGE_MAX));
@@ -267,14 +272,15 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
         true => match shared.page().as_mut() {
             Some(slot) if !key.action.is_empty() && key.fits(&slot.page.ctx) && slot.link.is_none() => {
                 slot.link = Some((serial, to));
+                slot.serial = Some(serial);
                 From::Page
             }
             _ => return,
         },
     };
-    if incoming.send((from.clone(), Msg::Connected { uuid: uuid.clone() })).is_ok() {
+    if incoming.send((from.clone(), serial, Msg::Connected { uuid: uuid.clone() })).is_ok() {
         let _ = ws.get_mut().set_read_timeout(Some(TURN));
-        exchange(&mut ws, &from, &outgoing, incoming);
+        exchange(&mut ws, &from, serial, &outgoing, incoming);
     }
     let mine = |link: &Option<(usize, Sender<String>)>| link.as_ref().is_some_and(|(s, _)| *s == serial);
     match &from {
@@ -295,7 +301,7 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
     }
 }
 
-fn exchange(ws: &mut tungstenite::WebSocket<TcpStream>, from: &From, outgoing: &Receiver<String>, incoming: &SyncSender<(From, Msg)>) {
+fn exchange(ws: &mut tungstenite::WebSocket<TcpStream>, from: &From, serial: usize, outgoing: &Receiver<String>, incoming: &SyncSender<(From, usize, Msg)>) {
     use std::io::ErrorKind::{TimedOut, WouldBlock};
     loop {
         loop {
@@ -312,7 +318,7 @@ fn exchange(ws: &mut tungstenite::WebSocket<TcpStream>, from: &From, outgoing: &
         match ws.read() {
             Ok(m) => {
                 if let Some(msg) = m.to_text().ok().and_then(proto::parse) {
-                    if incoming.send((from.clone(), msg)).is_err() {
+                    if incoming.send((from.clone(), serial, msg)).is_err() {
                         return;
                     }
                 }
