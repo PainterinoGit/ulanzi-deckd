@@ -265,7 +265,7 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
             _ => return,
         },
         true => match shared.page().as_mut() {
-            Some(slot) if slot.page.ctx == key && slot.link.is_none() => {
+            Some(slot) if !key.action.is_empty() && key.fits(&slot.page.ctx) && slot.link.is_none() => {
                 slot.link = Some((serial, to));
                 From::Page
             }
@@ -506,6 +506,21 @@ mod tests {
         assert!(connect(s.port(), Some("http://127.0.0.2:5001")).is_none());
         assert!(connect(s.port(), None).is_none(), "an unknown process without an origin");
         assert!(s.poll().is_empty());
+    }
+
+    #[test]
+    fn page_may_name_only_its_action() {
+        let s = Server::start().unwrap();
+        for (hello, welcome) in [(r#""uuid":"a.b.c.d.two""#, false), (r#""uuid":"a.b.c.d.one","actionid":"id2""#, false), (r#""key":"0_0","actionid":"id1""#, false), (r#""uuid":"a.b.c.d.one""#, true)] {
+            s.open_page(page());
+            let mut c = connect(s.port(), Some(ORIGIN)).unwrap();
+            c.send(Message::text(format!(r#"{{"cmd":"connected","code":0,{hello}}}"#))).unwrap();
+            if welcome {
+                assert_eq!(wait(&s, 1).len(), 1, "{hello}");
+            } else {
+                assert!(closed(&mut c), "{hello}");
+            }
+        }
     }
 
     #[test]

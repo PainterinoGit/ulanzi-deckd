@@ -78,6 +78,14 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
 
+impl Ctx {
+    /// A settings page speaks for the one key it was opened for: what it names of it must be right, and
+    /// pages built with some of Ulanzi's kits name nothing but the action.
+    pub fn fits(&self, opened: &Ctx) -> bool {
+        [(&self.action, &opened.action), (&self.key, &opened.key), (&self.actionid, &opened.actionid)].iter().all(|(said, is)| said.is_empty() || said == is)
+    }
+}
+
 /// The key a message speaks about.
 pub fn context(raw: &str) -> Option<Ctx> {
     serde_json::from_str::<Value>(raw).ok().map(|v| ctx(&v))

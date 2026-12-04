@@ -481,7 +481,7 @@ impl Host {
     /// One message of the open settings page: it speaks for its own key only.
     fn from_page(&mut self, msg: Msg, now: Instant, out: &mut Poll) {
         let Some(s) = self.editing.clone() else { return };
-        let own = |ctx: &Ctx| ctx.actionid == s.ctx.actionid && ctx.action == s.ctx.action;
+        let own = |ctx: &Ctx| ctx.fits(&s.ctx);
         match msg {
             Msg::Connected { .. } => {
                 self.send_page(proto::add(&s.ctx, &self.param(&s)));
@@ -1057,6 +1057,10 @@ mod tests {
     #[test]
     fn page_and_plugin_talk() {
         let (mut h, _f, mut p, mut page, id) = open("page-talk");
+        // Some pages never name their key: the page was opened for one anyway.
+        page.say(json!({"cmd": "setSettings", "uuid": ONE, "settings": {"n": 2}}));
+        settle(&mut h);
+        assert_eq!(p.hear()["settings"], json!({"n": 2}));
         say_as(&mut page, &id, "sendToPlugin", json!({"payload": {"ask": 1}}));
         settle(&mut h);
         let heard = p.hear();
