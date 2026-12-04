@@ -1,7 +1,7 @@
 //! Runs the plugins the profile uses and keeps their pictures. Without one: no server, no process, no fonts.
 use super::icon::{Job, Painter};
 use super::proto::{self, Ctx, Entry, Msg};
-use super::server::Server;
+use super::server::{From, Server};
 use super::{native, process, store, Plugin};
 use crate::device::KeyView;
 use crate::key::KeyId;
@@ -389,7 +389,8 @@ impl Host {
         self.watch(now);
         // Of many pictures for one key only the newest is drawn.
         let mut newest: HashMap<String, (String, Entry)> = HashMap::new();
-        for (plugin, msg) in self.server.as_ref().map(Server::poll).unwrap_or_default() {
+        for (from, msg) in self.server.as_ref().map(Server::poll).unwrap_or_default() {
+            let From::Plugin(plugin) = from else { continue };
             match msg {
                 Msg::Connected { .. } => {
                     let Some(r) = self.running.get_mut(&plugin) else { continue };
@@ -446,6 +447,7 @@ impl Host {
                     }
                 }
                 Msg::Log { text } => tracing::debug!("plugin {plugin}: {}", text.chars().take(NOTICE_MAX).collect::<String>()),
+                Msg::ToPlugin { .. } | Msg::ToPage { .. } => {}
                 // The D200 has nothing to show for it.
                 Msg::Alert { .. } => {}
             }

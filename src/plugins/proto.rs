@@ -36,6 +36,9 @@ pub enum Msg {
     Toast { text: String },
     Alert { ctx: Ctx },
     Log { text: String },
+    /// From a settings page for its plugin, and the other way round.
+    ToPlugin { ctx: Ctx, payload: Value },
+    ToPage { ctx: Ctx, payload: Value },
 }
 
 /// Stable per key place, so a plugin recognises a key again.
@@ -57,8 +60,25 @@ pub fn clear(keys: &[Ctx]) -> String {
     json!({"cmd": "clear", "param": list}).to_string()
 }
 
+pub fn to_plugin(ctx: &Ctx, payload: &Value) -> String {
+    pass("sendToPlugin", ctx, payload)
+}
+
+pub fn to_page(ctx: &Ctx, payload: &Value) -> String {
+    pass("sendToPropertyInspector", ctx, payload)
+}
+
+fn pass(cmd: &str, ctx: &Ctx, payload: &Value) -> String {
+    json!({"cmd": cmd, "uuid": ctx.action, "key": ctx.key, "actionid": ctx.actionid, "payload": payload}).to_string()
+}
+
 fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
+}
+
+/// The key a message speaks about.
+pub fn context(raw: &str) -> Option<Ctx> {
+    serde_json::from_str::<Value>(raw).ok().map(|v| ctx(&v))
 }
 
 fn ctx(v: &Value) -> Ctx {
@@ -100,6 +120,8 @@ pub fn parse(raw: &str) -> Option<Msg> {
         "toast" => Msg::Toast { text: text(&v["msg"]) },
         "showAlert" => Msg::Alert { ctx: ctx(&v) },
         "logMessage" => Msg::Log { text: text(&v["message"]) },
+        "sendToPlugin" => Msg::ToPlugin { ctx: ctx(&v), payload: v["payload"].clone() },
+        "sendToPropertyInspector" => Msg::ToPage { ctx: ctx(&v), payload: v["payload"].clone() },
         _ => return None,
     })
 }
@@ -169,6 +191,17 @@ mod tests {
         assert_eq!(with("toast", json!({"msg": "m"})), Some(Msg::Toast { text: "m".into() }));
         assert_eq!(with("showAlert", json!({})), Some(Msg::Alert { ctx: c() }));
         assert_eq!(with("logMessage", json!({"message": "l"})), Some(Msg::Log { text: "l".into() }));
+    }
+
+    #[test]
+    fn pages_and_plugins_pass_things_on() {
+        let sent = |s: String| (v(s.clone()), parse(&s));
+        let (m, back) = sent(to_plugin(&c(), &json!([1])));
+        assert_eq!((m["cmd"].as_str(), &m["payload"]), (Some("sendToPlugin"), &json!([1])));
+        assert_eq!(back, Some(Msg::ToPlugin { ctx: c(), payload: json!([1]) }));
+        let (m, back) = sent(to_page(&c(), &json!({"a": 1})));
+        assert_eq!(m["cmd"], "sendToPropertyInspector");
+        assert_eq!(back, Some(Msg::ToPage { ctx: c(), payload: json!({"a": 1}) }));
     }
 
     #[test]
