@@ -98,10 +98,12 @@ impl Host {
         }
     }
 
+    #[cfg(test)]
     pub fn idle(&self) -> bool {
         self.server.is_none() && self.running.is_empty()
     }
 
+    #[cfg(test)]
     pub fn port(&self) -> Option<u16> {
         self.server.as_ref().map(Server::port)
     }

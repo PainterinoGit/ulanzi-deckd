@@ -8,6 +8,8 @@ pub mod store;
 
 use std::path::{Path, PathBuf};
 
+/// Name, version and `private_api` are for the Plugins view (slice 3).
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Plugin {
     pub id: String,
@@ -23,6 +25,7 @@ pub struct Plugin {
     pub problem: Option<String>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Action {
     pub uuid: String,
