@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const NOTICE_MAX: usize = 200;
+/// Web addresses one opened settings page may open (help and login links).
+const PAGE_URLS: u8 = 3;
 /// A key's settings; the editor can only save a profile of a few MB.
 const PARAM_MAX: usize = 256 * 1024;
 /// A settings page the editor no longer asks for is gone (window closed).
@@ -29,6 +31,10 @@ const NOTICE_PAUSE: Duration = Duration::from_secs(10);
 pub trait Child {
     fn pid(&self) -> u32;
     fn exited(&mut self) -> bool;
+    /// What it listens on; its settings page may talk to that.
+    fn ports(&self) -> Vec<u16> {
+        Vec::new()
+    }
 }
 
 pub type Spawn = Box<dyn FnMut(&Plugin, u16) -> anyhow::Result<Box<dyn Child>>>;
@@ -123,8 +129,9 @@ pub struct Host {
     editing: Option<Shown>,
     /// When saves were last handed out.
     flushed: Option<Instant>,
-    /// When the page last opened a web address.
+    /// When the page last opened a web address, and how many it has.
     page_opened: Option<Instant>,
+    page_urls: u8,
     /// The page's origin and when the editor last asked for it.
     page_seen: Option<(String, Instant)>,
     /// Last picture per key place on screen.
@@ -167,13 +174,16 @@ impl Child for process::Process {
     fn exited(&mut self) -> bool {
         process::Process::exited(self)
     }
+    fn ports(&self) -> Vec<u16> {
+        process::Process::ports(self)
+    }
 }
 
 impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
             spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
-            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), editing: None, flushed: None, page_opened: None, page_seen: None, views: HashMap::new(),
+            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), editing: None, flushed: None, page_opened: None, page_urls: 0, page_seen: None, views: HashMap::new(),
             settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(),
         }
     }
@@ -437,15 +447,17 @@ impl Host {
 
     /// The editor shows the settings page of this key; `origin`: where it is served from. Returns the port.
     /// Asking again keeps the page; without that it ends after `PAGE_KEPT`.
-    pub fn open_page(&mut self, page: &str, key: KeyId, def: &KeyDef, origin: &str) -> anyhow::Result<u16> {
+    pub fn open_page(&mut self, page: &str, key: KeyId, def: &KeyDef, origin: &str) -> anyhow::Result<Vec<u16>> {
         let same = self.editing.as_ref().is_some_and(|e| e.page == page && e.key == key && e.ctx.action == def.action)
             && self.page_seen.as_ref().is_some_and(|(o, _)| o == origin);
         if let (true, Some(port)) = (same, self.server.as_ref().map(Server::port)) {
             self.page_seen = Some((origin.to_string(), Instant::now()));
             self.refresh_page(def);
-            return Ok(port);
+            let plugin = self.editing.as_ref().map(|e| e.plugin.clone()).unwrap_or_default();
+            return Ok(self.page_ports(port, &plugin));
         }
         self.close_page();
+        self.page_urls = 0;
         let plugin = self.running.values().find(|r| r.plugin.actions.iter().any(|a| a.uuid == def.action)).filter(|r| r.child.is_some());
         let (Some(plugin), Some(server)) = (plugin.map(|r| r.plugin.id.clone()), &self.server) else { anyhow::bail!("the plugin is not running") };
         let slot = key.to_string();
@@ -462,9 +474,16 @@ impl Host {
         if !self.shown.iter().any(|s| s.ctx.actionid == edited.ctx.actionid) {
             self.send(&edited.plugin, proto::add(&edited.ctx, &self.param(&edited)));
         }
+        let ports = self.page_ports(port, &edited.plugin);
         self.editing = Some(edited);
         self.page_seen = Some((origin.to_string(), Instant::now()));
-        Ok(port)
+        Ok(ports)
+    }
+
+    /// The plugin server first, then what the plugin itself listens on.
+    fn page_ports(&self, port: u16, plugin: &str) -> Vec<u16> {
+        let own = self.running.get(plugin).and_then(|r| r.child.as_ref()).map(|c| c.ports()).unwrap_or_default();
+        std::iter::once(port).chain(own).collect()
     }
 
     /// The profile may have other settings for the edited key by now.
@@ -518,8 +537,9 @@ impl Host {
             }
             Msg::GetGlobal => self.send_page(self.global_message(&s.plugin)),
             Msg::OpenUrl { url } => {
-                if web(&url) && self.page_opened.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1)) {
+                if web(&url) && self.page_urls < PAGE_URLS && self.page_opened.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1)) {
                     self.page_opened = Some(now);
+                    self.page_urls += 1;
                     out.wants.push(Want::Url(url));
                 }
             }
@@ -1056,7 +1076,7 @@ mod tests {
     /// A running plugin with the settings page of its key `K` open.
     fn open(tag: &str) -> (Host, Rc<Fake>, Plug, Plug, String) {
         let (mut h, f, p, id) = up(tag);
-        let port = h.open_page("page", K, &def(), ORIGIN).unwrap();
+        let port = h.open_page("page", K, &def(), ORIGIN).unwrap()[0];
         let mut page = page_of(port, &id);
         settle(&mut h);
         assert_eq!(page.hear()["cmd"], "add");
@@ -1178,6 +1198,19 @@ mod tests {
         say_as(&mut p, &id, "getSettings", json!({}));
         assert!(settle(&mut h).saves.is_empty());
         assert_eq!(p.hear()["settings"], json!({"n": 1}));
+    }
+
+    #[test]
+    fn a_page_opens_only_a_few_web_addresses() {
+        let (mut h, _f, _p, mut page, id) = open("page-few");
+        let start = Instant::now();
+        let mut opened = 0;
+        for n in 1..=6u64 {
+            say_as(&mut page, &id, "openurl", json!({"url": "https://example.org"}));
+            std::thread::sleep(Duration::from_millis(60));
+            opened += h.poll(start + Duration::from_secs(2 * n)).wants.len();
+        }
+        assert_eq!(opened, 3);
     }
 
     #[test]

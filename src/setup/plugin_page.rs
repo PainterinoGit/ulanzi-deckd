@@ -12,7 +12,7 @@ pub enum Ask {
     Close,
 }
 
-pub type Answer = Result<u16, &'static str>;
+pub type Answer = Result<Vec<u16>, &'static str>;
 pub type AskFn = Box<dyn FnMut(Ask) -> Answer + Send>;
 
 /// The page being shown and the server for its files.
@@ -53,7 +53,10 @@ impl PluginPages {
             Some(s) => s,
             None => self.serve(page, key, action)?,
         };
-        let port = (self.ask)(Ask::Open { page: page.to_string(), key, action: action.to_string(), origin: shown.server.origin() })?;
+        // The plugin server first, then what the plugin itself listens on.
+        let ports = (self.ask)(Ask::Open { page: page.to_string(), key, action: action.to_string(), origin: shown.server.origin() })?;
+        let port = *ports.first().ok_or("notrunning")?;
+        shown.server.allow(&ports);
         let slot = key.to_string();
         let query = [("address", "127.0.0.1"), ("port", &port.to_string()), ("uuid", action), ("key", &slot), ("actionid", &proto::actionid(page, &slot)), ("language", "de")];
         let url = shown.server.url(&shown.file, &query).ok_or("nopage")?;
@@ -109,7 +112,7 @@ mod tests {
         std::fs::write(root.join("state.json"), r#"{"enabled":["dev.deckd.test.demo"]}"#).unwrap();
         let asked = Arc::new(Mutex::new(Vec::new()));
         let log = asked.clone();
-        let pages = PluginPages::new(root.clone(), Box::new(move |a| { log.lock().unwrap().push(a); answer }));
+        let pages = PluginPages::new(root.clone(), Box::new(move |a| { log.lock().unwrap().push(a); answer.clone() }));
         (pages, root, asked)
     }
     fn body(r: (u16, String)) -> Value {
@@ -119,7 +122,7 @@ mod tests {
 
     #[test]
     fn open_returns_the_page_address_and_keeps_it() {
-        let (mut p, _, asked) = setup("pp-open", Ok(4711));
+        let (mut p, _, asked) = setup("pp-open", Ok(vec![4711, 4712]));
         let url = body(p.open("page", "0_0", ONE))["url"].as_str().unwrap().to_string();
         let origin = match &asked.lock().unwrap()[0] {
             Ask::Open { page, key, action, origin } => {

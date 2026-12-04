@@ -64,7 +64,8 @@ export function createStore() {
     busy(true);
     try {
       let r = await api("PUT", "/api/editor/profile", { rev, doc: sent });
-      if (r.status === 409 && merge(await read())) {
+      // A plugin may save again while the first try is on its way.
+      for (let tries = 0; r.status === 409 && tries < 3 && merge(await read()); tries++) {
         sent = doc;
         r = await api("PUT", "/api/editor/profile", { rev, doc: sent });
       }

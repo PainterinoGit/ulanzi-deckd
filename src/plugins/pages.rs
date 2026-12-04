@@ -3,11 +3,31 @@ use super::inside;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 const FILE_MAX: u64 = 5 << 20;
-/// The page is foreign code: itself, its plugin on this PC and pictures over https; nothing else from outside.
-const POLICY: &str = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; img-src 'self' data: blob: https: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*; frame-ancestors http://127.0.0.1:*; form-action 'self'; base-uri 'self'";
+/// The page is foreign code: itself, its plugin on this PC (`ports`) and pictures over https; nothing else.
+fn policy(ports: &[u16]) -> String {
+    let (mut pictures, mut talk) = (String::new(), String::new());
+    for p in ports {
+        for host in ["127.0.0.1", "localhost"] {
+            pictures += &format!(" http://{host}:{p}");
+            talk += &format!(" http://{host}:{p} ws://{host}:{p}");
+        }
+    }
+    // shortcut: CSP does not govern WebRTC; block it here once WebView2 knows the `webrtc` directive.
+    format!("default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; img-src 'self' data: blob: https:{pictures}; connect-src 'self'{talk}; frame-ancestors http://127.0.0.1:*; form-action 'self'; base-uri 'self'")
+}
+
+/// The editor asks for its page every 10 s; one nobody asks for is gone (a closed browser tab).
+const KEPT: Duration = Duration::from_secs(30);
+
+struct Live {
+    ports: Vec<u16>,
+    asked: Instant,
+    kept: Duration,
+}
 
 pub struct PageServer {
     /// `<random>.localhost:<port>`: also the secret that lets the page connect to the plugin server.
@@ -17,6 +37,7 @@ pub struct PageServer {
     folder: String,
     server: Arc<tiny_http::Server>,
     stop: Arc<AtomicBool>,
+    live: Arc<Mutex<Live>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -27,14 +48,30 @@ impl PageServer {
         let host = format!("{}.localhost:{port}", crate::setup::server::new_token());
         let folder = format!("{folder}.ulanziPlugin");
         let stop = Arc::new(AtomicBool::new(false));
-        let (srv, stopped, dir_of, folder_of, host_of) = (server.clone(), stop.clone(), dir.to_path_buf(), folder.clone(), host.clone());
+        let live = Arc::new(Mutex::new(Live { ports: Vec::new(), asked: Instant::now(), kept: KEPT }));
+        let (srv, stopped, dir_of, folder_of, host_of, live_of) = (server.clone(), stop.clone(), dir.to_path_buf(), folder.clone(), host.clone(), live.clone());
         let thread = std::thread::spawn(move || {
             while !stopped.load(Ordering::SeqCst) {
                 let Ok(request) = srv.recv() else { continue };
-                answer(request, &dir_of, &folder_of, &host_of);
+                let ports = {
+                    let l = lock(&live_of);
+                    (l.asked.elapsed() <= l.kept).then(|| l.ports.clone())
+                };
+                answer(request, &dir_of, &folder_of, &host_of, ports);
             }
         });
-        Ok(PageServer { host, dir: dir.to_path_buf(), folder, server, stop, thread: Some(thread) })
+        Ok(PageServer { host, dir: dir.to_path_buf(), folder, server, stop, live, thread: Some(thread) })
+    }
+
+    #[cfg(test)]
+    pub fn expire_after(&self, kept: Duration) {
+        let mut l = lock(&self.live);
+        (l.kept, l.asked) = (kept, Instant::now());
+    }
+
+    /// The ports on this PC the page may talk to.
+    pub fn allow(&self, ports: &[u16]) {
+        lock(&self.live).ports = ports.to_vec();
     }
 
     pub fn origin(&self) -> String {
@@ -43,6 +80,7 @@ impl PageServer {
 
     /// The address of a file in the plugin folder; None if it is none.
     pub fn url(&self, relative: &str, query: &[(&str, &str)]) -> Option<String> {
+        lock(&self.live).asked = Instant::now();
         let file = inside(&self.dir, relative).filter(|f| f.is_file())?;
         let path = file.strip_prefix(&self.dir).ok()?.components().map(|c| encode(&c.as_os_str().to_string_lossy())).collect::<Vec<_>>().join("/");
         let query = query.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&");
@@ -61,19 +99,25 @@ impl Drop for PageServer {
     }
 }
 
-fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str) {
+fn lock(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
+    live.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `ports`: None once nobody asks for the page anymore.
+fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str, ports: Option<Vec<u16>>) {
     use tiny_http::{Header, Method, Response};
     let named = request.headers().iter().any(|h| h.field.equiv("Host") && h.value.as_str().eq_ignore_ascii_case(host));
-    if !named || *request.method() != Method::Get {
+    let Some(ports) = ports.filter(|_| named && *request.method() == Method::Get) else {
         let _ = request.respond(Response::empty(403));
         return;
-    }
+    };
+    let policy = policy(&ports);
     let Some((bytes, kind)) = file(request.url(), dir, folder) else {
         let _ = request.respond(Response::empty(404));
         return;
     };
     let mut response = Response::from_data(bytes);
-    for (name, value) in [("Content-Type", kind), ("Content-Security-Policy", POLICY), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
+    for (name, value) in [("Content-Type", kind), ("Content-Security-Policy", policy.as_str()), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
         response.add_header(Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("static header"));
     }
     let _ = request.respond(response);
@@ -232,6 +276,30 @@ mod tests {
         assert!(!of("default-src ").contains("http") && !of("connect-src ").contains("https"), "{policy}");
         assert!(r.contains("Referrer-Policy: no-referrer"), "the secret name stays here");
         assert!(r.contains("Cache-Control: no-store"));
+    }
+
+    #[test]
+    fn a_page_nobody_asks_for_anymore_is_not_served() {
+        let (s, _) = server("pages-old");
+        let path = "/demo.ulanziPlugin/ui/index.html";
+        s.expire_after(std::time::Duration::from_millis(200));
+        assert!(get(&s, path).starts_with("HTTP/1.1 200"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(get(&s, path).starts_with("HTTP/1.1 403"));
+        s.url("ui/index.html", &[]).unwrap();
+        assert!(get(&s, path).starts_with("HTTP/1.1 200"), "asked for again");
+    }
+
+    #[test]
+    fn the_page_reaches_only_the_ports_it_needs() {
+        let (s, _) = server("pages-ports");
+        s.allow(&[5000, 5001]);
+        let r = get(&s, "/demo.ulanziPlugin/ui/index.html");
+        let policy = r.lines().find_map(|l| l.strip_prefix("Content-Security-Policy: ")).unwrap();
+        for part in ["ws://127.0.0.1:5000", "http://127.0.0.1:5001", "http://localhost:5001"] {
+            assert!(policy.contains(part), "{part}: {policy}");
+        }
+        assert!(!policy.split("frame-ancestors").next().unwrap().contains(":*"), "{policy}");
     }
 
     #[test]

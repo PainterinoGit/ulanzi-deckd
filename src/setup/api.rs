@@ -159,7 +159,10 @@ impl Api {
                 // The saved profile says what the key is: the page is never chosen by the request.
                 return match self.editor.action_at(page, slot) {
                     Some(action) => self.plugin_pages.open(page, slot, &action),
-                    None => (404, json!({"error": "no such key"}).to_string()),
+                    None => {
+                        self.plugin_pages.close();
+                        (404, json!({"error": "no such key"}).to_string())
+                    }
                 };
             }
             ("GET", "/api/editor/online") => Ok(self.online.state()),
@@ -682,6 +685,17 @@ mod tests {
         assert_eq!([press("0_0"), press("1_0"), press("4_1"), press("zz")], [400, 400, 404, 400]);
         assert_eq!(press("2_0"), 200);
         assert_eq!(*pressed.lock().unwrap(), [("a".to_string(), "2_0".to_string())]);
+    }
+
+    #[test]
+    fn a_gone_key_takes_its_plugin_page_along() {
+        let e = Env::new("gone-page");
+        let mut api = e.api();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        api.plugin_pages = crate::setup::plugin_page::PluginPages::new(e.dir.join("plugins"), Box::new(move |a| { log.lock().unwrap().push(a); Ok(vec![]) }));
+        assert_eq!(api.handle("POST", "/api/editor/plugin/open", br#"{"page":"no","slot":"0_0"}"#).0, 404);
+        assert_eq!(*asked.lock().unwrap(), [crate::setup::plugin_page::Ask::Close]);
     }
 
     #[test]

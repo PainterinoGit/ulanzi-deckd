@@ -16,6 +16,43 @@ pub fn ulanzi_nodes() -> Vec<PathBuf> {
         .map(|d| PathBuf::from(d).join(r"Ulanzi Studio\nodejs\node.exe")).collect()
 }
 
+/// The TCP ports these processes listen on, IPv4 and IPv6.
+pub fn listening(pids: &[u32]) -> Vec<u16> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{MIB_TCP6TABLE_OWNER_PID, MIB_TCPTABLE_OWNER_PID};
+    // 2 = AF_INET, 23 = AF_INET6
+    let v4 = table(2, |t| unsafe {
+        let all = t as *const MIB_TCPTABLE_OWNER_PID;
+        std::slice::from_raw_parts((*all).table.as_ptr(), (*all).dwNumEntries as usize).iter().map(|r| (r.dwOwningPid, r.dwLocalPort)).collect()
+    });
+    let v6 = table(23, |t| unsafe {
+        let all = t as *const MIB_TCP6TABLE_OWNER_PID;
+        std::slice::from_raw_parts((*all).table.as_ptr(), (*all).dwNumEntries as usize).iter().map(|r| (r.dwOwningPid, r.dwLocalPort)).collect()
+    });
+    let mut ports: Vec<u16> = v4.into_iter().chain(v6).filter(|(pid, _)| pids.contains(pid)).map(|(_, p)| u16::from_be(p as u16)).collect();
+    ports.sort();
+    ports.dedup();
+    ports
+}
+
+/// (process, port) of every listening socket of one address family.
+fn table(family: u32, read: impl Fn(*const u32) -> Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER};
+    let mut size = 0u32;
+    let mut buffer: Vec<u32> = Vec::new();
+    // The table may grow between asking for its size and reading it.
+    for _ in 0..5 {
+        let into = if buffer.is_empty() { std::ptr::null_mut() } else { buffer.as_mut_ptr() as _ };
+        match unsafe { GetExtendedTcpTable(into, &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) } {
+            0 if !buffer.is_empty() => return read(buffer.as_ptr()),
+            // ERROR_INSUFFICIENT_BUFFER
+            122 => buffer = vec![0u32; size as usize / 4 + 64],
+            _ => break,
+        }
+        size = (buffer.len() * 4) as u32;
+    }
+    Vec::new()
+}
+
 pub struct Process {
     child: std::process::Child,
     job: windows_sys::Win32::Foundation::HANDLE,
@@ -73,6 +110,22 @@ impl Process {
 
     pub fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// The ports the plugin and its helpers listen on.
+    pub fn ports(&self) -> Vec<u16> {
+        use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject, JOBOBJECT_BASIC_PROCESS_ID_LIST};
+        // Room for far more helpers than a plugin has.
+        let mut buffer = [0usize; 258];
+        let size = std::mem::size_of_val(&buffer) as u32;
+        let asked = unsafe { QueryInformationJobObject(self.job, JobObjectBasicProcessIdList, buffer.as_mut_ptr() as _, size, std::ptr::null_mut()) };
+        let mut pids = vec![self.pid()];
+        if asked != 0 {
+            let list = buffer.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST;
+            let ids = unsafe { std::slice::from_raw_parts((*list).ProcessIdList.as_ptr(), ((*list).NumberOfProcessIdsInList as usize).min(256)) };
+            pids.extend(ids.iter().map(|id| *id as u32));
+        }
+        listening(&pids)
     }
 }
 
@@ -142,6 +195,17 @@ mod tests {
         assert_eq!(find_node("", &var, &list), Some(path));
         assert_eq!(find_node("", ".", &list), Some(ulanzi), "relative PATH entries are ignored");
         assert_eq!(find_node("", "", &[]), None);
+    }
+
+    #[test]
+    fn finds_the_ports_a_process_listens_on() {
+        let v4 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let v6 = std::net::TcpListener::bind("[::1]:0").unwrap();
+        let found = listening(&[std::process::id()]);
+        for l in [&v4, &v6] {
+            assert!(found.contains(&l.local_addr().unwrap().port()), "{found:?}");
+        }
+        assert!(listening(&[]).is_empty());
     }
 
     #[test]

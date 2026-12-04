@@ -128,6 +128,20 @@ describe("a plugin saves", () => {
     expect([s.dirty, path(s.doc)]).toEqual([false, "plugin"]);
   });
 
+  it("twice before my save does not stop it", async () => {
+    const p = profileFile();
+    const put = p.routes["PUT /api/editor/profile"] as any;
+    let n = 0;
+    p.routes["PUT /api/editor/profile"] = (c: any) => {
+      if (n++ < 2) p.byHand(plugin("p" + n));
+      return put(c);
+    };
+    const { s, rename } = await loaded(p);
+    rename("a");
+    await s.save();
+    expect([s.external, s.dirty, p.file.doc.pages.sub.name, path(p.file.doc)]).toEqual([false, false, "a", "p2"]);
+  });
+
   it("just before my save does not stop it", async () => {
     const { p, s, rename } = await loaded();
     rename("a");
