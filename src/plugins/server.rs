@@ -2,7 +2,8 @@
 //! started are let in (checked by the process behind the connection), one connection each, never a web page.
 use super::proto::{self, Msg};
 use std::collections::HashMap;
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+use windows_sys::Win32::NetworkManagement::IpHelper::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -58,7 +59,7 @@ impl Server {
                 }
                 let Ok(stream) = stream else { continue };
                 // Only processes deckd started get as far as a thread: others cannot occupy anything.
-                let Some(pid) = stream.peer_addr().ok().and_then(|peer| owner(peer.port(), port)) else { continue };
+                let Some(pid) = stream.peer_addr().ok().zip(stream.local_addr().ok()).and_then(|(peer, local)| owner(peer, local)) else { continue };
                 if !s.plugins().values().any(|slot| slot.pid == pid) {
                     continue;
                 }
@@ -126,9 +127,17 @@ fn no_web_pages(request: &Request, response: Response) -> Result<Response, Error
     Ok(response)
 }
 
+/// The one established connection from `peer` to `server`: addresses and ports must all match.
+fn pick(rows: &[MIB_TCPROW_OWNER_PID], peer: SocketAddrV4, server: SocketAddrV4) -> Option<u32> {
+    let is = |addr: u32, port: u32, want: SocketAddrV4| addr.to_ne_bytes() == want.ip().octets() && u16::from_be(port as u16) == want.port();
+    let mut hits = rows.iter().filter(|r| r.dwState == MIB_TCP_STATE_ESTAB as u32 && is(r.dwLocalAddr, r.dwLocalPort, peer) && is(r.dwRemoteAddr, r.dwRemotePort, server));
+    let first = hits.next()?;
+    hits.next().is_none().then_some(first.dwOwningPid)
+}
+
 /// The process holding the other end of a loopback connection to `server_port`.
-fn owner(peer_port: u16, server_port: u16) -> Option<u32> {
-    use windows_sys::Win32::NetworkManagement::IpHelper::*;
+fn owner(peer: SocketAddr, server: SocketAddr) -> Option<u32> {
+    let (SocketAddr::V4(peer), SocketAddr::V4(server)) = (peer, server) else { return None };
     let mut size = 0u32;
     let mut table: Vec<u32> = Vec::new();
     // The table may grow between asking for its size and reading it.
@@ -139,8 +148,7 @@ fn owner(peer_port: u16, server_port: u16) -> Option<u32> {
             0 if !table.is_empty() => {
                 let all = table.as_ptr() as *const MIB_TCPTABLE_OWNER_PID;
                 let rows = unsafe { std::slice::from_raw_parts((*all).table.as_ptr(), (*all).dwNumEntries as usize) };
-                let port = |raw: u32| u16::from_be(raw as u16);
-                return rows.iter().find(|r| port(r.dwLocalPort) == peer_port && port(r.dwRemotePort) == server_port).map(|r| r.dwOwningPid);
+                return pick(rows, peer, server);
             }
             // ERROR_INSUFFICIENT_BUFFER
             122 => table = vec![0u32; size as usize / 4 + 64],
@@ -218,6 +226,7 @@ fn exchange(ws: &mut tungstenite::WebSocket<TcpStream>, id: &str, outgoing: &Rec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv4Addr;
     use tungstenite::client::IntoClientRequest;
     use tungstenite::Message;
 
@@ -274,6 +283,22 @@ mod tests {
         assert_eq!(wait(&s, 1), [(ID.to_string(), Msg::GetGlobal)]);
         s.forget(ID);
         assert!(closed(&mut c));
+    }
+
+    #[test]
+    fn owner_needs_the_whole_connection() {
+        let me = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50000);
+        let server = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50001);
+        let row = |state: u32, local: [u8; 4], remote: [u8; 4], pid: u32| MIB_TCPROW_OWNER_PID {
+            dwState: state, dwLocalAddr: u32::from_ne_bytes(local), dwLocalPort: me.port().to_be() as u32,
+            dwRemoteAddr: u32::from_ne_bytes(remote), dwRemotePort: server.port().to_be() as u32, dwOwningPid: pid,
+        };
+        let here = [127, 0, 0, 1];
+        let good = row(5, here, here, 7);
+        let same_ports = [row(5, [127, 0, 0, 2], here, 8), row(5, here, [192, 168, 0, 1], 9), row(11, here, here, 10), good];
+        assert_eq!(pick(&same_ports, me, server), Some(7));
+        assert_eq!(pick(&same_ports[..3], me, server), None);
+        assert_eq!(pick(&[good, row(5, here, here, 11)], me, server), None, "two answers are none");
     }
 
     #[test]
