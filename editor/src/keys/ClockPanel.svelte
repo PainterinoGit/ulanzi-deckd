@@ -2,7 +2,7 @@
   // The settings of the wide display, shown when it is picked in the grid.
   import { onMount } from "svelte";
   import { api } from "../lib/api.svelte";
-  import { FOLDER, type Clock } from "../lib/doc";
+  import { clockChoices, type Clock } from "../lib/doc";
   import { t } from "../lib/i18n";
   import type { Store } from "../lib/store.svelte";
   import Picture from "./Picture.svelte";
@@ -13,7 +13,7 @@
   let fallback = $state("");
   onMount(() => void api("GET", "/api/status").then((r) => (fallback = r.data.config?.clock_folder ?? "")).catch(() => {}));
   const folder = $derived(store.doc?.clock_folder || fallback);
-  const folders = $derived([...new Set([folder, ...Object.values(store.doc?.pages ?? {}).flatMap((p) => Object.values(p.keys).filter((k) => k.action === FOLDER).map((k) => k.title))])].filter(Boolean).sort());
+  const folders = $derived([...new Set([folder, ...(store.doc ? clockChoices(store.doc) : [])])].filter(Boolean).sort());
 </script>
 
 <h2>{t("clock")}</h2>

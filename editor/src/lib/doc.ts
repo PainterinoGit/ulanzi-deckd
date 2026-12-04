@@ -156,3 +156,20 @@ export function mergeParams(saved: Doc, mine: Doc, theirs: Doc): { saved: Doc; m
   const next = taken.length ? edit(mine, (d) => taken.forEach(([page, slot, key]) => void (d.pages[page].keys[slot].param = key.param))) : mine;
   return { saved: theirs, mine: next };
 }
+
+const folderKeys = (doc: Doc) => Object.values(doc.pages).flatMap((p) => Object.values(p.keys).filter((k) => k.action === FOLDER));
+
+/** The page the clock display opens: by the title of a folder key, else by the page's name (as the service does). */
+export function clockPage(doc: Doc, name: string): string | undefined {
+  const key = folderKeys(doc).find((k) => k.title === name);
+  const id = key ? String(key.param?.ProfileUUID) : Object.keys(doc.pages).find((p) => doc.pages[p].name === name);
+  return id && doc.pages[id] ? id : undefined;
+}
+
+/** What the clock's folder can be: every folder key, and the pages no folder key opens. */
+export function clockChoices(doc: Doc): string[] {
+  const keys = folderKeys(doc);
+  const opened = new Set(keys.map((k) => String(k.param?.ProfileUUID)));
+  const lone = Object.entries(doc.pages).filter(([id]) => id !== doc.start_page && !opened.has(id)).map(([, p]) => p.name);
+  return [...keys.map((k) => k.title), ...lone];
+}

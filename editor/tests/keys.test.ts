@@ -78,6 +78,24 @@ describe("keys view", () => {
     expect(key("0_0").textContent).toContain("Back");
   });
 
+  it("opens the clock's page by double click on the display, with or without a folder key for it", async () => {
+    const p = profileFile();
+    p.file.doc.pages.dash = { name: "Dashboard", keys: { "1_0": { action: "x.y", title: "CPU", param: {}, font: {}, icons: [] } } };
+    await open(routes(p));
+    await fireEvent.dblClick($("[data-screen]"));
+    await settle();
+    expect(key("1_0").getAttribute("aria-label")).toBe("CPU");
+  });
+
+  it("takes the clock's folder from the profile", async () => {
+    const p = profileFile();
+    p.file.doc.clock_folder = "Sub";
+    await open(routes(p));
+    await fireEvent.dblClick($("[data-screen]"));
+    await settle();
+    expect(key("0_0").textContent).toContain("Back");
+  });
+
   it("asks before deleting a page and never offers it for the start page", async () => {
     const p = profileFile();
     await open(routes(p));
