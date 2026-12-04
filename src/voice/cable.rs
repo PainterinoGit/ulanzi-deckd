@@ -2,7 +2,7 @@
 
 use super::devices::{find_cable, Cable, Devices};
 use anyhow::{ensure, Context};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -65,7 +65,7 @@ pub struct Package {
 }
 
 /// SYSTEM and administrators: everything. The owner (deckd's user, not elevated): read, run and delete, but add
-/// nothing and change no permissions. The owner entry replaces the rights an owner otherwise always has.
+/// nothing and change no permissions. The owner entry ("OW") replaces the rights an owner otherwise always has.
 const SEALED: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1300e9;;;OW)";
 
 fn set_permissions(folder: &Path, sddl: &str) -> anyhow::Result<()> {
@@ -86,25 +86,41 @@ fn set_permissions(folder: &Path, sddl: &str) -> anyhow::Result<()> {
 impl Package {
     /// The installer runs as administrator and would load what lies beside it. So before it starts, nothing can be
     /// added to its folder and no file changed (as long as the returned handles live); then the folder must hold
-    /// exactly the package.
-    pub fn seal(&self) -> anyhow::Result<Vec<std::fs::File>> {
+    /// exactly the package, and `check` sees every program there.
+    // shortcut: a program of the same user that opened the folder for changing permissions before this can unlock it
+    // again; closing that needs a folder made with administrator rights, which a per-user install does not have.
+    pub fn seal(&self, check: &dyn Fn(&Path) -> anyhow::Result<()>) -> anyhow::Result<Vec<std::fs::File>> {
         set_permissions(&self.folder, SEALED)?;
         let mut held = Vec::new();
         for (name, expected) in &self.files {
-            // No writing, renaming or deleting while this is open; it also keeps the folders above in place.
-            let mut file = std::fs::OpenOptions::new().read(true).share_mode(1 /* FILE_SHARE_READ */).open(self.folder.join(name))?;
+            // No writing, renaming or deleting while this is open.
+            let mut file = std::fs::OpenOptions::new().read(true).share_mode(1 /* FILE_SHARE_READ */).open(self.folder.join(name)).context("eine Datei des Pakets ist in Benutzung")?;
             let mut found = Vec::new();
-            (&mut file).take(expected.len() as u64 + 1).read_to_end(&mut found)?;
+            (&mut file).take(expected.len() as u64 + 1).read_to_end(&mut found).context("eine Datei des Pakets ist nicht lesbar")?;
             ensure!(found == *expected, "eine Datei des Pakets wurde verändert");
             held.push(file);
         }
-        ensure!(std::fs::read_dir(&self.folder)?.count() == self.files.len(), "im Download-Ordner liegen fremde Dateien");
+        let present = std::fs::read_dir(&self.folder).context("der Download-Ordner ist nicht lesbar")?.count();
+        ensure!(present == self.files.len(), "im Download-Ordner liegen fremde Dateien");
+        for (name, _) in &self.files {
+            let path = self.folder.join(name);
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+                check(&path)?;
+            }
+        }
         Ok(held)
     }
 }
 
-/// Downloads the newest package into the fresh folder `into`; `check` sees every program.
-pub fn fetch(src: &Source, into: &Path, check: &dyn Fn(&Path) -> anyhow::Result<()>) -> anyhow::Result<Package> {
+/// What a file of the package may be called: nothing Windows reads as something else (a stream "a.dll::$DATA",
+/// a trailing dot), and only the kinds the driver package is made of.
+fn expected_name(name: &str) -> bool {
+    name.chars().all(|c| c.is_ascii_alphanumeric() || "_-. ".contains(c))
+        && name.rsplit_once('.').is_some_and(|(_, kind)| ["exe", "inf", "cat", "sys", "ico", "txt"].iter().any(|k| kind.eq_ignore_ascii_case(k)))
+}
+
+/// Downloads the newest package into the fresh folder `into`; `Package::seal` checks it before it may run.
+pub fn fetch(src: &Source, into: &Path) -> anyhow::Result<Package> {
     let https = src.page.starts_with("https:");
     // Without the page the known package still installs.
     let page = download(src.page, https, PAGE_MAX).unwrap_or_default();
@@ -113,38 +129,31 @@ pub fn fetch(src: &Source, into: &Path, check: &dyn Fn(&Path) -> anyhow::Result<
         std::fs::remove_dir_all(into).context("der Download-Ordner lässt sich nicht leeren")?;
     }
     if let Some(parent) = into.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).context("der Download-Ordner lässt sich nicht anlegen")?;
     }
     std::fs::create_dir(into).context("der Download-Ordner lässt sich nicht anlegen")?;
     let mut files = Vec::new();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(package)).context("der Download ist kein ZIP")?;
-    let (mut programs, mut unpacked) = (Vec::new(), 0u64);
+    let mut unpacked = 0u64;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
+        let mut entry = zip.by_index(i).context("das Paket ist beschädigt")?;
         let name = entry.enclosed_name().context("das Paket will außerhalb seines Ordners schreiben")?;
-        let path = into.join(&name);
         // VB-Audio's package is flat, and only one folder has to be sealed.
         ensure!(!entry.is_dir() && name.components().count() == 1, "das Paket enthält Unterordner");
-        // Windows drops trailing dots and spaces, so "x.dll." is a DLL too.
-        let lower = name.to_string_lossy().to_ascii_lowercase();
-        let lower = lower.trim_end_matches(['.', ' ']);
+        let text = name.to_str().unwrap_or_default();
         // An installer run as administrator would load a DLL lying beside it.
-        ensure!(!lower.ends_with(".dll"), "das Paket enthält eine DLL");
+        ensure!(!text.to_ascii_lowercase().trim_end_matches(['.', ' ']).ends_with(".dll"), "das Paket enthält eine DLL");
+        ensure!(expected_name(text), "das Paket enthält eine unerwartete Datei");
         let mut bytes = Vec::new();
-        (&mut entry).take(ZIP_MAX + 1).read_to_end(&mut bytes)?;
+        (&mut entry).take(ZIP_MAX + 1).read_to_end(&mut bytes).context("das Paket ist beschädigt")?;
         unpacked += bytes.len() as u64;
         ensure!(unpacked <= 4 * ZIP_MAX, "das Paket ist unerwartet groß");
-        std::fs::write(&path, &bytes)?;
+        std::fs::OpenOptions::new().write(true).create_new(true).open(into.join(&name))
+            .and_then(|mut f| f.write_all(&bytes)).context("das Paket lässt sich nicht entpacken")?;
         files.push((name.into_os_string(), bytes));
-        if lower.ends_with(".exe") {
-            programs.push(path);
-        }
-    }
-    for exe in &programs {
-        check(exe)?;
     }
     let setup = into.join(SETUP);
-    ensure!(programs.contains(&setup), "im Paket fehlt {SETUP}");
+    ensure!(files.iter().any(|(name, _)| name == SETUP), "im Paket fehlt {SETUP}");
     Ok(Package { setup, folder: into.to_path_buf(), files })
 }
 
@@ -298,13 +307,32 @@ pub fn settle(d: &dyn Devices, config: &Path, before: &Defaults) -> bool {
     true
 }
 
-/// At deckd's start: Windows was restarted before the defaults could be given back.
-pub fn repair_playback(d: &dyn Devices, config: &Path) {
-    let wanted = crate::config::load(config).voice.playback_before;
-    if wanted.is_empty() {
-        return;
+/// Windows was restarted before the defaults could be given back. True when nothing is left to do.
+pub fn repair_playback(d: &dyn Devices, config: &Path) -> bool {
+    let c = crate::config::load(config).voice;
+    if c.playback_before.is_empty() {
+        return true;
     }
-    settle(d, config, &Defaults { playback: Some(wanted), recording: None });
+    // With the voice changer on, the default microphone is its business.
+    let recording = (!c.enabled && !c.microphone.is_empty()).then_some(c.microphone);
+    settle(d, config, &Defaults { playback: Some(c.playback_before), recording })
+}
+
+/// `repair_playback`, again until the cable is there or `tries` are used up.
+pub fn repair_until(d: &dyn Devices, config: &Path, tries: u32, pause: Duration) {
+    for _ in 0..tries {
+        if repair_playback(d, config) {
+            return;
+        }
+        std::thread::sleep(pause);
+    }
+}
+
+/// At deckd's start: at once, and if the cable is not up yet, for two more minutes in the background.
+pub fn repair_at_start(deckd_toml: PathBuf) {
+    if !repair_playback(&super::devices::WinDevices, &deckd_toml) {
+        std::thread::spawn(move || repair_until(&super::devices::WinDevices, &deckd_toml, 24, Duration::from_secs(5)));
+    }
 }
 
 #[derive(Debug, Default)]
@@ -351,14 +379,14 @@ pub struct Setup<'a> {
 }
 
 fn installed(s: &Setup, d: &dyn Devices, dir: &Path, config: &Path, job: &Job) -> anyhow::Result<&'static str> {
-    let package = fetch(s.src, dir, s.check)?;
+    let package = fetch(s.src, dir)?;
     // Held until the installer ended: the checked bytes are the ones that run.
-    let held = package.seal()?;
+    let held = package.seal(s.check)?;
     let before = Defaults::of(d);
     remember(config, &before)?;
     job.set("waiting", String::new());
     let launched = (s.launch)(&package.setup);
-    drop(held);
+    drop((held, package));
     if let Err(e) = launched {
         restore(d, &before);
         let _ = change(config, |v| v.playback_before.clear());
@@ -483,7 +511,7 @@ mod tests {
     fn refuses_a_package_with_a_dll() {
         let src = site(&["VBCABLE_Setup_x64.exe", "version.DLL"]);
         let dir = temp("cable-dll").join("vbcable");
-        let e = fetch(&src, &dir, &trusted).unwrap_err().to_string();
+        let e = fetch(&src, &dir).unwrap_err().to_string();
         assert!(e.contains("DLL"), "{e}");
     }
 
@@ -491,24 +519,24 @@ mod tests {
     fn unpacks_nothing_outside_its_folder() {
         let src = site(&["../escaped.txt", "VBCABLE_Setup_x64.exe"]);
         let root = temp("cable-out");
-        assert!(fetch(&src, &root.join("vbcable"), &trusted).is_err());
+        assert!(fetch(&src, &root.join("vbcable")).is_err());
         assert!(!root.join("escaped.txt").exists());
     }
 
     fn fetched(tag: &str) -> (Package, PathBuf) {
         let dir = temp(tag).join("vbcable");
-        (fetch(&site(&PACK), &dir, &trusted).unwrap(), dir)
+        (fetch(&site(&PACK), &dir).unwrap(), dir)
     }
 
     #[test]
     fn sealed_folder_takes_nothing_new() {
         let (package, dir) = fetched("cable-seal");
-        let held = package.seal().unwrap();
+        let held = package.seal(&trusted).unwrap();
         assert!(std::fs::write(dir.join("version.dll"), b"MZ").is_err(), "no planted DLL beside the installer");
         assert!(std::fs::create_dir(dir.join("VBCABLE_Setup_x64.exe.local")).is_err());
         assert!(std::fs::write(&package.setup, b"MZ other").is_err());
         assert!(std::fs::rename(&dir, dir.with_extension("away")).is_err());
-        drop(held);
+        drop((held, package));
         std::fs::remove_dir_all(&dir).expect("deckd can still clear it away");
     }
 
@@ -516,27 +544,93 @@ mod tests {
     fn a_file_planted_before_the_seal_is_noticed() {
         let (package, dir) = fetched("cable-planted");
         std::fs::write(dir.join("version.dll"), b"MZ").unwrap();
-        assert!(package.seal().is_err());
+        assert!(package.seal(&trusted).is_err());
     }
 
     #[test]
     fn a_file_changed_before_the_seal_is_noticed() {
         let (package, _) = fetched("cable-changed");
         std::fs::write(&package.setup, b"MZ other").unwrap();
-        assert!(package.seal().is_err());
+        assert!(package.seal(&trusted).is_err());
+    }
+
+    #[test]
+    fn a_sealed_folder_cannot_be_opened_to_unseal_it() {
+        const WRITE_DAC: u32 = 0x0004_0000;
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let (package, dir) = fetched("cable-dac");
+        let _held = package.seal(&trusted).unwrap();
+        assert!(std::fs::OpenOptions::new().access_mode(WRITE_DAC).custom_flags(BACKUP_SEMANTICS).open(&dir).is_err());
+    }
+
+    #[test]
+    fn signatures_are_checked_on_the_sealed_files() {
+        let (package, dir) = fetched("cable-checked");
+        let seen = std::cell::Cell::new(0);
+        let held = package.seal(&|exe| {
+            seen.set(seen.get() + 1);
+            assert!(std::fs::remove_file(exe).is_err() && std::fs::write(dir.join("version.dll"), b"MZ").is_err());
+            Ok(())
+        });
+        assert!(held.is_ok());
+        assert_eq!(seen.get(), 1);
+    }
+
+    #[test]
+    fn stream_names_and_unknown_file_types_are_refused() {
+        for name in ["version.dll::$DATA", "version.dll:x.txt", "setup.manifest", "VBCABLE_Setup_x64.exe.local", "a<b.txt"] {
+            let src = site(&["VBCABLE_Setup_x64.exe", name]);
+            let dir = temp("cable-names").join("vbcable");
+            assert!(fetch(&src, &dir).is_err(), "{name}");
+            assert!(!dir.join("version.dll").exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_recording_default_comes_back_after_a_windows_restart() {
+        let config = temp("cable-boot-mic").join("deckd.toml");
+        let mut c = crate::config::Config::default();
+        (c.voice.playback_before, c.voice.microphone) = (SPEAKER.into(), MIC.0.into());
+        c.save(&config).unwrap();
+        let d = Fake::with(CABLE_OUT.0);
+        assert!(repair_playback(&d, &config));
+        assert_eq!(d.default.lock().unwrap().as_str(), MIC.0);
+    }
+
+    #[test]
+    fn a_cable_that_is_late_after_the_restart_is_repaired_on_a_later_try() {
+        struct Late(Fake, std::sync::atomic::AtomicUsize);
+        impl Devices for Late {
+            fn capture(&self) -> Vec<(String, String)> {
+                if self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 { Vec::new() } else { self.0.capture() }
+            }
+            fn render(&self) -> Vec<(String, String)> { self.0.render() }
+            fn default_capture(&self) -> Option<String> { self.0.default_capture() }
+            fn default_render(&self) -> Option<String> { self.0.default_render() }
+            fn set_default(&self, id: &str) -> anyhow::Result<()> { self.0.set_default(id) }
+            fn set_volume(&self, id: &str, level: f32) -> anyhow::Result<()> { self.0.set_volume(id, level) }
+        }
+        let config = temp("cable-late").join("deckd.toml");
+        let mut c = crate::config::Config::default();
+        c.voice.playback_before = SPEAKER.into();
+        c.save(&config).unwrap();
+        let d = Late(Fake::with(MIC.0), Default::default());
+        d.0.set_default(CABLE_IN.0).unwrap();
+        repair_until(&d, &config, 10, Duration::from_millis(1));
+        assert_eq!(d.0.playback.lock().unwrap().as_str(), SPEAKER);
     }
 
     #[test]
     fn a_package_with_folders_is_refused() {
         let src = site(&["VBCABLE_Setup_x64.exe", "more/file.inf"]);
-        assert!(fetch(&src, &temp("cable-folder").join("vbcable"), &trusted).is_err());
+        assert!(fetch(&src, &temp("cable-folder").join("vbcable")).is_err());
     }
 
     #[test]
     fn unsigned_installer_is_refused() {
         let src = site(&PACK);
         let dir = temp("cable-unsigned").join("vbcable");
-        assert!(fetch(&src, &dir, &|exe| check_signature(exe, src.signer_serial)).is_err());
+        assert!(fetch(&src, &dir).unwrap().seal(&|exe| check_signature(exe, src.signer_serial)).is_err());
     }
 
     #[test]
@@ -594,7 +688,7 @@ mod tests {
         let mut c = crate::config::Config::default();
         c.voice.playback_before = SPEAKER.into();
         c.save(&config).unwrap();
-        repair_playback(&d, &config);
+        assert!(repair_playback(&d, &config));
         assert_eq!(d.playback.lock().unwrap().as_str(), SPEAKER);
         assert_eq!(crate::config::load(&config).voice.playback_before, "");
     }

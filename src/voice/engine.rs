@@ -179,6 +179,8 @@ pub trait Running {
 
 const TICK: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_secs(2);
+/// A reopened path counts as working after this many healthy looks, longer than a silent stream takes to be noticed.
+const PROVEN: u32 = 20;
 
 struct Supervisor {
     cfg: VoiceCfg,
@@ -189,12 +191,14 @@ struct Supervisor {
     /// The cable was made the default once; later reopenings leave a device the user picked.
     taken: bool,
     told: bool,
+    /// Healthy looks since the last opening.
+    good: u32,
 }
 
 impl Supervisor {
     fn new(cfg: VoiceCfg, devices: Box<dyn Devices>, audio: Box<dyn Audio>, shared: Arc<Shared>) -> Self {
         locked(&shared.state).enabled = true;
-        Supervisor { cfg, devices, audio, shared, running: None, taken: false, told: false }
+        Supervisor { cfg, devices, audio, shared, running: None, taken: false, told: false, good: 0 }
     }
 
     /// One look at the audio path; true when it is time to wait longer before the next.
@@ -208,11 +212,15 @@ impl Supervisor {
         if let Some(running) = &mut self.running {
             if running.healthy() {
                 running.monitor(self.shared.monitor.load(Ordering::SeqCst));
+                self.good = self.good.saturating_add(1);
+                if self.good == PROVEN && std::mem::take(&mut self.told) {
+                    tracing::info!("voice changer: running again");
+                }
                 return false;
             }
             self.running = None;
             self.lost("audio device lost");
-            return false;
+            return true;
         }
         match self.audio.open(&self.shared) {
             Ok((running, cable)) => {
@@ -222,9 +230,10 @@ impl Supervisor {
                 if !std::mem::replace(&mut self.taken, true) {
                     take_default(self.devices.as_ref(), &self.cfg);
                 }
-                if std::mem::take(&mut self.told) {
-                    tracing::info!("voice changer: running again");
-                } else {
+                self.good = 0;
+                // After a loss "running again" waits until the path has proven itself: a device that opens and
+                // stays silent would otherwise fill the log.
+                if !self.told {
                     tracing::info!("voice changer: running");
                 }
                 false
@@ -409,7 +418,7 @@ impl Audio for WinAudio {
         let mic = device(&self.microphone).context("microphone not found")?;
         let out = device(&cable.input).context("VB-CABLE not found")?;
         let broken = Arc::new(AtomicBool::new(false));
-        let heard = Arc::new(AtomicUsize::new(0));
+        let (heard, played) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
 
         let found = mic.default_input_config()?;
         let (config, channels, in_rate) = (found.config(), found.channels() as usize, found.sample_rate());
@@ -424,7 +433,7 @@ impl Audio for WinAudio {
         let found = out.default_output_config()?;
         let (config, channels, rate) = (found.config(), found.channels() as usize, found.sample_rate());
         let own = Arc::new(Ring::new(rate as usize));
-        let (shared, own_ring) = (shared.clone(), own.clone());
+        let (shared, own_ring, sent) = (shared.clone(), own.clone(), played.clone());
         let mut matcher = Matcher::new(in_rate, rate);
         let (mut chain, mut current, mut mono) = (Chain::new(rate), None, Vec::new());
         let output = by_format!(play, found.sample_format(), &out, config, broken.clone(), move |frames: &mut [f32]| {
@@ -443,20 +452,43 @@ impl Audio for WinAudio {
                 own_ring.push(&mono);
             }
             fan_out(&mono, channels, frames);
+            sent.fetch_add(1, Ordering::Relaxed);
         })?;
         input.play()?;
         output.play()?;
-        let running = WinRunning { _streams: (input, output), broken, heard, seen: (0, Instant::now()), own, rate, cable: cable.input.clone(), monitor: None, monitor_failed: false };
+        let running = WinRunning { _streams: (input, output), broken, pulses: [Pulse::new(heard, Instant::now()), Pulse::new(played, Instant::now())], own, rate, cable: cable.input.clone(), monitor: None, monitor_failed: false };
         Ok((Box::new(running), cable.input))
     }
+}
+
+/// A stream's block counter, and when it last moved.
+struct Pulse {
+    count: Arc<AtomicUsize>,
+    seen: (usize, Instant),
+}
+
+impl Pulse {
+    fn new(count: Arc<AtomicUsize>, now: Instant) -> Self {
+        Pulse { count, seen: (0, now) }
+    }
+}
+
+/// Every stream called within the last three seconds.
+fn alive(pulses: &mut [Pulse], now: Instant) -> bool {
+    pulses.iter_mut().fold(true, |all, p| {
+        let n = p.count.load(Ordering::Relaxed);
+        if n != p.seen.0 {
+            p.seen = (n, now);
+        }
+        all && now.saturating_duration_since(p.seen.1) < Duration::from_secs(3)
+    })
 }
 
 struct WinRunning {
     _streams: (cpal::Stream, cpal::Stream),
     broken: Arc<AtomicBool>,
-    /// Blocks the microphone delivered, and when that number last moved.
-    heard: Arc<AtomicUsize>,
-    seen: (usize, Instant),
+    /// Blocks the microphone delivered and the cable took.
+    pulses: [Pulse; 2],
     own: Arc<Ring>,
     rate: u32,
     cable: String,
@@ -467,12 +499,9 @@ struct WinRunning {
 
 impl Running for WinRunning {
     fn healthy(&mut self) -> bool {
-        let heard = self.heard.load(Ordering::Relaxed);
-        if heard != self.seen.0 {
-            self.seen = (heard, Instant::now());
-        }
         // After sleep a stream may be silent without saying so.
-        !self.broken.load(Ordering::SeqCst) && self.seen.1.elapsed() < Duration::from_secs(3)
+        let moving = alive(&mut self.pulses, Instant::now());
+        moving && !self.broken.load(Ordering::SeqCst)
     }
 
     fn monitor(&mut self, on: bool) {
@@ -614,6 +643,40 @@ mod tests {
 
     fn cfg() -> VoiceCfg {
         VoiceCfg { enabled: true, microphone: MIC.0.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_device_that_opens_and_goes_silent_is_not_reported_again_and_again() {
+        let audio = FakeAudio::default();
+        let mut s = Supervisor::new(cfg(), Box::new(Fake::with(MIC.0)), Box::new(audio.clone()), Arc::new(Shared::default()));
+        s.tick();
+        for _ in 0..3 {
+            audio.healthy.store(false, SeqCst);
+            assert!(s.tick(), "wait longer before the next try");
+            s.tick();
+            assert!(s.told, "opening alone is no recovery");
+        }
+        for _ in 0..PROVEN {
+            s.tick();
+        }
+        assert!(!s.told, "it works again");
+    }
+
+    #[test]
+    fn a_silent_side_makes_the_path_unhealthy() {
+        let start = Instant::now();
+        let (microphone, cable) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let mut pulses = [Pulse::new(microphone.clone(), start), Pulse::new(cable.clone(), start)];
+        for second in 1..=3 {
+            microphone.fetch_add(1, SeqCst);
+            cable.fetch_add(1, SeqCst);
+            assert!(alive(&mut pulses, start + Duration::from_secs(second)));
+        }
+        // The cable stops calling, the microphone goes on.
+        for second in 4..=7 {
+            microphone.fetch_add(1, SeqCst);
+            assert_eq!(alive(&mut pulses, start + Duration::from_secs(second)), second < 6, "{second}");
+        }
     }
 
     #[test]
