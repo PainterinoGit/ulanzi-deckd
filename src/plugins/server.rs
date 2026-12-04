@@ -1,5 +1,5 @@
 //! The loopback WebSocket server plugins connect to. The SDK has no authentication: only plugins deckd
-//! started are let in, one connection each, and never a web page.
+//! started are let in (checked by the process behind the connection), one connection each, never a web page.
 use super::proto::{self, Msg};
 use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
@@ -15,8 +15,12 @@ const HELLO: Duration = Duration::from_secs(5);
 /// How often a connection looks for something to send.
 const TURN: Duration = Duration::from_millis(50);
 
-/// An allowed plugin and, once connected, the way to it. Dropping the sender ends that connection.
-type Plugins = HashMap<String, Option<(usize, Sender<String>)>>;
+/// An expected plugin: its process and, once connected, the way to it. Dropping the sender ends that connection.
+struct Slot {
+    pid: u32,
+    link: Option<(usize, Sender<String>)>,
+}
+type Plugins = HashMap<String, Slot>;
 
 #[derive(Default)]
 struct Shared {
@@ -41,11 +45,10 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(allowed: &[String]) -> std::io::Result<Server> {
+    pub fn start() -> std::io::Result<Server> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let shared = Arc::new(Shared::default());
-        shared.plugins().extend(allowed.iter().map(|id| (id.clone(), None)));
         let (tx, rx) = std::sync::mpsc::sync_channel(1000);
         let s = shared.clone();
         let accept = std::thread::spawn(move || {
@@ -54,13 +57,18 @@ impl Server {
                     return;
                 }
                 let Ok(stream) = stream else { continue };
+                // Only processes deckd started get as far as a thread: others cannot occupy anything.
+                let Some(pid) = stream.peer_addr().ok().and_then(|peer| owner(peer.port(), port)) else { continue };
+                if !s.plugins().values().any(|slot| slot.pid == pid) {
+                    continue;
+                }
                 if s.open.fetch_add(1, Ordering::SeqCst) >= CONNECTIONS {
                     s.open.fetch_sub(1, Ordering::SeqCst);
                     continue;
                 }
                 let (s, tx) = (s.clone(), tx.clone());
                 std::thread::spawn(move || {
-                    connection(stream, &s, &tx);
+                    connection(stream, pid, &s, &tx);
                     s.open.fetch_sub(1, Ordering::SeqCst);
                 });
             }
@@ -72,9 +80,9 @@ impl Server {
         self.port
     }
 
-    /// Lets this plugin connect (again).
-    pub fn allow(&self, id: &str) {
-        self.shared.plugins().insert(id.to_string(), None);
+    /// Lets the plugin process `pid` connect as `id`.
+    pub fn allow(&self, id: &str, pid: u32) {
+        self.shared.plugins().insert(id.to_string(), Slot { pid, link: None });
     }
 
     pub fn forget(&self, id: &str) {
@@ -82,7 +90,7 @@ impl Server {
     }
 
     pub fn send(&self, id: &str, message: String) {
-        if let Some(Some((_, to))) = self.shared.plugins().get(id) {
+        if let Some(Slot { link: Some((_, to)), .. }) = self.shared.plugins().get(id) {
             let _ = to.send(message);
         }
     }
@@ -118,7 +126,32 @@ fn no_web_pages(request: &Request, response: Response) -> Result<Response, Error
     Ok(response)
 }
 
-fn connection(stream: TcpStream, shared: &Shared, incoming: &SyncSender<(String, Msg)>) {
+/// The process holding the other end of a loopback connection to `server_port`.
+fn owner(peer_port: u16, server_port: u16) -> Option<u32> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::*;
+    let mut size = 0u32;
+    let mut table: Vec<u32> = Vec::new();
+    // The table may grow between asking for its size and reading it.
+    for _ in 0..5 {
+        let into = if table.is_empty() { std::ptr::null_mut() } else { table.as_mut_ptr() as _ };
+        // 2 = AF_INET
+        match unsafe { GetExtendedTcpTable(into, &mut size, 0, 2, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) } {
+            0 if !table.is_empty() => {
+                let all = table.as_ptr() as *const MIB_TCPTABLE_OWNER_PID;
+                let rows = unsafe { std::slice::from_raw_parts((*all).table.as_ptr(), (*all).dwNumEntries as usize) };
+                let port = |raw: u32| u16::from_be(raw as u16);
+                return rows.iter().find(|r| port(r.dwLocalPort) == peer_port && port(r.dwRemotePort) == server_port).map(|r| r.dwOwningPid);
+            }
+            // ERROR_INSUFFICIENT_BUFFER
+            122 => table = vec![0u32; size as usize / 4 + 64],
+            _ => return None,
+        }
+        size = (table.len() * 4) as u32;
+    }
+    None
+}
+
+fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSender<(String, Msg)>) {
     let _ = stream.set_read_timeout(Some(HELLO));
     let _ = stream.set_write_timeout(Some(HELLO));
     let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MESSAGE_MAX)).max_frame_size(Some(MESSAGE_MAX));
@@ -140,16 +173,16 @@ fn connection(stream: TcpStream, shared: &Shared, incoming: &SyncSender<(String,
     let (to, outgoing) = std::sync::mpsc::channel();
     let serial = shared.serial.fetch_add(1, Ordering::SeqCst);
     match shared.plugins().get_mut(&id) {
-        Some(free @ None) => *free = Some((serial, to)),
+        Some(slot) if slot.pid == pid && slot.link.is_none() => slot.link = Some((serial, to)),
         _ => return,
     }
     if incoming.send((id.clone(), Msg::Connected { uuid: id.clone() })).is_ok() {
         let _ = ws.get_mut().set_read_timeout(Some(TURN));
         exchange(&mut ws, &id, &outgoing, incoming);
     }
-    if let Some(entry) = shared.plugins().get_mut(&id) {
-        if entry.as_ref().is_some_and(|(s, _)| *s == serial) {
-            *entry = None;
+    if let Some(slot) = shared.plugins().get_mut(&id) {
+        if slot.link.as_ref().is_some_and(|(s, _)| *s == serial) {
+            slot.link = None;
         }
     }
 }
@@ -191,6 +224,13 @@ mod tests {
     type Client = tungstenite::WebSocket<TcpStream>;
     const ID: &str = "a.b.c.d";
 
+    /// A server expecting `ID` from this test process.
+    fn server() -> Server {
+        let s = Server::start().unwrap();
+        s.allow(ID, std::process::id());
+        s
+    }
+
     fn connect(port: u16, origin: Option<&str>) -> Option<Client> {
         let tcp = TcpStream::connect(("127.0.0.1", port)).ok()?;
         tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -225,7 +265,7 @@ mod tests {
 
     #[test]
     fn accepts_allowed_plugin_and_exchanges() {
-        let s = Server::start(&[ID.into()]).unwrap();
+        let s = server();
         let mut c = hello(s.port(), ID);
         assert_eq!(wait(&s, 1), [(ID.to_string(), Msg::Connected { uuid: ID.into() })]);
         s.send(ID, "to plugin".into());
@@ -237,15 +277,27 @@ mod tests {
     }
 
     #[test]
+    fn refuses_other_processes() {
+        let s = Server::start().unwrap();
+        assert!(connect(s.port(), None).is_none(), "nothing expected yet");
+        // 4 is the Windows System process: never this one.
+        s.allow(ID, 4);
+        assert!(connect(s.port(), None).is_none());
+        s.allow("e.f.g.h", std::process::id());
+        assert!(closed(&mut hello(s.port(), ID)), "a plugin cannot take another plugin's place");
+        assert!(s.poll().is_empty());
+    }
+
+    #[test]
     fn refuses_unknown_uuid() {
-        let s = Server::start(&[ID.into()]).unwrap();
+        let s = server();
         assert!(closed(&mut hello(s.port(), "x.y.z.w")));
         assert!(s.poll().is_empty());
     }
 
     #[test]
     fn refuses_second_connection() {
-        let s = Server::start(&[ID.into()]).unwrap();
+        let s = server();
         let first = hello(s.port(), ID);
         wait(&s, 1);
         assert!(closed(&mut hello(s.port(), ID)));
@@ -257,14 +309,14 @@ mod tests {
 
     #[test]
     fn refuses_origin_header() {
-        let s = Server::start(&[ID.into()]).unwrap();
+        let s = server();
         assert!(connect(s.port(), Some("http://evil.example")).is_none());
         assert!(connect(s.port(), None).is_some());
     }
 
     #[test]
     fn drops_oversized_message() {
-        let s = Server::start(&[ID.into()]).unwrap();
+        let s = server();
         let mut c = hello(s.port(), ID);
         wait(&s, 1);
         let _ = c.send(Message::text(" ".repeat((2 << 20) + 1)));
@@ -273,7 +325,7 @@ mod tests {
 
     #[test]
     fn silent_client_does_not_block_others() {
-        let s = Server::start(&[ID.into()]).unwrap();
+        let s = server();
         let _silent = TcpStream::connect(("127.0.0.1", s.port())).unwrap();
         let _c = hello(s.port(), ID);
         assert_eq!(wait(&s, 1).len(), 1);
@@ -281,7 +333,7 @@ mod tests {
 
     #[test]
     fn drop_frees_the_port() {
-        let s = Server::start(&[ID.into()]).unwrap();
+        let s = server();
         let port = s.port();
         let mut c = hello(port, ID);
         wait(&s, 1);
