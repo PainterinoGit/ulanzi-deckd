@@ -1,5 +1,5 @@
 //! Runs the plugins the profile uses and keeps their pictures. Without one: no server, no process, no fonts.
-use super::icon::Renderer;
+use super::icon::{Job, Painter};
 use super::proto::{self, Ctx, Entry, Msg};
 use super::server::Server;
 use super::{native, process, store, Plugin};
@@ -10,9 +10,13 @@ use crate::render::key_view;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const NOTICE_MAX: usize = 200;
+/// How long after a key press its plugin may open a page or send hotkeys.
+const AFTER_PRESS: Duration = Duration::from_secs(3);
+const HOTKEYS: u8 = 8;
+const NOTICE_PAUSE: Duration = Duration::from_secs(10);
 
 /// A running plugin process.
 pub trait Child {
@@ -32,7 +36,8 @@ pub enum Want {
 
 #[derive(Default)]
 pub struct Poll {
-    pub views: Vec<(KeyId, KeyView)>,
+    /// Key, the action the picture is for, picture.
+    pub views: Vec<(KeyId, String, KeyView)>,
     pub wants: Vec<Want>,
 }
 
@@ -42,6 +47,22 @@ struct Running {
     connected: bool,
     restart: process::Restart,
     again: Option<Instant>,
+    asks: Asks,
+}
+
+/// What a plugin may still ask of the PC.
+#[derive(Default)]
+struct Asks {
+    pressed: Option<Instant>,
+    url: bool,
+    hotkeys: u8,
+    noticed: Option<Instant>,
+}
+
+impl Asks {
+    fn fresh(&self, now: Instant) -> bool {
+        self.pressed.is_some_and(|at| now.saturating_duration_since(at) <= AFTER_PRESS)
+    }
 }
 
 /// A key on screen that belongs to a running plugin.
@@ -61,7 +82,7 @@ pub struct Host {
     actions: Option<Vec<String>>,
     running: BTreeMap<String, Running>,
     server: Option<Server>,
-    renderer: Option<Renderer>,
+    painter: Option<Painter>,
     shown: Vec<Shown>,
     /// Last picture per key place on screen.
     views: HashMap<String, KeyView>,
@@ -93,7 +114,7 @@ impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
             spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
-            running: BTreeMap::new(), server: None, renderer: None, shown: Vec::new(), views: HashMap::new(),
+            running: BTreeMap::new(), server: None, painter: None, shown: Vec::new(), views: HashMap::new(),
             settings: HashMap::new(), global: HashMap::new(), pressed: HashMap::new(),
         }
     }
@@ -146,15 +167,18 @@ impl Host {
                         return;
                     }
                 }
-                self.renderer = Some(Renderer::new());
+                match Painter::start() {
+                    Ok(p) => self.painter = Some(p),
+                    Err(e) => tracing::warn!("plugin pictures cannot be drawn: {e}"),
+                }
             }
             let id = plugin.id.clone();
-            self.running.insert(id.clone(), Running { plugin, child: None, connected: false, restart: Default::default(), again: None });
+            self.running.insert(id.clone(), Running { plugin, child: None, connected: false, restart: Default::default(), again: None, asks: Default::default() });
             self.start(&id, now);
         }
         if self.running.is_empty() {
             self.server = None;
-            self.renderer = None;
+            self.painter = None;
         }
         self.arrange(visible);
     }
@@ -210,6 +234,9 @@ impl Host {
             let (plugin, ctx, param) = (s.plugin.clone(), s.ctx.clone(), self.param(s));
             self.send(&plugin, proto::event("keydown", &ctx, &param));
             self.send(&plugin, proto::event("run", &ctx, &param));
+            if let Some(r) = self.running.get_mut(&plugin) {
+                r.asks = Asks { pressed: Some(Instant::now()), url: true, hotkeys: HOTKEYS, noticed: r.asks.noticed };
+            }
             self.pressed.insert(key, (plugin, ctx, param));
             return true;
         }
@@ -258,12 +285,26 @@ impl Host {
                 }
                 Msg::OpenUrl { url } => {
                     let lower = url.to_ascii_lowercase();
-                    if lower.starts_with("https://") || lower.starts_with("http://") {
+                    let web = lower.starts_with("https://") || lower.starts_with("http://");
+                    let Some(r) = self.running.get_mut(&plugin) else { continue };
+                    if web && r.asks.fresh(now) && std::mem::take(&mut r.asks.url) {
                         out.wants.push(Want::Url(url));
                     }
                 }
-                Msg::Hotkey { keys } => out.wants.push(Want::Hotkey(keys)),
-                Msg::Toast { text } => out.wants.push(Want::Notice(text.chars().take(NOTICE_MAX).collect())),
+                Msg::Hotkey { keys } => {
+                    let Some(r) = self.running.get_mut(&plugin) else { continue };
+                    if r.asks.fresh(now) && r.asks.hotkeys > 0 {
+                        r.asks.hotkeys -= 1;
+                        out.wants.push(Want::Hotkey(keys));
+                    }
+                }
+                Msg::Toast { text } => {
+                    let Some(r) = self.running.get_mut(&plugin) else { continue };
+                    if r.asks.noticed.is_none_or(|at| now.saturating_duration_since(at) >= NOTICE_PAUSE) {
+                        r.asks.noticed = Some(now);
+                        out.wants.push(Want::Notice(text.chars().take(NOTICE_MAX).collect()));
+                    }
+                }
                 Msg::Log { text } => tracing::debug!("plugin {plugin}: {}", text.chars().take(NOTICE_MAX).collect::<String>()),
                 // The D200 has nothing to show for it.
                 Msg::Alert { .. } => {}
@@ -271,20 +312,24 @@ impl Host {
         }
         for (actionid, (plugin, entry)) in newest {
             // Only the plugin that has this key may draw it; anything else is out of date.
-            let Some(s) = self.shown.iter().find(|s| s.plugin == plugin && s.ctx.actionid == actionid) else { continue };
-            let Some(r) = self.running.get(&plugin) else { continue };
-            let picture = self.renderer.as_ref().and_then(|x| x.picture(&entry.picture, &r.plugin, &s.ctx.action));
-            let mut view = self.views.get(&actionid).cloned().unwrap_or_else(|| key_view(&s.def, 0));
+            let wanted = self.shown.iter().any(|s| s.plugin == plugin && s.ctx.actionid == actionid && s.ctx.action == entry.ctx.action);
+            let (true, Some(r), Some(painter)) = (wanted, self.running.get(&plugin), &self.painter) else { continue };
+            painter.draw(Job { actionid, plugin: r.plugin.clone(), action: entry.ctx.action, picture: entry.picture, text: entry.text });
+        }
+        for (job, picture) in self.painter.as_ref().map(Painter::done).unwrap_or_default() {
+            // The key may have changed while the picture was drawn.
+            let Some(s) = self.shown.iter().find(|s| s.plugin == job.plugin.id && s.ctx.actionid == job.actionid && s.ctx.action == job.action) else { continue };
+            let mut view = self.views.get(&job.actionid).cloned().unwrap_or_else(|| key_view(&s.def, 0));
             if picture.is_some() {
                 view.icon = picture;
             }
-            view.text = entry.text.unwrap_or_else(|| s.def.title.clone());
-            if self.views.get(&actionid) != Some(&view) {
-                self.views.insert(actionid, view.clone());
-                out.views.push((s.key, view));
+            view.text = job.text.unwrap_or_else(|| s.def.title.clone());
+            if self.views.get(&job.actionid) != Some(&view) {
+                self.views.insert(job.actionid, view.clone());
+                out.views.push((s.key, s.ctx.action.clone(), view));
             }
         }
-        out.views.sort_by_key(|(k, _)| *k);
+        out.views.sort_by_key(|(k, _, _)| *k);
         out
     }
 
@@ -320,7 +365,6 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::net::TcpStream;
     use std::rc::Rc;
-    use std::time::Duration;
     use tungstenite::Message;
 
     const ID: &str = "dev.deckd.test.demo";
@@ -412,6 +456,44 @@ mod tests {
         }
         all
     }
+    /// Polls until a picture is there (the first one waits for the fonts).
+    fn drawn(h: &mut Host) -> Poll {
+        let since = Instant::now();
+        let mut all = Poll::default();
+        while all.views.is_empty() && since.elapsed() < Duration::from_secs(20) {
+            all = settle(h);
+        }
+        all
+    }
+
+    /// A small SVG that takes seconds to draw.
+    fn slow_svg() -> String {
+        use base64::Engine;
+        let mut svg = String::from(r##"<svg xmlns="http://www.w3.org/2000/svg" width="196" height="196"><defs><filter id="f"><feGaussianBlur stdDeviation="40"/></filter><rect id="u0" width="196" height="196" filter="url(#f)"/>"##);
+        for n in 1..=5 {
+            svg.push_str(&format!(r##"<g id="u{n}">{}</g>"##, format!(r##"<use href="#u{}"/>"##, n - 1).repeat(4)));
+        }
+        svg.push_str(r##"</defs><use href="#u5"/></svg>"##);
+        base64::engine::general_purpose::STANDARD.encode(svg)
+    }
+
+    #[test]
+    fn slow_picture_does_not_stop_the_deck_loop() {
+        let (mut h, _f, mut p, id) = up("host-slow");
+        p.state(&id, 1, ("data", json!(slow_svg())), "");
+        std::thread::sleep(Duration::from_millis(200));
+        let since = Instant::now();
+        h.poll(Instant::now());
+        assert!(since.elapsed() < Duration::from_millis(500), "{:?}", since.elapsed());
+    }
+
+    #[test]
+    fn a_picture_for_another_action_is_ignored() {
+        let (mut h, _f, mut p, id) = up("host-action");
+        p.say(json!({"cmd": "state", "uuid": ID, "param": {"statelist": [{"uuid": "dev.deckd.test.demo.old", "key": "0_0", "actionid": id, "type": 0, "state": 1}]}}));
+        assert!(settle(&mut h).views.is_empty());
+    }
+
     /// Shown, connected, and its `add` read.
     fn up(tag: &str) -> (Host, Rc<Fake>, Plug, String) {
         let (mut h, f) = host(tag);
@@ -454,7 +536,7 @@ mod tests {
         h.show(&actions, &keys, since);
         let mut drawn = std::collections::BTreeMap::new();
         while drawn.len() < 3 && since.elapsed() < Duration::from_secs(10) {
-            drawn.extend(h.poll(Instant::now()).views);
+            drawn.extend(h.poll(Instant::now()).views.into_iter().map(|(k, _, v)| (k, v)));
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(drawn.len(), 3, "every key got a picture");
@@ -519,11 +601,11 @@ mod tests {
     #[test]
     fn state_becomes_view_newest_wins() {
         let (mut h, _f, mut p, id) = up("host-state");
-        p.state(&id, 1, ("data", json!("iVBORw0KGgox")), "old");
+        p.state(&id, 0, ("state", json!(1)), "old");
         p.state(&id, 0, ("state", json!(1)), "new");
-        let out = settle(&mut h);
-        let (key, view) = out.views.last().unwrap().clone();
-        assert_eq!(key, K);
+        let out = drawn(&mut h);
+        let (key, action, view) = out.views.last().unwrap().clone();
+        assert_eq!((key, action.as_str()), (K, ONE));
         assert_eq!((view.text.as_str(), view.icon.unwrap().0.as_str()), ("new", "png"));
         p.state(&id, 0, ("state", json!(1)), "new");
         assert!(settle(&mut h).views.is_empty(), "nothing changed");
@@ -553,13 +635,27 @@ mod tests {
     }
 
     #[test]
-    fn asks_of_the_pc_are_filtered() {
+    fn asks_of_the_pc_need_a_press_and_are_limited() {
         let (mut h, _f, mut p, _) = up("host-wants");
-        p.say(json!({"cmd": "openurl", "url": "file:///c:/x.exe"}));
-        p.say(json!({"cmd": "openurl", "url": "HTTPS://example.org"}));
-        p.say(json!({"cmd": "hotkey", "keylist": "k"}));
-        p.say(json!({"cmd": "toast", "msg": "x".repeat(500)}));
-        assert_eq!(settle(&mut h).wants, [Want::Url("HTTPS://example.org".into()), Want::Hotkey("k".into()), Want::Notice("x".repeat(200))]);
+        let ask = |p: &mut Plug| {
+            p.say(json!({"cmd": "openurl", "url": "file:///c:/x.exe"}));
+            p.say(json!({"cmd": "openurl", "url": "HTTPS://example.org"}));
+            p.say(json!({"cmd": "openurl", "url": "https://example.org/2"}));
+            for _ in 0..20 {
+                p.say(json!({"cmd": "hotkey", "keylist": "k"}));
+            }
+        };
+        ask(&mut p);
+        assert!(settle(&mut h).wants.is_empty(), "nobody pressed anything");
+        h.press(K, true);
+        ask(&mut p);
+        let wants = settle(&mut h).wants;
+        assert_eq!(wants[0], Want::Url("HTTPS://example.org".into()), "web addresses only, one per press");
+        assert_eq!(wants.len(), 1 + 8);
+        for _ in 0..5 {
+            p.say(json!({"cmd": "toast", "msg": "x".repeat(500)}));
+        }
+        assert_eq!(settle(&mut h).wants, [Want::Notice("x".repeat(200))], "one notice at a time");
     }
 
     #[test]

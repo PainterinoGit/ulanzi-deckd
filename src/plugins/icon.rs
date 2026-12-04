@@ -1,10 +1,16 @@
 //! Pictures plugins send. The D200 draws only rects and paths from SVG, so SVG becomes PNG here.
 use super::{proto::Picture, Plugin};
 use resvg::{tiny_skia, usvg};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Condvar, Mutex};
 
 const MAX: usize = 1 << 20;
 /// A key on the D200.
 const SIZE: u32 = 196;
+/// usvg's own limit assumes a far larger stack than a hostile picture may use.
+const DEPTH: u32 = 64;
+/// Largest side of a pixel picture, embedded or sent: bigger ones are not unpacked.
+const SIDE: usize = 2048;
 
 pub struct Renderer {
     options: usvg::Options<'static>,
@@ -13,7 +19,10 @@ pub struct Renderer {
 impl Renderer {
     /// Reads the system fonts: only make one while a plugin runs.
     pub fn new() -> Renderer {
-        let mut options = usvg::Options::default();
+        let mut options = usvg::Options { max_depth: DEPTH, ..Default::default() };
+        // Embedded pictures: PNG and JPEG of sane size only (an SVG inside would start the limits anew).
+        let pixels = usvg::ImageHrefResolver::default_data_resolver();
+        options.image_href_resolver.resolve_data = Box::new(move |mime, data, o| small_raster(&data).then(|| pixels(mime, data, o)).flatten());
         // A plugin picture must not pull in other files.
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         options.fontdb_mut().load_system_fonts();
@@ -28,16 +37,26 @@ impl Renderer {
             Picture::Path(path) => file(&super::inside(&plugin.dir, path.trim_start_matches('/'))?)?,
             Picture::Data(data) => decode(data)?,
         };
-        if bytes.starts_with(b"\x89PNG") {
-            Some(("png".into(), bytes))
+        let mime = if bytes.starts_with(b"\x89PNG") {
+            "image/png"
         } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-            Some(("jpg".into(), bytes))
+            "image/jpeg"
         } else {
-            self.svg(&bytes).map(|png| ("png".into(), png))
+            return self.svg(&bytes).and_then(|c| c.encode_png().ok()).map(|png| ("png".into(), png));
+        };
+        // Pixel pictures are drawn anew too: the deck gets a checked picture of its own size.
+        if !small_raster(&bytes) {
+            return None;
         }
+        use base64::Engine;
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let wrapped = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}"><image href="data:{mime};base64,{data}" width="{SIZE}" height="{SIZE}" preserveAspectRatio="none"/></svg>"#);
+        let canvas = self.svg(wrapped.as_bytes())?;
+        // Nothing drawn: the data was not a picture after all.
+        canvas.pixels().iter().any(|p| p.alpha() > 0).then(|| canvas.encode_png().ok()).flatten().map(|png| ("png".into(), png))
     }
 
-    fn svg(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+    fn svg(&self, bytes: &[u8]) -> Option<tiny_skia::Pixmap> {
         // from_data would unpack a compressed file of any size.
         let text = std::str::from_utf8(bytes).ok()?;
         let tree = usvg::Tree::from_str(text, &self.options).ok()?;
@@ -45,7 +64,81 @@ impl Renderer {
         let size = tree.size();
         let fit = tiny_skia::Transform::from_scale(SIZE as f32 / size.width(), SIZE as f32 / size.height());
         resvg::render(&tree, fit, &mut canvas.as_mut());
-        canvas.encode_png().ok()
+        Some(canvas)
+    }
+}
+
+fn small_raster(bytes: &[u8]) -> bool {
+    (bytes.starts_with(b"\x89PNG") || bytes.starts_with(&[0xff, 0xd8, 0xff]))
+        && imagesize::blob_size(bytes).is_ok_and(|s| s.width <= SIDE && s.height <= SIDE)
+}
+
+/// One picture to draw, with what the host needs to place it afterwards.
+pub struct Job {
+    pub actionid: String,
+    pub plugin: Plugin,
+    pub action: String,
+    pub picture: Picture,
+    pub text: Option<String>,
+}
+
+#[derive(Default)]
+struct Queue {
+    /// The newest wish per key: bounded by the number of keys.
+    jobs: std::collections::BTreeMap<String, Job>,
+    closed: bool,
+}
+
+/// Draws on its own thread: a slow picture must not stop the deck.
+pub struct Painter {
+    queue: Arc<(Mutex<Queue>, Condvar)>,
+    done: Receiver<(Job, Option<(String, Vec<u8>)>)>,
+}
+
+impl Painter {
+    pub fn start() -> std::io::Result<Painter> {
+        let queue: Arc<(Mutex<Queue>, Condvar)> = Default::default();
+        let (to, done) = std::sync::mpsc::channel();
+        let from = queue.clone();
+        std::thread::Builder::new().name("plugin-pictures".into()).stack_size(8 << 20).spawn(move || {
+            let renderer = Renderer::new();
+            loop {
+                let job = {
+                    let mut q = from.0.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if q.closed {
+                            return;
+                        }
+                        if let Some((_, job)) = q.jobs.pop_first() {
+                            break job;
+                        }
+                        q = from.1.wait(q).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                let picture = renderer.picture(&job.picture, &job.plugin, &job.action);
+                if to.send((job, picture)).is_err() {
+                    return;
+                }
+            }
+        })?;
+        Ok(Painter { queue, done })
+    }
+
+    pub fn draw(&self, job: Job) {
+        self.queue.0.lock().unwrap_or_else(|e| e.into_inner()).jobs.insert(job.actionid.clone(), job);
+        self.queue.1.notify_one();
+    }
+
+    pub fn done(&self) -> Vec<(Job, Option<(String, Vec<u8>)>)> {
+        self.done.try_iter().collect()
+    }
+}
+
+impl Drop for Painter {
+    /// Not waited for: it may be busy with a slow picture and ends after it.
+    fn drop(&mut self) {
+        self.queue.0.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        self.queue.1.notify_one();
     }
 }
 
@@ -106,16 +199,13 @@ mod tests {
         let r = Renderer::new();
         let url = format!("data:image/svg+xml;base64,{}", b64(SVG.as_bytes()));
         assert!(data(&r, &url).is_some());
-        let png = b"\x89PNG\r\n\x1a\nrest";
-        assert_eq!(data(&r, &b64(png)), Some(("png".into(), png.to_vec())));
-        assert_eq!(data(&r, &b64(&[0xff, 0xd8, 0xff, 1])).unwrap().0, "jpg");
     }
 
     #[test]
     fn state_number_uses_manifest_image() {
         let (r, p) = (Renderer::new(), demo());
         let on = r.picture(&Picture::State(1), &p, "dev.deckd.test.demo.one").unwrap();
-        assert_eq!(on.1, std::fs::read(&p.actions[0].states[1]).unwrap());
+        assert_eq!(pixels(on).pixel(98, 98).unwrap().red(), 255, "the manifest picture");
         assert_eq!(r.picture(&Picture::State(9), &p, "dev.deckd.test.demo.one"), None);
         assert_eq!(r.picture(&Picture::State(1), &p, "other"), None);
         assert!(r.picture(&Picture::Path("./assets/on.png".into()), &p, "x").is_some());
@@ -140,6 +230,41 @@ mod tests {
         }
         let huge = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="100000"><rect width="100000" height="100000"/></svg>"#;
         pixels(data(&r, &b64(huge.as_bytes())).unwrap());
+    }
+
+    fn png(side: u32) -> Vec<u8> {
+        let mut p = tiny_skia::Pixmap::new(side, side).unwrap();
+        p.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        p.encode_png().unwrap()
+    }
+
+    #[test]
+    fn raster_pictures_are_checked_and_cut_to_key_size() {
+        let r = Renderer::new();
+        assert_eq!(pixels(data(&r, &b64(&png(400))).unwrap()).pixel(98, 98).unwrap().blue(), 255);
+        assert_eq!(data(&r, &b64(b"\x89PNG\r\n\x1a\nrest")), None, "broken data never reaches the deck");
+        assert_eq!(data(&r, &b64(&[0xff, 0xd8, 0xff, 1])), None);
+        // A header that promises a huge picture is refused before anything is unpacked.
+        let mut big = png(4);
+        big[16..24].copy_from_slice(&[0, 0, 0x40, 0, 0, 0, 0x40, 0]);
+        assert_eq!(data(&r, &b64(&big)), None);
+    }
+
+    #[test]
+    fn embedded_pictures_are_limited() {
+        let r = Renderer::new();
+        let embed = |mime: &str, bytes: &[u8]| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="196" height="196"><image href="data:{mime};base64,{}" width="196" height="196"/></svg>"#, b64(bytes));
+        let alpha = |svg: String| pixels(data(&r, &b64(svg.as_bytes())).unwrap()).pixel(98, 98).unwrap().alpha();
+        assert_eq!(alpha(embed("image/png", &png(8))), 255);
+        assert_eq!(alpha(embed("image/png", &png(2100))), 0, "too large");
+        let nested = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#;
+        assert_eq!(alpha(embed("image/svg+xml", nested.as_bytes())), 0, "no SVG inside SVG");
+    }
+
+    #[test]
+    fn deeply_nested_svg_is_refused() {
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">{}<rect width="8" height="8"/>{}</svg>"#, "<g opacity='0.9'>".repeat(1000), "</g>".repeat(1000));
+        assert_eq!(data(&Renderer::new(), &b64(svg.as_bytes())), None);
     }
 
     #[test]

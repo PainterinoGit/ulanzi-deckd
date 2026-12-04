@@ -232,8 +232,9 @@ impl Runner {
     fn poll_plugins(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
         let page = self.nav.current().to_string();
         let mut changed = Vec::new();
-        for (id, view) in os.plugins_poll() {
-            let Some(def) = self.profile.pages.get(&page).and_then(|p| p.keys.get(&id)) else { continue };
+        for (id, action, view) in os.plugins_poll() {
+            // The host may still know an older profile (reload while locked).
+            let Some(def) = self.profile.pages.get(&page).and_then(|p| p.keys.get(&id)).filter(|d| d.action == action) else { continue };
             self.plugin_views.insert((page.clone(), id), (def.action.clone(), view.clone()));
             changed.push((id, view));
         }
@@ -1097,7 +1098,7 @@ mod tests {
         locked: bool,
         shows: Vec<(Vec<String>, Vec<(KeyId, String)>)>,
         presses: Vec<(KeyId, bool)>,
-        pending: Vec<(KeyId, KeyView)>,
+        pending: Vec<(KeyId, String, KeyView)>,
         opened: usize,
     }
     impl Os for PluginOs {
@@ -1111,7 +1112,7 @@ mod tests {
             self.presses.push((key, down));
             key == PK
         }
-        fn plugins_poll(&mut self) -> Vec<(KeyId, KeyView)> { std::mem::take(&mut self.pending) }
+        fn plugins_poll(&mut self) -> Vec<(KeyId, String, KeyView)> { std::mem::take(&mut self.pending) }
     }
 
     fn with_plugin_key() -> (Runner, Rc<RefCell<MockDeck>>, PluginOs) {
@@ -1140,7 +1141,7 @@ mod tests {
         turn(&mut r, &mock, &mut os, None);
         assert!(os.shows.last().unwrap().0.contains(&PLUGIN.to_string()));
         assert!(os.shows.last().unwrap().1.contains(&(PK, r.nav.current().to_string())));
-        os.pending = vec![(PK, picture())];
+        os.pending = vec![(PK, PLUGIN.into(), picture())];
         turn(&mut r, &mock, &mut os, None);
         assert_eq!(mock.borrow().updated.last().unwrap(), &vec![(PK, picture())]);
         assert!(r.page_views().contains(&(PK, picture())), "a redraw keeps it");
@@ -1170,7 +1171,7 @@ mod tests {
         let (mut r, mock, mut os) = with_plugin_key();
         turn(&mut r, &mock, &mut os, None);
         os.locked = true;
-        os.pending = vec![(PK, picture())];
+        os.pending = vec![(PK, PLUGIN.into(), picture())];
         turn(&mut r, &mock, &mut os, Some(key("4_2")));
         turn(&mut r, &mock, &mut os, Some(up("4_2")));
         assert_eq!(os.presses, [(PK, false)], "a held key is still released");
@@ -1178,6 +1179,16 @@ mod tests {
         os.locked = false;
         turn(&mut r, &mock, &mut os, None);
         assert_eq!(on_deck(&mock), Some(picture()), "kept for the unlock");
+    }
+
+    #[test]
+    fn a_picture_drawn_for_another_action_is_dropped() {
+        let (mut r, mock, mut os) = with_plugin_key();
+        turn(&mut r, &mock, &mut os, None);
+        os.pending = vec![(PK, "dev.deckd.test.demo.old".into(), picture())];
+        turn(&mut r, &mock, &mut os, None);
+        assert!(mock.borrow().updated.is_empty());
+        assert!(!r.page_views().contains(&(PK, picture())));
     }
 
     #[test]

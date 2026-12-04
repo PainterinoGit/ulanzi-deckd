@@ -12,6 +12,8 @@ use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
 const MESSAGE_MAX: usize = 2 << 20;
 const CONNECTIONS: usize = 16;
+/// Messages not yet fetched: with MESSAGE_MAX this bounds the memory while nobody fetches (deck unplugged).
+const QUEUE: usize = 32;
 const HELLO: Duration = Duration::from_secs(5);
 /// How often a connection looks for something to send.
 const TURN: Duration = Duration::from_millis(50);
@@ -50,7 +52,7 @@ impl Server {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let shared = Arc::new(Shared::default());
-        let (tx, rx) = std::sync::mpsc::sync_channel(1000);
+        let (tx, rx) = std::sync::mpsc::sync_channel(QUEUE);
         let s = shared.clone();
         let accept = std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -346,6 +348,19 @@ mod tests {
         wait(&s, 1);
         let _ = c.send(Message::text(" ".repeat((2 << 20) + 1)));
         assert!(closed(&mut c));
+    }
+
+    #[test]
+    fn unread_messages_are_few() {
+        let s = server();
+        let mut c = hello(s.port(), ID);
+        wait(&s, 1);
+        for _ in 0..200 {
+            c.send(Message::text(r#"{"cmd":"getGlobalSettings"}"#)).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let held = s.poll().len();
+        assert!(held <= 40, "{held}");
     }
 
     #[test]

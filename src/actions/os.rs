@@ -47,7 +47,7 @@ pub trait Os {
         false
     }
     /// New pictures from plugins since the last call.
-    fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, crate::device::KeyView)> {
+    fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, String, crate::device::KeyView)> {
         Vec::new()
     }
     /// System metrics for the dashboard keys.
@@ -129,7 +129,7 @@ impl Os for WinOs {
     fn plugins_press(&mut self, key: crate::key::KeyId, down: bool) -> bool {
         self.plugins.as_mut().is_some_and(|h| h.press(key, down))
     }
-    fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, crate::device::KeyView)> {
+    fn plugins_poll(&mut self) -> Vec<(crate::key::KeyId, String, crate::device::KeyView)> {
         use crate::plugins::host::Want;
         let Some(h) = &mut self.plugins else { return Vec::new() };
         let out = h.poll(std::time::Instant::now());
