@@ -32,6 +32,8 @@ pub struct Runner {
     redraw: bool,
     muted: Option<bool>,
     last_mute_poll: Option<Instant>,
+    /// The voice changer as last drawn.
+    voice: crate::voice::State,
     obs: ObsState,
     discord: DiscordState,
     last_timer: Option<Instant>,
@@ -200,7 +202,7 @@ impl Runner {
             let mut s = status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
-        Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, obs: ObsState::default(),
+        Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), obs: ObsState::default(),
                  discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
@@ -309,6 +311,9 @@ impl Runner {
 
     fn view(&self, def: &crate::profile::KeyDef) -> KeyView {
         let obs = |a: &str| def.action.strip_suffix(a).is_some_and(|p| p == "com.ulanzi.ulanzideck.obsstudio.");
+        if let Some(kind) = def.action.strip_prefix(crate::voice::ACTION) {
+            return crate::live::voice_view(kind, &self.voice, &def.font);
+        }
         match def.action.as_str() {
             MUTE_ACTION if self.muted.is_some() => crate::live::mute_view(self.muted.unwrap_or_default(), &def.font),
             _ if obs("stream") => match self.obs.stream_since {
@@ -496,6 +501,28 @@ impl Runner {
         Ok(())
     }
 
+    fn voice_keys(&self) -> impl Iterator<Item = (KeyId, &crate::profile::KeyDef)> {
+        self.profile.pages.get(self.nav.current()).into_iter().flat_map(|p| p.keys.iter())
+            .filter(|(_, d)| d.action.starts_with(crate::voice::ACTION)).map(|(id, d)| (*id, d))
+    }
+
+    /// Reads the voice changer if the current page shows one of its keys; true when it changed.
+    fn poll_voice(&mut self, os: &mut dyn Os) -> bool {
+        if self.voice_keys().next().is_none() {
+            return false;
+        }
+        let now = os.voice_state();
+        std::mem::replace(&mut self.voice, now) != now
+    }
+
+    fn redraw_voice(&mut self) -> anyhow::Result<()> {
+        let views: Vec<_> = self.voice_keys().map(|(id, d)| (id, self.view(d))).collect();
+        if !views.is_empty() {
+            self.deck.as_mut().expect("connected").update_keys(&views)?;
+        }
+        Ok(())
+    }
+
     /// "Test: press key" in the editor: runs the key's action once, wherever the deck is. Pages stay.
     pub fn test_press(&mut self, page: &str, key: KeyId, os: &mut dyn Os) {
         let Some(def) = self.profile.pages.get(page).and_then(|p| p.keys.get(&key)).cloned() else { return };
@@ -518,7 +545,8 @@ impl Runner {
         }
         if outcome == Outcome::StateChanged && self.deck.is_some() {
             self.poll_mute(os);
-            if let Err(e) = self.redraw_mute() {
+            self.poll_voice(os);
+            if let Err(e) = self.redraw_mute().and_then(|()| self.redraw_voice()) {
                 tracing::debug!("redraw after a test press: {e:#}");
             }
         }
@@ -598,6 +626,7 @@ impl Runner {
             let mut d = open()?;
             self.set_up(d.as_mut())?;
             self.poll_mute(os);
+            self.poll_voice(os);
             self.arrange_plugins(os);
             d.show_page(&self.page_views())?;
             self.deck = Some(d);
@@ -632,6 +661,7 @@ impl Runner {
             self.deck = Some(d);
             set?;
             self.poll_mute(os);
+            self.poll_voice(os);
             self.arrange_plugins(os);
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
@@ -680,6 +710,7 @@ impl Runner {
                 match actions::press(&def, &mut self.nav, os, &|p| pages.contains_key(p)) {
                     Outcome::PageChanged => {
                         self.poll_mute(os);
+                        self.poll_voice(os);
                         self.arrange_plugins(os);
                         let views = self.page_views();
                         self.deck.as_mut().expect("connected").show_page(&views)?;
@@ -687,6 +718,9 @@ impl Runner {
                     Outcome::StateChanged => {
                         self.poll_mute(os);
                         self.redraw_mute()?;
+                        if self.poll_voice(os) {
+                            self.redraw_voice()?;
+                        }
                     }
                     _ => {}
                 }
@@ -695,6 +729,9 @@ impl Runner {
         }
         if self.last_mute_poll.is_none_or(|t| t.elapsed() >= MUTE_POLL) && self.poll_mute(os) {
             self.redraw_mute()?;
+        }
+        if self.poll_voice(os) {
+            self.redraw_voice()?;
         }
         let (obs, discord) = (os.obs_events(), os.discord_events());
         self.apply_events(obs, discord)?;
@@ -769,6 +806,64 @@ mod tests {
         }
     }
 
+
+    use serde_json::json;
+
+    #[derive(Default)]
+    struct VoiceOs { state: crate::voice::State }
+    impl Os for VoiceOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn voice(&mut self, c: crate::voice::Cmd) -> anyhow::Result<()> { self.state.apply(c); Ok(()) }
+        fn voice_state(&mut self) -> crate::voice::State { self.state }
+    }
+
+    fn voice_setup() -> (Runner, Rc<RefCell<MockDeck>>, VoiceOs, impl FnMut(&mut Runner, &mut VoiceOs)) {
+        let (mut r, mock, _) = setup();
+        let page = r.nav.current().to_string();
+        let def = crate::profile::KeyDef { action: "com.deckd.voice.echo".into(), param: json!({}), title: String::new(), font: json!({}), icons: vec![] };
+        r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
+        let os = VoiceOs { state: crate::voice::State { enabled: true, available: true, ..Default::default() } };
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        let step = move |r: &mut Runner, os: &mut VoiceOs| { r.step(&mut open, false, os, &|| "12:00:00".into()); };
+        (r, mock, os, step)
+    }
+
+    fn icon(v: &KeyView) -> String { String::from_utf8(v.icon.clone().unwrap().1).unwrap() }
+
+    #[test]
+    fn voice_press_reports_state_change() {
+        let (mut r, mock, mut os, mut step) = voice_setup();
+        step(&mut r, &mut os);
+        let before = icon(&mock.borrow().shown[0].iter().find(|(id, _)| *id == TON).unwrap().1);
+        mock.borrow_mut().input.push_back(Incoming::Key(DeckEvent::KeyDown(TON)));
+        step(&mut r, &mut os);
+        assert_eq!(os.state.active, Some(crate::voice::Mod::Echo));
+        let m = mock.borrow();
+        let last = &m.updated.last().unwrap()[0];
+        assert_eq!((last.0, icon(&last.1) != before), (TON, true));
+    }
+
+    #[test]
+    fn deck_redraws_voice_keys_when_state_changes_elsewhere() {
+        let (mut r, mock, mut os, mut step) = voice_setup();
+        step(&mut r, &mut os);
+        let n = mock.borrow().updated.len();
+        os.state.available = false; // the microphone was pulled
+        step(&mut r, &mut os);
+        assert_eq!(mock.borrow().updated.len(), n + 1);
+    }
+
+    #[test]
+    fn no_redraw_when_nothing_changed() {
+        let (mut r, mock, mut os, mut step) = voice_setup();
+        step(&mut r, &mut os);
+        let n = mock.borrow().updated.len();
+        step(&mut r, &mut os);
+        step(&mut r, &mut os);
+        assert_eq!(mock.borrow().updated.len(), n);
+    }
 
     #[derive(Default)]
     struct ObsOs { queue: Rc<RefCell<Vec<crate::obs::ObsEvent>>>, sent: Vec<String>, twitch: usize }

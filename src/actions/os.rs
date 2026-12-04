@@ -24,6 +24,13 @@ pub trait Os {
     fn is_muted(&mut self) -> anyhow::Result<bool> {
         anyhow::bail!("mute not supported")
     }
+    /// A voice changer key.
+    fn voice(&mut self, _c: crate::voice::Cmd) -> anyhow::Result<()> {
+        anyhow::bail!("voice changer not supported")
+    }
+    fn voice_state(&mut self) -> crate::voice::State {
+        Default::default()
+    }
     /// obs-websocket request (answer and state come back as events).
     fn obs(&mut self, _kind: &str, _data: serde_json::Value) -> anyhow::Result<()> {
         anyhow::bail!("OBS not supported")

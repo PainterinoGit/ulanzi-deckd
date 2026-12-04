@@ -50,6 +50,12 @@ impl Mod {
     }
 }
 
+/// Start of every voice changer key's action.
+pub const ACTION: &str = "com.deckd.voice.";
+
+/// The keys besides the mods: id and name.
+pub const SWITCHES: [(&str, &str); 4] = [("normal", "Normal"), ("mute", "Mikro stumm"), ("monitor", "Mich hören"), ("chat", "Sounds in Voicechat")];
+
 /// What the keys ask of the voice changer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cmd {
@@ -72,6 +78,19 @@ pub struct State {
     /// Sounds also go into the voice chat.
     pub chat: bool,
     pub active: Option<Mod>,
+}
+
+impl Cmd {
+    /// From the end of a key's action ("echo", "mute").
+    pub fn from_kind(kind: &str) -> Option<Cmd> {
+        Some(match kind {
+            "normal" => Cmd::Normal,
+            "mute" => Cmd::ToggleMute,
+            "monitor" => Cmd::ToggleMonitor,
+            "chat" => Cmd::ToggleChat,
+            other => Cmd::Toggle(Mod::from_id(other)?),
+        })
+    }
 }
 
 impl State {

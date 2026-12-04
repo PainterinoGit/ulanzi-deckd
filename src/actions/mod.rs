@@ -93,6 +93,16 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
             Ok(_) => return Outcome::StateChanged,
             Err(e) => Err(e),
         },
+        a if a.starts_with(crate::voice::ACTION) => match crate::voice::Cmd::from_kind(&a[crate::voice::ACTION.len()..]) {
+            Some(c) => match os.voice(c) {
+                Ok(()) => return Outcome::StateChanged,
+                Err(e) => Err(e),
+            },
+            None => {
+                tracing::info!("no handler for {a}");
+                return Outcome::Ignored;
+            }
+        },
         a if a.starts_with("com.ulanzi.ulanzideck.obsstudio.") => {
             use serde_json::json;
             let (kind, data) = match &a["com.ulanzi.ulanzideck.obsstudio.".len()..] {
@@ -180,6 +190,7 @@ mod tests {
         devices: Vec<String>,
         fail_audio: bool,
         muted: bool,
+        voice: Vec<crate::voice::Cmd>,
         obs: Vec<(String, Value)>,
     }
     impl Os for FakeOs {
@@ -201,6 +212,10 @@ mod tests {
         fn set_default_render(&mut self, id: &str) -> anyhow::Result<()> {
             anyhow::ensure!(!self.fail_audio, "device gone");
             self.devices.push(id.into());
+            Ok(())
+        }
+        fn voice(&mut self, c: crate::voice::Cmd) -> anyhow::Result<()> {
+            self.voice.push(c);
             Ok(())
         }
         fn toggle_mute(&mut self) -> anyhow::Result<bool> {
@@ -250,6 +265,19 @@ mod tests {
         let k = key("com.ulanzi.ulanzideck.sound.play", json!({"Path": "C:/Users/x/Music/Soundboard/vine-boom.mp3"}));
         assert_eq!(press(&k, &mut nav, &mut os, &|_| true), Outcome::Done);
         assert_eq!(os.sounds, ["C:/Users/x/Music/Soundboard/vine-boom.mp3"]);
+    }
+
+    #[test]
+    fn voice_keys_send_their_command() {
+        use crate::voice::{Cmd, Mod};
+        let mut os = FakeOs::default();
+        let mut nav = Navigator::new("a".into());
+        for (kind, want) in [("demon", Cmd::Toggle(Mod::Demon)), ("echo", Cmd::Toggle(Mod::Echo)), ("normal", Cmd::Normal),
+                             ("mute", Cmd::ToggleMute), ("monitor", Cmd::ToggleMonitor), ("chat", Cmd::ToggleChat)] {
+            let out = press(&key(&format!("com.deckd.voice.{kind}"), json!({})), &mut nav, &mut os, &|_| true);
+            assert_eq!((out, os.voice.last()), (Outcome::StateChanged, Some(&want)), "{kind}");
+        }
+        assert_eq!(press(&key("com.deckd.voice.nothing", json!({})), &mut nav, &mut os, &|_| true), Outcome::Ignored);
     }
 
     #[test]

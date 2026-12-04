@@ -93,6 +93,8 @@ fn drawn(id: &str) -> Option<Drawn> {
     let font = Value::Null;
     let view = if id.ends_with("sysmon.mute") {
         crate::live::mute_view(false, &font)
+    } else if let Some(kind) = id.strip_prefix(crate::voice::ACTION) {
+        crate::live::voice_view(kind, &crate::voice::State { enabled: true, available: true, ..Default::default() }, &font)
     } else if id.ends_with("obsstudio.audiomixer") {
         crate::live::mic_view(false, &font)
     } else {
@@ -203,6 +205,24 @@ fn build() -> Vec<Action> {
     ] {
         v.push(Action { display: true, ..action(id, "monitor", name) });
     }
+    for (id, name) in [
+        ("com.deckd.voice.normal", "Normal"),
+        ("com.deckd.voice.mute", "Mikro stumm"),
+        ("com.deckd.voice.monitor", "Mich hören"),
+        ("com.deckd.voice.chat", "Sounds in Voicechat"),
+        ("com.deckd.voice.demon", "Dämon"),
+        ("com.deckd.voice.chipmunk", "Chipmunk"),
+        ("com.deckd.voice.high", "Hohe Stimme"),
+        ("com.deckd.voice.robot", "Roboter"),
+        ("com.deckd.voice.vocoder", "Vocoder"),
+        ("com.deckd.voice.alien", "Alien"),
+        ("com.deckd.voice.megaphone", "Megafon"),
+        ("com.deckd.voice.underwater", "Unterwasser"),
+        ("com.deckd.voice.stadium", "Stadion"),
+        ("com.deckd.voice.echo", "Echo"),
+    ] {
+        v.push(action(id, "voice", name).states(2));
+    }
     for a in &mut v {
         a.drawn = drawn(a.id);
     }
@@ -223,6 +243,7 @@ mod tests {
         fn set_default_render(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn toggle_mute(&mut self) -> anyhow::Result<bool> { Ok(true) }
         fn is_muted(&mut self) -> anyhow::Result<bool> { Ok(true) }
+        fn voice(&mut self, _: crate::voice::Cmd) -> anyhow::Result<()> { Ok(()) }
         fn obs(&mut self, _: &str, _: serde_json::Value) -> anyhow::Result<()> { Ok(()) }
     }
 
@@ -249,6 +270,14 @@ mod tests {
     }
 
     #[test]
+    fn every_voice_key_is_listed() {
+        let ids: Vec<&str> = catalog().iter().filter(|a| a.group == "voice").map(|a| a.id).collect();
+        let want: Vec<String> = ["normal", "mute", "monitor", "chat"].into_iter().chain(crate::voice::Mod::ALL.map(|m| m.id()))
+            .map(|k| format!("com.deckd.voice.{k}")).collect();
+        assert_eq!(ids, want);
+    }
+
+    #[test]
     fn display_entries_are_the_metrics() {
         let shown: Vec<&str> = catalog().iter().filter(|a| a.display).map(|a| a.id.rsplit('.').next().unwrap()).collect();
         assert_eq!(shown, ["cpu", "ram", "gpu", "gputemp", "vram", "netdown", "netup"]);
@@ -260,7 +289,7 @@ mod tests {
     #[test]
     fn keys_deckd_draws_itself_have_a_preview() {
         for a in catalog() {
-            let drawn = a.display || a.id.ends_with("sysmon.mute") || a.id.ends_with("obsstudio.audiomixer");
+            let drawn = a.display || a.id.ends_with("sysmon.mute") || a.id.ends_with("obsstudio.audiomixer") || a.id.starts_with("com.deckd.voice.");
             assert_eq!(a.drawn.is_some(), drawn, "{}", a.id);
         }
         let mute = catalog().iter().find(|a| a.id.ends_with("sysmon.mute")).unwrap().drawn.as_ref().unwrap();
