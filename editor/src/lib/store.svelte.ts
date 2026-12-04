@@ -1,6 +1,6 @@
 // The document being edited: loaded from the service, written back only when the user saves.
 import { api } from "./api.svelte";
-import type { Doc } from "./doc";
+import { mergeParams, type Doc } from "./doc";
 
 export function createStore() {
   let source = $state<"own" | "ulanzi" | null | undefined>(undefined);
@@ -38,6 +38,21 @@ export function createStore() {
 
   const read = async () => (await api("GET", "/api/editor/profile")).data;
 
+  /** Takes settings a plugin saved into the file without bothering the user; false if more has changed. */
+  function merge(v: any): boolean {
+    if (!doc || !saved || !v.doc || (v.source ?? null) !== source) return false;
+    const merged = mergeParams(saved, doc, v.doc);
+    if (!merged) return false;
+    // Undo must not bring old plugin settings back.
+    const follow = (d: Doc) => mergeParams(saved!, d, v.doc)?.mine ?? d;
+    past = past.map(follow);
+    future = future.map(follow);
+    rev = v.rev;
+    saved = merged.saved;
+    show(merged.mine);
+    return true;
+  }
+
   /** The window waits for this before it ends. */
   function busy(on: boolean) {
     saving = on;
@@ -45,10 +60,14 @@ export function createStore() {
   }
 
   async function write() {
-    const sent = doc;
+    let sent = doc;
     busy(true);
     try {
-      const r = await api("PUT", "/api/editor/profile", { rev, doc: sent });
+      let r = await api("PUT", "/api/editor/profile", { rev, doc: sent });
+      if (r.status === 409 && merge(await read())) {
+        sent = doc;
+        r = await api("PUT", "/api/editor/profile", { rev, doc: sent });
+      }
       if (r.status === 200) {
         rev = r.data.rev;
         saved = sent;
@@ -128,6 +147,7 @@ export function createStore() {
       const seen = rev;
       const v = await read();
       if (running || rev !== seen || ((v.rev ?? "") === rev && (v.source ?? null) === source)) return;
+      if (merge(v)) return;
       if (doc !== saved) {
         external = true;
         return;

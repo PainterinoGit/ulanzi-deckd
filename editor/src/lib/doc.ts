@@ -127,3 +127,32 @@ export function pageTree(doc: Doc): { id: string; depth: number }[] {
 export function parentOf(doc: Doc, id: string): string {
   return pageTree(doc).map((p) => p.id).find((p) => targets(doc.pages[p]).includes(id)) ?? doc.start_page;
 }
+
+/** Equal as data: the order of names does not count (the service writes them sorted). */
+function equal(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const names = Object.keys(a);
+  return names.length === Object.keys(b).length && names.every((n) => n in b && equal(a[n], b[n]));
+}
+
+/** A plugin saved settings: if `theirs` differs from `saved` only in settings of keys, which I did not change
+ *  myself, they go into both; otherwise null. */
+export function mergeParams(saved: Doc, mine: Doc, theirs: Doc): { saved: Doc; mine: Doc } | null {
+  const rest = structuredClone(theirs);
+  const taken: [string, string, Key][] = [];
+  for (const [page, p] of Object.entries(rest.pages ?? {})) {
+    for (const [slot, key] of Object.entries(p.keys ?? {})) {
+      const old = saved.pages[page]?.keys[slot];
+      if (!old || old.action !== key.action || equal(old.param, key.param)) continue;
+      const own = mine.pages[page]?.keys[slot];
+      if (!own || own.action !== key.action || !(equal(own.param, old.param) || equal(own.param, key.param))) return null;
+      taken.push([page, slot, structuredClone(key)]);
+      key.param = old.param;
+    }
+  }
+  if (!equal(rest, saved)) return null;
+  if (mine === saved) return { saved: theirs, mine: theirs };
+  const next = taken.length ? edit(mine, (d) => taken.forEach(([page, slot, key]) => void (d.pages[page].keys[slot].param = key.param))) : mine;
+  return { saved: theirs, mine: next };
+}

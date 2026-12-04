@@ -145,3 +145,41 @@ describe("keys view", () => {
     expect(s.posts("/api/profile/import")[0].body).toEqual({ replace: false });
   });
 });
+
+describe("plugin settings page", () => {
+  const url = "http://abc.localhost:1/x.ulanziPlugin/ui.html";
+  const withPlugin = () => {
+    const p = profileFile();
+    p.file.doc.pages.main.keys["2_0"] = { action: "dev.x.one", title: "P", param: {}, font: {}, icons: [] };
+    return p;
+  };
+  const frame = () => $<HTMLIFrameElement>("iframe");
+
+  it("is shown for a plugin's key, kept alive, and closed", async () => {
+    const s = await open({ ...routes(withPlugin()), "POST /api/editor/plugin/open": { url }, "POST /api/editor/plugin/close": {} });
+    await fireEvent.click(key("2_0"));
+    await settle();
+    expect(frame().getAttribute("src")).toBe(url);
+    expect(frame().getAttribute("sandbox")).toBe("allow-scripts allow-same-origin allow-forms");
+    expect(s.posts("/api/editor/plugin/open").map((c) => c.body)).toEqual([{ page: "main", slot: "2_0" }]);
+    await settle(10000);
+    expect(s.posts("/api/editor/plugin/open")).toHaveLength(2);
+    await fireEvent.click(key("1_0"));
+    await settle();
+    expect([frame(), s.posts("/api/editor/plugin/close").length]).toEqual([null, 1]);
+  });
+
+  it("says why there is none, and waits for unsaved changes", async () => {
+    const s = await open({ ...routes(withPlugin()), "POST /api/editor/plugin/open": { url: null, why: "off" }, "POST /api/editor/plugin/close": {} });
+    await fireEvent.click(key("2_0"));
+    await settle();
+    expect([frame(), document.body.textContent?.includes("ausgeschaltet")]).toEqual([null, true]);
+    await fireEvent.click(key("1_0"));
+    await fireEvent.change($("#s-title"), { target: { value: "n" } });
+    const asked = s.posts("/api/editor/plugin/open").length;
+    await fireEvent.click(key("2_0"));
+    await settle();
+    expect(s.posts("/api/editor/plugin/open")).toHaveLength(asked);
+    expect(document.body.textContent).toContain("Erst speichern");
+  });
+});

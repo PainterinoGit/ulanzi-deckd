@@ -7,6 +7,7 @@ const T: Record<string, string> = {
     saveFirstTest: "Erst speichern: Der Test drückt die gespeicherte Taste.", saveFirstDone: "Erst die Änderungen an den Tasten speichern oder verwerfen.",
     drawnHint: "Icon und Titel dieser Taste zeichnet deckd selbst, mit dem aktuellen Wert.", addAction: "Aktion hinzufügen", findAction: "Aktion suchen …", noAction: "Keine Aktion gefunden.",
     actions: "Aktionen", actionsHint: "Aktion anklicken oder auf eine leere Taste ziehen.", keyTitle: "Taste {0}", action: "Aktion",
+    pluginSettings: "Einstellungen des Plugins", saveFirstPlugin: "Erst speichern: Die Einstellungen eines Plugins gehören zur gespeicherten Taste.", pluginOff: "Das Plugin dieser Taste ist ausgeschaltet.", pluginNoPage: "Dieses Plugin hat für die Taste keine Einstellungen.", pluginStopped: "Das Plugin läuft gerade nicht.", pluginNoDeck: "Plugins laufen nur, wenn das Deck angesteckt ist.",
     unknownAction: "deckd kann diese Aktion nicht ausführen. Titel und Icon lassen sich ändern; ihre Einstellungen bleiben, wie sie sind.",
     title2: "Titel", showTitle: "Titel anzeigen", align: "Position", alignTop: "oben", alignMiddle: "Mitte", alignBottom: "unten", size: "Größe", colour: "Farbe",
     icon: "Icon", iconState: "Zustand {0}", edit: "Bearbeiten", add: "Hinzufügen", addFile: "Datei (Bild, ZIP, Pack) …", addFolder: "Ordner …", remove: "Entfernen", openFolder: "Ordner öffnen", targetPage: "Öffnet Seite",
