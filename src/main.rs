@@ -259,6 +259,12 @@ fn ask_deck_loop(ask: setup::plugin_page::Ask) -> setup::plugin_page::Answer {
 static VOICE_ASKS: Mutex<Vec<setup::voice::Ask>> = Mutex::new(Vec::new());
 static VOICE_STATE: std::sync::LazyLock<Mutex<voice::State>> = std::sync::LazyLock::new(Default::default);
 
+/// Once per process: gives back what VB-CABLE's installation takes over.
+fn watch_cable(deckd_toml: PathBuf) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| voice::cable::watch(deckd_toml));
+}
+
 fn start_voice() -> Option<voice::Voice> {
     // Read anew: the setup page changes it while deckd runs.
     let path = deckd_dir().ok()?.join("deckd.toml");
@@ -548,7 +554,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
     tracing::info!("Discord: {}", if discord.is_some() { "logged in" } else { "not logged in (deckd --discord-login)" });
     os.discord = Some(discord::client::DiscordClient::start(discord));
     // After a restart of Windows that VB-CABLE's installer asked for.
-    voice::cable::repair_at_start(deckd_dir()?.join("deckd.toml"));
+    watch_cable(deckd_dir()?.join("deckd.toml"));
     // Dropped with `os` on every way out of here (quit, restart, error): the default microphone goes back then.
     os.voice = start_voice();
     let mut runner = Runner::new(profile, status.clone());

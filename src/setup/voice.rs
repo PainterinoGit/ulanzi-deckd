@@ -29,18 +29,16 @@ impl VoicePanel {
     }
 
     /// Without a cable: writes down what Windows plays and records on, because VB-CABLE's installer takes that over.
-    /// With one: gives it back.
-    fn watch_cable(&self, config: &Path) {
+    /// deckd's watcher gives it back once the cable is there.
+    fn note_defaults(&self, config: &Path) {
         if find_cable(self.devices.as_ref()).is_none() {
             // A broken settings file is reported when it is read for deckd, not every two seconds from here.
             let _ = cable::remember(config, &Defaults::of(self.devices.as_ref()));
-        } else {
-            cable::repair_playback(self.devices.as_ref(), config);
         }
     }
 
     pub fn view(&mut self, config: &Path) -> Value {
-        self.watch_cable(config);
+        self.note_defaults(config);
         let c = crate::config::load(config).voice;
         let microphones = self.microphones();
         let default = self.devices.default_capture().filter(|d| microphones.iter().any(|(id, _)| id == d)).unwrap_or_default();

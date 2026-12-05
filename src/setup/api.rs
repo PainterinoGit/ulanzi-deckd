@@ -600,6 +600,11 @@ mod tests {
         let stolen = Fake::with(CABLE_OUT.0);
         stolen.set_default(CABLE_IN.0).unwrap();
         api.voice.devices = Box::new(stolen);
+        // The page leaves the pending list alone; deckd's watcher gives the devices back.
+        api.handle("GET", "/api/voice", b"");
+        let toml = e.dir.join("cfg").join("deckd.toml");
+        assert!(!crate::config::load(&toml).voice.playback_before.is_empty());
+        crate::voice::cable::repair(api.voice.devices.as_ref(), &toml, &mut None, std::time::Duration::ZERO);
         let (_, v) = json(api.handle("GET", "/api/voice", b""));
         assert_eq!((&v["cable"], &v["default_microphone"], &v["microphone"]), (&serde_json::json!(true), &serde_json::json!(MIC.0), &serde_json::json!(MIC.0)));
         assert_eq!(api.voice.devices.default_render().as_deref(), Some("{0.0.0.00000000}.{sp}"));

@@ -3,7 +3,7 @@
 
 use super::devices::{find_cable, is_cable, restore_role, Cable, Devices};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(super) fn change(config: &Path, change: impl FnOnce(&mut crate::config::VoiceCfg)) -> anyhow::Result<()> {
     let mut c = crate::config::load_checked(config).map_err(anyhow::Error::msg)?;
@@ -58,13 +58,14 @@ pub fn remember(config: &Path, before: &Defaults) -> anyhow::Result<()> {
 
 /// Gives back the defaults that the cable took.
 fn restore(d: &dyn Devices, before: &Defaults) {
-    let other = |c: &Option<String>| c.clone().unwrap_or_default();
-    if let Some(wanted) = &before.playback {
-        restore_role(d, &d.render(), d.default_render(), d.render_comms(), wanted, &other(&before.playback_comms));
-    }
-    if let Some(wanted) = &before.recording {
-        restore_role(d, &d.capture(), d.default_capture(), d.capture_comms(), wanted, &other(&before.recording_comms));
-    }
+    let one = |list: Vec<(String, String)>, main, comms, wanted: &Option<String>, wanted_comms: &Option<String>| {
+        // A device that is gone cannot come back, and trying again and again would only fill the log.
+        if let Some(wanted) = wanted.as_ref().filter(|w| list.iter().any(|(id, _)| id == *w)) {
+            restore_role(d, &list, main, comms, wanted, wanted_comms.as_deref().unwrap_or_default());
+        }
+    };
+    one(d.render(), d.default_render(), d.render_comms(), &before.playback, &before.playback_comms);
+    one(d.capture(), d.default_capture(), d.capture_comms(), &before.recording, &before.recording_comms);
 }
 
 /// Both ends of the cable at full volume.
@@ -76,11 +77,35 @@ pub fn configure(d: &dyn Devices, cable: &Cable) {
     }
 }
 
-/// The cable is there for the first time: defaults back, volume up. Does nothing without a cable.
-fn settle(d: &dyn Devices, config: &Path, before: &Defaults) -> bool {
-    let Some(cable) = find_cable(d) else { return false };
-    restore(d, before);
-    configure(d, &cable);
+/// Windows hands a new cable its default roles one after another, also after the installer has ended: so long the
+/// defaults are watched before the written-down ones are forgotten.
+const CALM: Duration = Duration::from_secs(60);
+
+/// One look while defaults are written down: with the cable there, gives them back; once it has been there for
+/// `calm` (since `seen`), forgets them. True when nothing is left to do.
+pub fn repair(d: &dyn Devices, config: &Path, seen: &mut Option<Instant>, calm: Duration) -> bool {
+    let c = crate::config::load(config).voice;
+    if c.playback_before.is_empty() {
+        *seen = None;
+        return true;
+    }
+    let Some(cable) = find_cable(d) else {
+        *seen = None;
+        return false;
+    };
+    let first = seen.is_none();
+    let since = *seen.get_or_insert_with(Instant::now);
+    let some = |s: String| (!s.is_empty()).then_some(s);
+    // With the voice changer on, the default microphone is its business.
+    let recording = some(c.microphone).filter(|_| !c.enabled);
+    restore(d, &Defaults { playback: Some(c.playback_before), recording, playback_comms: some(c.playback_communications_before), recording_comms: some(c.communications) });
+    if first {
+        configure(d, &cable);
+        tracing::info!("voice changer: VB-CABLE found and set up");
+    }
+    if since.elapsed() < calm {
+        return false;
+    }
     let done = |v: &mut crate::config::VoiceCfg| {
         v.playback_before.clear();
         v.playback_communications_before.clear();
@@ -88,37 +113,19 @@ fn settle(d: &dyn Devices, config: &Path, before: &Defaults) -> bool {
     if let Err(e) = change(config, done) {
         tracing::warn!("voice changer: settings not written: {e:#}");
     }
-    tracing::info!("voice changer: VB-CABLE found and set up");
+    *seen = None;
     true
 }
 
-/// Gives back what was remembered once the cable is there. True when nothing is left to do.
-pub fn repair_playback(d: &dyn Devices, config: &Path) -> bool {
-    let c = crate::config::load(config).voice;
-    if c.playback_before.is_empty() {
-        return true;
-    }
-    let some = |s: String| (!s.is_empty()).then_some(s);
-    // With the voice changer on, the default microphone is its business.
-    let recording = some(c.microphone).filter(|_| !c.enabled);
-    settle(d, config, &Defaults { playback: Some(c.playback_before), recording, playback_comms: some(c.playback_communications_before), recording_comms: some(c.communications) })
-}
-
-/// `repair_playback`, again until the cable is there or `tries` are used up.
-pub fn repair_until(d: &dyn Devices, config: &Path, tries: u32, pause: Duration) {
-    for _ in 0..tries {
-        if repair_playback(d, config) {
-            return;
+/// `repair` for as long as deckd runs: the cable may come at any time, also only after a restart of Windows.
+pub fn watch(deckd_toml: PathBuf) {
+    std::thread::spawn(move || {
+        let mut seen = None;
+        loop {
+            repair(&super::devices::WinDevices, &deckd_toml, &mut seen, CALM);
+            std::thread::sleep(Duration::from_secs(3));
         }
-        std::thread::sleep(pause);
-    }
-}
-
-/// At deckd's start: at once, and if the cable is not up yet, for two more minutes in the background.
-pub fn repair_at_start(deckd_toml: PathBuf) {
-    if !repair_playback(&super::devices::WinDevices, &deckd_toml) {
-        std::thread::spawn(move || repair_until(&super::devices::WinDevices, &deckd_toml, 24, Duration::from_secs(5)));
-    }
+    });
 }
 
 #[cfg(test)]
@@ -129,6 +136,28 @@ mod tests {
 
     const SPEAKER: &str = "{0.0.0.00000000}.{sp}";
 
+    /// One look with no calm time left to wait for.
+    fn repaired(d: &dyn Devices, config: &Path) -> bool {
+        repair(d, config, &mut None, Duration::ZERO)
+    }
+
+    #[test]
+    fn a_role_windows_hands_over_late_is_given_back_too() {
+        let d = Fake::with(MIC.0);
+        let config = temp("cable-later").join("deckd.toml");
+        remember(&config, &Defaults::of(&d)).unwrap();
+        let mut seen = None;
+        let hour = Duration::from_secs(3600);
+        // The cable is there while the installer still runs.
+        assert!(!repair(&d, &config, &mut seen, hour));
+        d.set_comms(CABLE_IN.0).unwrap();
+        assert!(!repair(&d, &config, &mut seen, hour));
+        assert_eq!(d.playback_comms.lock().unwrap().as_str(), SPEAKER);
+        assert_eq!(crate::config::load(&config).voice.playback_before, SPEAKER, "still watching");
+        assert!(repair(&d, &config, &mut seen, Duration::ZERO));
+        assert_eq!(crate::config::load(&config).voice.playback_before, "");
+    }
+
     #[test]
     fn a_separate_communications_speaker_survives_the_install() {
         const PHONES: (&str, &str) = ("{0.0.0.00000000}.{hp}", "Kopfhörer (USB)");
@@ -138,7 +167,7 @@ mod tests {
         let config = temp("cable-comms").join("deckd.toml");
         remember(&config, &Defaults::of(&d)).unwrap();
         d.set_default(CABLE_IN.0).unwrap();
-        assert!(repair_playback(&d, &config));
+        assert!(repaired(&d, &config));
         assert_eq!((d.playback.lock().unwrap().as_str(), d.playback_comms.lock().unwrap().as_str()), (SPEAKER, PHONES.0));
         assert_eq!(crate::config::load(&config).voice.playback_communications_before, "");
     }
@@ -147,7 +176,8 @@ mod tests {
     fn configure_sets_cable_volume_and_keeps_the_microphone() {
         let d = Fake::with(MIC.0);
         let config = temp("cable-conf").join("deckd.toml");
-        assert!(settle(&d, &config, &Defaults::of(&d)));
+        remember(&config, &Defaults::of(&d)).unwrap();
+        assert!(repaired(&d, &config));
         assert_eq!(*d.volumes.lock().unwrap(), [(CABLE_IN.0.to_string(), 1.0), (CABLE_OUT.0.to_string(), 1.0)]);
         remember(&config, &Defaults::of(&d)).unwrap();
         assert_eq!(crate::config::load(&config).voice.microphone, MIC.0);
@@ -166,7 +196,7 @@ mod tests {
         let mut c = crate::config::Config::default();
         c.voice.playback_before = SPEAKER.into();
         c.save(&config).unwrap();
-        assert!(repair_playback(&d, &config));
+        assert!(repaired(&d, &config));
         assert_eq!(d.playback.lock().unwrap().as_str(), SPEAKER);
         assert_eq!(crate::config::load(&config).voice.playback_before, "");
     }
@@ -178,7 +208,7 @@ mod tests {
         (c.voice.playback_before, c.voice.microphone) = (SPEAKER.into(), MIC.0.into());
         c.save(&config).unwrap();
         let d = Fake::with(CABLE_OUT.0);
-        assert!(repair_playback(&d, &config));
+        assert!(repaired(&d, &config));
         assert_eq!(d.default.lock().unwrap().as_str(), MIC.0);
     }
 
@@ -201,7 +231,8 @@ mod tests {
         c.save(&config).unwrap();
         let d = Late(Fake::with(MIC.0), Default::default());
         d.0.set_default(CABLE_IN.0).unwrap();
-        repair_until(&d, &config, 10, Duration::from_millis(1));
+        let mut seen = None;
+        assert!((0..10).any(|_| repair(&d, &config, &mut seen, Duration::ZERO)));
         assert_eq!(d.0.playback.lock().unwrap().as_str(), SPEAKER);
     }
 }
