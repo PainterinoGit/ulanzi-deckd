@@ -127,10 +127,6 @@ impl Api {
                 }
                 None => return bad_json(),
             },
-            ("POST", "/api/voice/cable") => match self.voice.install(&self.config_path()) {
-                true => Ok(json!({"started": true})),
-                false => return (409, json!({"error": "Die Installation läuft schon."}).to_string()),
-            },
             ("GET", "/api/update") => Ok(json!({"current": self.update.current(), "token": self.update.has_token()})),
             ("POST", "/api/update/token") => match parsed().and_then(|v| v["token"].as_str().map(str::to_string)) {
                 Some(t) => self.update.set_token(&t).map(|()| json!({"token": self.update.has_token()})),
@@ -522,9 +518,6 @@ mod tests {
                 devices: Box::new(Fake::with(MIC.0)),
                 ask: Box::new(move |a| asked.lock().unwrap().push(a)),
                 state: Box::new(Default::default),
-                job: Default::default(),
-                before: None,
-                start_install: Box::new(|_, _| {}),
             }
         }
     }
@@ -580,13 +573,18 @@ mod tests {
     }
 
     #[test]
-    fn voice_api_starts_the_install_once() {
-        let e = Env::new("vi");
+    fn voice_api_remembers_the_speakers_while_there_is_no_cable() {
+        use crate::voice::devices::tests::{Fake, MIC};
+        let e = Env::new("vm");
         let mut api = e.api();
-        assert_eq!(api.handle("POST", "/api/voice/cable", b"{}").0, 200);
-        let (code, _) = json(api.handle("POST", "/api/voice/cable", b"{}"));
-        assert_eq!(code, 409);
-        assert_eq!(json(api.handle("GET", "/api/voice", b"")).1["install"]["state"], "downloading");
+        let mut none = Fake::with(MIC.0);
+        none.capture = vec![MIC];
+        none.render.truncate(1);
+        api.voice.devices = Box::new(none);
+        api.handle("GET", "/api/voice", b"");
+        let c = crate::config::load(&e.dir.join("cfg").join("deckd.toml")).voice;
+        assert_eq!((c.playback_before.as_str(), c.microphone.as_str()), ("{0.0.0.00000000}.{sp}", MIC.0));
+        assert_eq!(api.handle("POST", "/api/voice/cable", b"{}").0, 404, "deckd installs nothing itself");
     }
 
     #[test]

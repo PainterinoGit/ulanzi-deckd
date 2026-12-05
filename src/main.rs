@@ -261,8 +261,12 @@ static VOICE_STATE: std::sync::LazyLock<Mutex<voice::State>> = std::sync::LazyLo
 
 fn start_voice() -> Option<voice::Voice> {
     // Read anew: the setup page changes it while deckd runs.
-    let cfg = config::load(&deckd_dir().ok()?.join("deckd.toml")).voice;
-    cfg.enabled.then(|| voice::Voice::windows(cfg))
+    let path = deckd_dir().ok()?.join("deckd.toml");
+    if !config::load(&path).voice.enabled {
+        return None;
+    }
+    voice::note_communications(&voice::devices::WinDevices, &path);
+    Some(voice::Voice::windows(config::load(&path).voice))
 }
 
 fn serve_voice(os: &mut actions::WinOs) {
@@ -385,9 +389,6 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
             devices: Box::new(voice::devices::WinDevices),
             ask: Box::new(|a| VOICE_ASKS.lock().unwrap_or_else(|e| e.into_inner()).push(a)),
             state: Box::new(|| *VOICE_STATE.lock().unwrap_or_else(|e| e.into_inner())),
-            job: Default::default(),
-            start_install: Box::new(voice::cable::start),
-            before: None,
         },
     })
 }

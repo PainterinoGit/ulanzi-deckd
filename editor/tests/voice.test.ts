@@ -18,7 +18,7 @@ async function click(sel: string) {
 }
 const voice = (over: object = {}) => ({
   enabled: false, microphone: "", default_microphone: "{mic}", microphones: [{ value: "{mic}", label: "Mikrofon (VM70)" }],
-  cable: true, available: false, monitor: false, install: { state: "idle", error: "" }, ...over,
+  cable: true, available: false, monitor: false, ...over,
 });
 async function open(state: () => object, extra: Record<string, unknown> = {}) {
   const s = service({ "GET /api/status": status(), "GET /api/update": { current: "0.1.0", token: false },
@@ -40,23 +40,22 @@ afterEach(() => {
 });
 
 describe("voice changer setup", () => {
-  it("shows the install step without the cable", async () => {
-    const s = await open(() => voice({ cable: false }), { "POST /api/voice/cable": { started: true } });
-    expect($("#s-voice").textContent).toContain("www.vb-cable.com");
+  it("shows how to install the cable by hand", async () => {
+    await open(() => voice({ cable: false }));
+    expect($("#voice-download").getAttribute("href")).toBe("https://www.vb-cable.com");
+    expect($("#voice-steps").textContent).toContain("Als Administrator");
     expect($("#s-voice").textContent).toContain("VB-CABLE is a donationware, all participations are welcome.");
     expect($<HTMLInputElement>("#voice-on").disabled).toBe(true);
-    await click("#voice-install");
-    expect(s.posts("/api/voice/cable")).toHaveLength(1);
   });
 
   it("moves on by itself once the cable appears", async () => {
     let cable = false;
     await open(() => voice({ cable }));
-    expect($("#voice-install")).not.toBeNull();
+    expect($("#voice-steps")).not.toBeNull();
     cable = true;
     await vi.advanceTimersByTimeAsync(2000);
     await tick();
-    expect($("#voice-install")).toBeNull();
+    expect($("#voice-steps")).toBeNull();
     expect($<HTMLInputElement>("#voice-on").disabled).toBe(false);
   });
 

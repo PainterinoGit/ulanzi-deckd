@@ -12,7 +12,21 @@ pub use engine::Voice;
 /// The microphone of `deckd.toml` becomes the default again if the cable still is; for the guard and the end of
 /// the Windows session, which cannot reach the running voice changer.
 pub fn restore_default(devices: &dyn devices::Devices, deckd_toml: &std::path::Path) {
-    devices::give_back_default(devices, &crate::config::load(deckd_toml).voice.microphone);
+    devices::give_back_default(devices, &crate::config::load(deckd_toml).voice);
+}
+
+/// Before the cable takes the defaults: a communications microphone of its own is written down, to give it back.
+pub fn note_communications(d: &dyn devices::Devices, deckd_toml: &std::path::Path) {
+    let capture = d.capture();
+    let main = d.default_capture();
+    // The cable left over from last time: what is written down still holds.
+    if main.as_deref().is_some_and(|id| devices::is_cable(&capture, id)) {
+        return;
+    }
+    let own = d.capture_comms().filter(|c| main.as_ref() != Some(c) && !devices::is_cable(&capture, c)).unwrap_or_default();
+    if let Err(e) = cable::change(deckd_toml, |v| v.communications = own) {
+        tracing::warn!("voice changer: settings not written: {e:#}");
+    }
 }
 
 /// Windows is ending the session. With the voice changer switched off the microphone is the user's business.

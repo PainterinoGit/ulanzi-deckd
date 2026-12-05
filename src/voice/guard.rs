@@ -2,7 +2,6 @@
 //! "done" means deckd put the microphone back itself; an end without it means deckd died.
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
 
 pub const OPTION: &str = "--voice-guard";
 const DONE: &str = "done";
@@ -24,15 +23,11 @@ impl Guard {
         Command::new(exe).arg(OPTION).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(Guard)
     }
 
-    /// deckd ends cleanly: the guard leaves without doing anything. Waits for that, so that it is gone before a
-    /// restarted deckd takes the microphone again.
+    /// deckd ends cleanly: the guard leaves without doing anything. Nobody waits for it (this runs on the deck
+    /// loop): with "done" in the pipe it never restores, however late it reads it.
     pub fn release(mut self) {
         if let Some(mut line) = self.0.stdin.take() {
             let _ = writeln!(line, "{DONE}");
-        }
-        let until = Instant::now() + Duration::from_secs(2);
-        while matches!(self.0.try_wait(), Ok(None)) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }
@@ -48,6 +43,14 @@ mod tests {
             run(said.as_bytes(), || restored = true);
             assert!(restored, "{said:?}");
         }
+    }
+
+    #[test]
+    fn release_does_not_hold_up_the_caller() {
+        let slow = Command::new("ping").args(["-n", "4", "127.0.0.1"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let start = std::time::Instant::now();
+        Guard(slow).release();
+        assert!(start.elapsed() < std::time::Duration::from_millis(500), "{:?}", start.elapsed());
     }
 
     #[test]

@@ -38,8 +38,24 @@ fn default_device() -> anyhow::Result<IMMDevice> {
 }
 
 fn default_id(flow: EDataFlow) -> anyhow::Result<String> {
+    id_of(default_device_of(flow)?)
+}
+
+fn comms_id(flow: EDataFlow) -> anyhow::Result<String> {
+    id_of(unsafe { enumerator()?.GetDefaultAudioEndpoint(flow, eCommunications)? })
+}
+
+pub fn comms_render_id() -> anyhow::Result<String> {
+    comms_id(eRender)
+}
+
+pub fn comms_capture_id() -> anyhow::Result<String> {
+    comms_id(eCapture)
+}
+
+fn id_of(device: IMMDevice) -> anyhow::Result<String> {
     unsafe {
-        let p = default_device_of(flow)?.GetId()?;
+        let p = device.GetId()?;
         let id = p.to_string();
         CoTaskMemFree(Some(p.0 as _));
         Ok(id?)
@@ -82,8 +98,17 @@ pub fn capture_devices() -> anyhow::Result<Vec<(String, String)>> {
     devices(eCapture)
 }
 
-/// Makes `id` the default playback device for console, multimedia and communications.
+/// Makes `id` the default of its direction for console, multimedia and communications.
 pub fn set_default(id: &str) -> anyhow::Result<()> {
+    set_roles(id, &[eConsole, eMultimedia, eCommunications])
+}
+
+/// The communications default alone.
+pub fn set_comms(id: &str) -> anyhow::Result<()> {
+    set_roles(id, &[eCommunications])
+}
+
+fn set_roles(id: &str, roles: &[ERole]) -> anyhow::Result<()> {
     let e = enumerator()?;
     let hid = HSTRING::from(id);
     // Unknown or unplugged device: fail before touching the current default.
@@ -91,7 +116,7 @@ pub fn set_default(id: &str) -> anyhow::Result<()> {
     let dev = unsafe { e.GetDevice(&hid) }.map_err(|err| anyhow::anyhow!("audio device {id} not available: {err}"))?;
     require_active(id, unsafe { dev.GetState()? }.0)?;
     let policy: IPolicyConfig = unsafe { CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)? };
-    for role in [eConsole, eMultimedia, eCommunications] {
+    for &role in roles {
         unsafe { policy.SetDefaultEndpoint(PCWSTR(hid.as_ptr()), role).ok()? };
     }
     Ok(())

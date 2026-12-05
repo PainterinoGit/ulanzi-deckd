@@ -240,7 +240,7 @@ impl Supervisor {
             }
             Err(e) => {
                 if !self.taken {
-                    give_back_default(self.devices.as_ref(), &self.cfg.microphone);
+                    give_back_default(self.devices.as_ref(), &self.cfg);
                 }
                 self.lost(&e.to_string());
                 true
@@ -265,7 +265,7 @@ impl Supervisor {
             }
         }
         self.running = None;
-        give_back_default(self.devices.as_ref(), &self.cfg.microphone);
+        give_back_default(self.devices.as_ref(), &self.cfg);
     }
 }
 
@@ -328,10 +328,9 @@ impl Voice {
 impl Drop for Voice {
     fn drop(&mut self) {
         self.stop = None;
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-        if let Some(after) = self.after.take() {
+        let died = self.thread.take().is_some_and(|t| t.join().is_err());
+        // A thread that died never gave the default back: dropping the guard without "done" makes it do that.
+        if !died && let Some(after) = self.after.take() {
             after();
         }
     }
@@ -677,6 +676,21 @@ mod tests {
             microphone.fetch_add(1, SeqCst);
             assert_eq!(alive(&mut pulses, start + Duration::from_secs(second)), second < 6, "{second}");
         }
+    }
+
+    #[test]
+    fn a_dead_voice_thread_leaves_the_guard_to_restore() {
+        struct Broken;
+        impl Audio for Broken {
+            fn open(&mut self, _: &Arc<Shared>) -> anyhow::Result<(Box<dyn Running>, String)> {
+                panic!("the audio library fell over")
+            }
+        }
+        let released = Arc::new(AtomicBool::new(false));
+        let seen = released.clone();
+        let voice = Voice::start(cfg(), Box::new(Fake::with(MIC.0)), Box::new(Broken)).then(move || seen.store(true, SeqCst));
+        drop(voice);
+        assert!(!released.load(SeqCst), "without \"done\" the guard gives the microphone back");
     }
 
     #[test]

@@ -100,7 +100,7 @@ fn config_text(text: &str) -> String {
             let set = |key: &&str| l.trim_start().strip_prefix(*key)
                 .and_then(|rest| rest.trim_start().strip_prefix('='))
                 .is_some_and(|value| value.trim() != "\"\"");
-            match ["client_id", "microphone", "playback_before"].into_iter().find(set) {
+            match ["client_id", "microphone", "playback_before", "communications", "playback_communications_before"].into_iter().find(set) {
                 Some(key) => format!("{key} = \"<set>\""),
                 None => l.to_string(),
             }

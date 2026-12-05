@@ -12,7 +12,7 @@
   let { unsaved, beat }: { unsaved: boolean; beat: unknown } = $props();
   type View = {
     enabled: boolean; microphone: string; default_microphone: string; microphones: { value: string; label: string }[];
-    cable: boolean; available: boolean; monitor: boolean; install: { state: string; error: string };
+    cable: boolean; available: boolean; monitor: boolean;
   };
   let v = $state.raw<View | null>(null);
   let problem = $state(""), pages = $state(""), busy = $state(false);
@@ -21,7 +21,6 @@
     const known = (id: string) => v?.microphones.some((m) => m.value === id);
     return v ? [v.microphone, v.default_microphone].find(known) ?? "" : "";
   });
-  const installing = $derived(v?.install.state === "downloading" || v?.install.state === "waiting");
 
   async function look() {
     const r = await api("GET", "/api/voice");
@@ -62,9 +61,9 @@
   <h2>{t("voice")}</h2>
   {#if v && !v.cable}
     <p class="hint">{t("voiceCableWhat")}</p>
-    <p class="hint">VB-Audio, <a href="https://www.vb-cable.com" target="_blank" rel="noreferrer">www.vb-cable.com</a>. VB-CABLE is a donationware, all participations are welcome. {t("voiceCablePaid")}</p>
-    <div class="row"><button type="button" id="voice-install" disabled={busy || installing} onclick={() => send("/api/voice/cable", {})}>{t("voiceInstall")}</button></div>
-    {#if v.install.state !== "idle"}<p class="st" class:bad={v.install.state === "failed"} id="voice-install-st" role="status">{t("voiceInstall_" + v.install.state, v.install.error)}</p>{/if}
+    <p class="hint">VB-Audio, <a id="voice-download" href="https://www.vb-cable.com" target="_blank" rel="noreferrer">www.vb-cable.com</a>. VB-CABLE is a donationware, all participations are welcome. {t("voiceCablePaid")}</p>
+    <ol class="hint" id="voice-steps"><li>{t("voiceStep1")}</li><li>{t("voiceStep2")}</li><li>{t("voiceStep3")}</li></ol>
+    <p class="hint">{t("voiceStepsAfter")}</p>
   {:else if v}
     <p class="st">{t("voiceCableOk")}</p>
   {/if}
