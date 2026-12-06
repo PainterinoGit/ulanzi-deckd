@@ -87,6 +87,15 @@ pub fn catalog() -> &'static [Action] {
     ALL.get_or_init(build)
 }
 
+/// The user's own mods as keys of the voice group, for the editor; after the built-in ones.
+pub fn custom_actions() -> Vec<Value> {
+    crate::voice::library::get().mods.iter().map(|m| {
+        let id = format!("{}{}", crate::voice::ACTION, m.id);
+        let preview = drawn(&id);
+        json!({"id": id, "group": "voice", "name": m.name, "states": 2, "fields": [], "defaults": {}, "example": {}, "display": false, "drawn": preview})
+    }).collect()
+}
+
 /// The key as the deck draws it, with sample values (sound on, 42 %).
 fn drawn(id: &str) -> Option<Drawn> {
     use base64::Engine;

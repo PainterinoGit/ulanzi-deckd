@@ -44,20 +44,6 @@ impl Block {
             plain => plain,
         }
     }
-
-    /// The type word as written in the file; for logs, never the user's names.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Block::Pitch { .. } => "pitch",
-            Block::Robot => "robot",
-            Block::Vocoder => "vocoder",
-            Block::Echo { .. } => "echo",
-            Block::Reverb { .. } => "reverb",
-            Block::Filter { .. } => "filter",
-            Block::Drive { .. } => "drive",
-            Block::Wobble { .. } => "wobble",
-        }
-    }
 }
 
 struct Filtered(Filter);

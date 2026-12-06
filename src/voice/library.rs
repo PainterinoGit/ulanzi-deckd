@@ -173,6 +173,9 @@ pub fn stale(path: &Path) -> bool {
 pub fn save(path: &Path, mods: &[CustomMod]) -> anyhow::Result<()> {
     let lib = parse(&render(mods));
     anyhow::ensure!(lib.skipped.is_empty() && lib.mods.len() == mods.len(), "die Mods sind nicht gültig");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, render(&lib.mods))?;
     std::fs::rename(&tmp, path)?;

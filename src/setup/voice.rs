@@ -86,3 +86,22 @@ impl VoicePanel {
         Ok(Ok(()))
     }
 }
+
+/// Own mods, their templates and what was left out of the file, for the editor.
+pub fn mods_view() -> Value {
+    use crate::voice::library;
+    let lib = library::get();
+    json!({
+        "mods": lib.mods,
+        "templates": library::templates(),
+        "skipped": lib.skipped,
+        "limits": {"mods": library::MAX_MODS, "blocks": library::MAX_BLOCKS, "name": library::MAX_NAME},
+    })
+}
+
+/// The mods of a `PUT /api/mods` body; Err is the German reason for a 400. Nothing is left out silently here: a
+/// request with one bad mod is refused as a whole.
+pub fn mods_from_request(body: &Value) -> Result<Vec<crate::voice::library::CustomMod>, String> {
+    let lib = crate::voice::library::parse(&body.to_string());
+    if lib.skipped.is_empty() { Ok(lib.mods) } else { Err(lib.skipped.join(" ")) }
+}

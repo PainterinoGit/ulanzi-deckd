@@ -98,6 +98,8 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
                 Ok(()) => return Outcome::StateChanged,
                 Err(e) => Err(e),
             },
+            // A deleted own mod: its id is made of the user's name, so it stays out of the log.
+            None if a.starts_with("com.deckd.voice.custom.") => return Outcome::Ignored,
             None => {
                 tracing::info!("no handler for {a}");
                 return Outcome::Ignored;
@@ -278,6 +280,15 @@ mod tests {
             assert_eq!((out, os.voice.last()), (Outcome::StateChanged, Some(&want)), "{kind}");
         }
         assert_eq!(press(&key("com.deckd.voice.nothing", json!({})), &mut nav, &mut os, &|_| true), Outcome::Ignored);
+    }
+
+    #[test]
+    fn voice_key_of_a_missing_own_mod_does_nothing() {
+        let _own = crate::voice::library::tests::serial();
+        crate::voice::library::set(Default::default());
+        let (mut os, mut nav) = (FakeOs::default(), Navigator::new("a".into()));
+        let out = press(&key("com.deckd.voice.custom.weg", json!({})), &mut nav, &mut os, &|_| true);
+        assert_eq!((out, os.voice.len()), (Outcome::Ignored, 0));
     }
 
     #[test]
