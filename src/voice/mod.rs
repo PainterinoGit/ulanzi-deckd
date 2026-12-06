@@ -1,5 +1,6 @@
 //! Voice changer: the microphone through one effect into a virtual cable.
 
+pub mod blocks;
 pub mod cable;
 pub mod devices;
 pub mod dsp;

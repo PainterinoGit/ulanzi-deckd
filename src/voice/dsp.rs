@@ -9,7 +9,12 @@ pub trait Effect: Send {
 
 /// A mod, levelled like speech before and after it.
 pub fn effect(m: Mod, rate: u32) -> Box<dyn Effect> {
-    Box::new(Levelled { before: Level::new(rate, 0.01), inner: raw(m, rate), after: Level::new(rate, 0.002) })
+    levelled(raw(m, rate), rate)
+}
+
+/// `inner` between two level controls.
+pub fn levelled(inner: Box<dyn Effect>, rate: u32) -> Box<dyn Effect> {
+    Box::new(Levelled { before: Level::new(rate, 0.01), inner, after: Level::new(rate, 0.002) })
 }
 
 /// The mod alone, without levelling.
@@ -150,6 +155,10 @@ impl Filter {
 
     pub fn low(rate: u32, f: f32, order: usize) -> Self {
         Filter(Self::sections(rate, f, order, false).collect())
+    }
+
+    pub fn high(rate: u32, f: f32, order: usize) -> Self {
+        Filter(Self::sections(rate, f, order, true).collect())
     }
 
     pub fn band(rate: u32, lo: f32, hi: f32, order: usize) -> Self {
@@ -370,7 +379,7 @@ impl Effect for Underwater {
 }
 
 /// The voice shapes a chord of saws, band by band.
-struct Vocoder {
+pub(super) struct Vocoder {
     bands: Vec<(Filter, Filter, f32)>,
     saws: [(f32, f32); 3],
     noise: Noise,
@@ -378,7 +387,7 @@ struct Vocoder {
 }
 
 impl Vocoder {
-    fn new(rate: u32) -> Self {
+    pub(super) fn new(rate: u32) -> Self {
         const BANDS: i32 = 28;
         let edge = |i: i32| 100.0 * 80f32.powf(i as f32 / BANDS as f32);
         let bands = (0..BANDS).map(|i| {
