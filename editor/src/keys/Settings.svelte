@@ -69,6 +69,8 @@
       k.icons = list;
     });
   }
+  /** The groups of the actions in catalog order: the dropdown shows what belongs together. */
+  const groups = $derived([...new Set(catalog.filter((a) => a.id !== FOLDER).map((a) => a.group))]);
 </script>
 
 {#if key}
@@ -80,7 +82,9 @@
     {#if known && known.id !== FOLDER && known.id !== BACK}
       <div class="field"><label for="s-action">{t("action")}</label>
         <select id="s-action" value={key.action} onchange={(e) => setAction(e.currentTarget.value)}>
-          {#each catalog.filter((a) => a.id !== FOLDER) as a}<option value={a.id}>{a.name}</option>{/each}
+          {#each groups as g (g)}
+            <optgroup label={t("group_" + g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER) as a}<option value={a.id}>{a.name}</option>{/each}</optgroup>
+          {/each}
         </select></div>
     {/if}
 

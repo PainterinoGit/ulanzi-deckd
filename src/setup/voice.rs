@@ -12,6 +12,8 @@ pub enum Ask {
     Reload,
     /// "Mich hören" on or off.
     Monitor(bool),
+    /// Try a mod, or back to the normal voice.
+    Mod(Option<crate::voice::Mod>),
 }
 
 pub struct VoicePanel {
@@ -51,6 +53,8 @@ impl VoicePanel {
             "cable": find_cable(self.devices.as_ref()).is_some(),
             "available": state.available,
             "monitor": state.monitor,
+            "active": state.active.map(|m| m.id()),
+            "mods": crate::voice::Mod::ALL.iter().map(|m| json!({"id": m.id(), "name": m.name()})).collect::<Vec<_>>(),
         })
     }
 

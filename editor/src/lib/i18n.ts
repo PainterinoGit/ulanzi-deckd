@@ -55,6 +55,7 @@ const T: Record<string, string> = {
     voiceStep2: "VBCABLE_Setup_x64.exe mit Rechtsklick „Als Administrator ausführen“ und „Install Driver“ klicken.",
     voiceStep3: "Windows neu starten, wenn der Installer das verlangt.",
     voiceStepsAfter: "Diese Seite dabei vorher offen haben: deckd merkt sich Lautsprecher und Mikrofon, stellt sie zurück, sobald das Kabel da ist, und richtet es ein.",
+    voiceTry: "Mods ausprobieren", voiceTryHint: "Ein Klick schaltet den Mod ein, der nächste wieder aus. Zum Hören „Mich hören“ einschalten, mit Kopfhörern.",
     voiceMic: "Dein Mikrofon",voiceOn: "Voicechanger eingeschaltet", voiceGone: "Nicht verfügbar: Mikrofon oder VB-CABLE fehlt.",
     voiceMonitor: "Mich hören", voiceMonitorHint: "Mit Kopfhörern, sonst pfeift es. Was du hörst, hört auch der Stream (Desktop-Audio).",
     voiceStandard: "In Discord, OBS und Spielen das Mikrofon „Standard“ wählen. Fest gewählte Geräte bleiben unverändert.", voiceWithout: "Läuft deckd nicht, ist nur das normale Mikrofon zu hören.",

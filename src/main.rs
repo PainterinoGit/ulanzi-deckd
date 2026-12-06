@@ -284,6 +284,14 @@ fn serve_voice(os: &mut actions::WinOs) {
                 os.voice = None;
                 os.voice = start_voice();
             }
+            setup::voice::Ask::Mod(m) => {
+                let now = os.voice_state();
+                match m {
+                    Some(m) if now.active != Some(m) => drop(os.voice(voice::Cmd::Toggle(m))),
+                    None if now.active.is_some() => drop(os.voice(voice::Cmd::Normal)),
+                    _ => {}
+                }
+            }
             setup::voice::Ask::Monitor(on) => {
                 let now = os.voice_state();
                 if now.enabled && now.monitor != on {

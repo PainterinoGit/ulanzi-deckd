@@ -12,7 +12,7 @@
   let { unsaved, beat }: { unsaved: boolean; beat: unknown } = $props();
   type View = {
     enabled: boolean; microphone: string; default_microphone: string; microphones: { value: string; label: string }[];
-    cable: boolean; available: boolean; monitor: boolean;
+    cable: boolean; available: boolean; monitor: boolean; active: string | null; mods: { id: string; name: string }[];
   };
   let v = $state.raw<View | null>(null);
   let problem = $state(""), pages = $state(""), busy = $state(false);
@@ -78,6 +78,13 @@
   <label class="switch"><input type="checkbox" id="voice-monitor" role="switch" checked={v?.monitor ?? false} disabled={busy || !v?.enabled || !v.available}
     onchange={(e) => send("/api/voice/monitor", { on: e.currentTarget.checked })}> <span>{t("voiceMonitor")}</span></label>
   <p class="hint">{t("voiceMonitorHint")}</p>
+  <div class="row" id="voice-mods" role="group" aria-label={t("voiceTry")}>
+    {#each v?.mods ?? [] as m (m.id)}
+      <button type="button" class="secondary" id="voice-mod-{m.id}" aria-pressed={v?.active === m.id} disabled={busy || !v?.enabled || !v.available}
+        onclick={() => send("/api/voice/mod", { mod: v?.active === m.id ? null : m.id })}>{m.name}</button>
+    {/each}
+  </div>
+  <p class="hint">{t("voiceTryHint")}</p>
   <p class="hint">{t("voiceStandard")}</p>
   <p class="hint">{t("voiceWithout")}</p>
   <div class="row"><button type="button" class="secondary" id="voice-page" disabled={busy || unsaved} onclick={createPages}>{t("voicePages")}</button></div>

@@ -18,7 +18,8 @@ async function click(sel: string) {
 }
 const voice = (over: object = {}) => ({
   enabled: false, microphone: "", default_microphone: "{mic}", microphones: [{ value: "{mic}", label: "Mikrofon (VM70)" }],
-  cable: true, available: false, monitor: false, ...over,
+  cable: true, available: false, monitor: false, active: null,
+  mods: [{ id: "demon", name: "Dämon" }, { id: "echo", name: "Echo" }], ...over,
 });
 async function open(state: () => object, extra: Record<string, unknown> = {}) {
   const s = service({ "GET /api/status": status(), "GET /api/update": { current: "0.1.0", token: false },
@@ -46,6 +47,24 @@ describe("voice changer setup", () => {
     expect($("#voice-steps").textContent).toContain("Als Administrator");
     expect($("#s-voice").textContent).toContain("VB-CABLE is a donationware, all participations are welcome.");
     expect($<HTMLInputElement>("#voice-on").disabled).toBe(true);
+  });
+
+  it("tries a mod with one click and ends it with the next", async () => {
+    let active: string | null = null;
+    const s = await open(() => voice({ enabled: true, available: true, active }), { "POST /api/voice/mod": (c: any) => ((active = c.body.mod), { ok: true }) });
+    expect($("#voice-mods").textContent).toContain("Dämon");
+    await click("#voice-mod-demon");
+    expect(s.posts("/api/voice/mod")[0].body).toEqual({ mod: "demon" });
+    await vi.advanceTimersByTimeAsync(2000);
+    await tick();
+    expect($("#voice-mod-demon").getAttribute("aria-pressed")).toBe("true");
+    await click("#voice-mod-demon");
+    expect(s.posts("/api/voice/mod")[1].body).toEqual({ mod: null });
+  });
+
+  it("offers no mod to try while the voice changer is off", async () => {
+    await open(() => voice({ enabled: false }));
+    expect($<HTMLButtonElement>("#voice-mod-demon").disabled).toBe(true);
   });
 
   it("moves on by itself once the cable appears", async () => {

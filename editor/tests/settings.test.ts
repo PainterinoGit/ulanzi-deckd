@@ -70,6 +70,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const voiceAction = { ...action("com.deckd.voice.demon", {}, 1), group: "voice", name: "Dämon" };
+
+describe("action list", () => {
+  it("sorts the actions into their groups in the dropdown", async () => {
+    setup(undefined, { "GET /api/editor/catalog": [...catalog, voiceAction] });
+    await open("2_0");
+    const groups = [...document.querySelectorAll("#s-action optgroup")].map((g) => [g.getAttribute("label"), g.querySelectorAll("option").length]);
+    expect(groups).toEqual([["System", 3], ["Voicechanger", 1]]);
+  });
+});
+
 describe("key settings", () => {
   it("draws every kind of field from the catalogue", async () => {
     setup();

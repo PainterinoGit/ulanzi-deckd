@@ -120,6 +120,20 @@ impl Api {
                 },
                 None => return bad_json(),
             },
+            ("POST", "/api/voice/mod") => {
+                // `{"mod": null}` is the normal voice.
+                let asked = parsed().and_then(|v| match v.get("mod")? {
+                    serde_json::Value::Null => Some(None),
+                    m => m.as_str().and_then(crate::voice::Mod::from_id).map(Some),
+                });
+                match asked {
+                    Some(m) => {
+                        (self.voice.ask)(super::voice::Ask::Mod(m));
+                        Ok(json!({"ok": true}))
+                    }
+                    None => return bad_json(),
+                }
+            }
             ("POST", "/api/voice/monitor") => match parsed().and_then(|v| v["on"].as_bool()) {
                 Some(on) => {
                     (self.voice.ask)(super::voice::Ask::Monitor(on));
@@ -570,6 +584,23 @@ mod tests {
         assert!(crate::config::load(&e.dir.join("cfg").join("deckd.toml")).voice.enabled);
         assert_eq!(api.handle("POST", "/api/voice/monitor", br#"{"on":true}"#).0, 200);
         assert_eq!(*asked.lock().unwrap(), [Ask::Reload, Ask::Monitor(true)]);
+    }
+
+    #[test]
+    fn voice_api_tries_a_mod_and_refuses_unknown_ones() {
+        use crate::setup::voice::Ask;
+        use crate::voice::Mod;
+        let e = Env::new("vt");
+        let asked = Asked::default();
+        let mut api = e.api();
+        api.voice = e.panel(asked.clone());
+        assert_eq!(api.handle("POST", "/api/voice/mod", br#"{"mod":"demon"}"#).0, 200);
+        assert_eq!(api.handle("POST", "/api/voice/mod", br#"{"mod":null}"#).0, 200);
+        assert_eq!(api.handle("POST", "/api/voice/mod", br#"{"mod":"normal"}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/voice/mod", br#"{}"#).0, 400);
+        assert_eq!(*asked.lock().unwrap(), [Ask::Mod(Some(Mod::Demon)), Ask::Mod(None)]);
+        let (_, v) = json(api.handle("GET", "/api/voice", b""));
+        assert_eq!(v["mods"].as_array().unwrap().len(), 10);
     }
 
     #[test]
