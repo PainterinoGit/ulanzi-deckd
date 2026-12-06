@@ -73,6 +73,8 @@
   button:active { transform: translateY(1px); }
   button:disabled { opacity: .5; cursor: default; filter: none; transform: none; }
   button.secondary { background: var(--muted); color: var(--text); border: 1px solid var(--line-strong); }
+  /* A switched-on choice (the mod being tried): purple, like the mod keys on the deck. */
+  button[aria-pressed="true"] { background: #7e22ce; border-color: #a855f7; color: #fff; }
 
   .switch { display: flex; gap: var(--s3); align-items: center; cursor: pointer; min-height: 44px; font-weight: 500; }
   .switch input { appearance: none; width: 44px; height: 24px; border-radius: 99px; background: var(--muted); border: 1px solid var(--line-strong);

@@ -56,7 +56,7 @@ const T: Record<string, string> = {
     voiceStep3: "Windows neu starten, wenn der Installer das verlangt.",
     voiceStepsAfter: "Diese Seite dabei vorher offen haben: deckd merkt sich Lautsprecher und Mikrofon, stellt sie zurück, sobald das Kabel da ist, und richtet es ein.",
     voiceTry: "Mods ausprobieren", voiceTryHint: "Ein Klick schaltet den Mod ein, der nächste wieder aus. Zum Hören „Mich hören“ einschalten, mit Kopfhörern.",
-    tabMods: "Mods", modsTitle: "Eigene Mods",
+    tabMods: "Voicechanger", modsTitle: "Voicechanger: eigene Mods",
     modsGuide: "Ein Mod ist eine Kette aus Bausteinen, die nacheinander auf deine Stimme wirken: erst Tonhöhe, dann zum Beispiel Echo. Bau einen Mod, speichere ihn und höre ihn mit „Anhören“ ab (Voicechanger an, „Mich hören“ mit Kopfhörern). Mit „Als Taste anlegen“ landet er auf dem Deck. VST3-Plugins als weitere Mods sind geplant.",
     modNone: "Noch kein eigener Mod.", modNew: "Neuer Mod", modNewButton: "Neu", modFromTemplate: "Aus Vorlage …", modName: "Name", modCopy: "(Kopie)", modCopyButton: "Kopieren",
     modsFull: "Mehr als {0} Mods sind nicht möglich.", blockAdd: "Baustein hinzufügen", blockAddChoose: "Baustein wählen …", blocksFull: "Höchstens {0} Bausteine.", modUp: "Nach oben", modDown: "Nach unten",
