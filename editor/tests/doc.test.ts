@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addFolder, addKey, addModKey, addVoicePages, copyKey, deleteKey, deletePage, moveKey, pageTree, renamePage, SLOTS } from "../src/lib/doc";
+import { addFolder, addKey, copyKey, deleteKey, deletePage, moveKey, pageTree, renamePage, SLOTS } from "../src/lib/doc";
 import { mergeParams, updateKey as changed } from "../src/lib/doc";
 import { sample as base } from "./sample";
 import { action, sample } from "./sample";
@@ -98,20 +98,3 @@ describe("mergeParams", () => {
     expect(mergeParams(saved, gone, theirs)).toBeNull();
   });
 });
-
-describe("addModKey", () => {
-  it("takes the first free key of the Voicechanger pages, else of the start page, else nothing", () => {
-    const plain = sample();
-    const onStart = addModKey(plain, "custom.hoch", "Hoch")!;
-    expect(onStart.pages.main.keys["2_0"]).toMatchObject({ action: "com.deckd.voice.custom.hoch", title: "Hoch" });
-    const withPage = addVoicePages(plain)!;
-    const more = Object.keys(withPage.pages).find((k) => withPage.pages[k].name === "Mehr Mods")!;
-    const onPage = addModKey(withPage, "custom.hoch", "Hoch")!;
-    expect(Object.values(onPage.pages[more].keys).some((k) => k.action === "com.deckd.voice.custom.hoch"), "the Voicechanger page is full as created").toBe(true);
-    expect(Object.values(onPage.pages.main.keys).some((k) => k.action === "com.deckd.voice.custom.hoch")).toBe(false);
-    const full = sample();
-    for (const slot of SLOTS) full.pages.main.keys[slot] ??= full.pages.main.keys["1_0"];
-    expect(addModKey(full, "custom.hoch", "Hoch")).toBeNull();
-  });
-});
-

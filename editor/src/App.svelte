@@ -5,13 +5,12 @@
   import Icon from "./lib/Icon.svelte";
   import { createStore } from "./lib/store.svelte";
   import type { Drafts } from "./setup/drafts";
-  import Mods from "./mods/Mods.svelte";
   import Setup from "./setup/Setup.svelte";
 
   const store = createStore();
   // What was typed in the setup stays while the other view is open (never the secret).
   const drafts: Drafts = $state({ discordId: "", devices: [], discordLoggedIn: false });
-  const read = () => (location.hash === "#keys" ? "keys" : location.hash === "#mods" ? "mods" : "setup");
+  const read = () => (location.hash === "#keys" ? "keys" : "setup");
   let view = $state(read());
   let closing = $state(false);
   document.documentElement.lang = "de";
@@ -43,7 +42,6 @@
     <strong class="brand">deckd</strong>
     <nav class="tabs">
       <a href="#keys" aria-current={view === "keys" ? "page" : undefined}>{t("tabKeys")}</a>
-      <a href="#mods" aria-current={view === "mods" ? "page" : undefined}>{t("tabMods")}</a>
       <a href="#setup" aria-current={view === "setup" ? "page" : undefined}>{t("title")}</a>
     </nav>
     <div class="saving">
@@ -59,8 +57,6 @@
   {/if}
   {#if view === "keys"}
     <Keys {store} />
-  {:else if view === "mods"}
-    <Mods unsaved={!!store.doc && store.dirty} />
   {:else}
     <div class="scroll"><Setup {drafts} unsaved={!!store.doc && store.dirty} /></div>
   {/if}

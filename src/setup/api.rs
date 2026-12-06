@@ -659,8 +659,6 @@ mod tests {
     fn voice_api_tries_a_mod_and_refuses_unknown_ones() {
         use crate::setup::voice::Ask;
         use crate::voice::Mod;
-        let _own = crate::voice::library::tests::serial();
-        crate::voice::library::set(Default::default());
         let e = Env::new("vt");
         let asked = Asked::default();
         let mut api = e.api();
@@ -672,11 +670,6 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), [Ask::Mod(Some(Mod::Demon)), Ask::Mod(None)]);
         let (_, v) = json(api.handle("GET", "/api/voice", b""));
         assert_eq!(v["mods"].as_array().unwrap().len(), 10);
-        put_mods(&mut api, r#"{"mods":[{"name":"Hoch","blocks":[]}]}"#);
-        let (_, v) = json(api.handle("GET", "/api/voice", b""));
-        assert_eq!(v["mods"][10], json!({"id": "custom.hoch", "name": "Hoch", "custom": true}));
-        assert_eq!(api.handle("POST", "/api/voice/mod", br#"{"mod":"custom.hoch"}"#).0, 200);
-        crate::voice::library::set(Default::default());
     }
 
     #[test]

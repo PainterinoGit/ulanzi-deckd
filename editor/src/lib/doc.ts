@@ -105,17 +105,6 @@ export function addVoicePages(doc: Doc): Doc | null {
   return fill(more.doc, more.page, [["underwater", "Unterwasser"], ["stadium", "Stadion"], ["echo", "Echo"]]);
 }
 
-/** A key for an own mod on the first free place of the page "Voicechanger", then "Mehr Mods" (the first is full as
- *  created), then the start page; null if none is free. */
-export function addModKey(doc: Doc, id: string, title: string): Doc | null {
-  const named = (name: string) => Object.keys(doc.pages).find((k) => doc.pages[k].name === name);
-  for (const page of [named("Voicechanger"), named("Mehr Mods"), doc.start_page]) {
-    const slot = page && SLOTS.find((s) => !doc.pages[page].keys[s]);
-    if (slot) return pasteKey(doc, page!, slot, newKey(doc, VOICE + id, title, {}));
-  }
-  return null;
-}
-
 export function renamePage(doc: Doc, id: string, name: string): Doc {
   return edit(doc, (d) => void (d.pages[id].name = name));
 }
