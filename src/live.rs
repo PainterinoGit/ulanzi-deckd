@@ -51,7 +51,7 @@ pub fn voice_view(kind: &str, s: &crate::voice::State, font: &serde_json::Value)
 <g stroke="{ink}" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round">{symbol}</g>
 </svg>"##
     );
-    let text = Mod::from_id(kind).map(|m| m.name()).or_else(|| SWITCHES.iter().find(|(id, _)| *id == kind).map(|(_, n)| *n));
+    let text = Mod::from_id(kind).map(|m| m.name().into_owned()).or_else(|| SWITCHES.iter().find(|(id, _)| *id == kind).map(|(_, n)| n.to_string()));
     KeyView { text: text.unwrap_or_default().into(), font: font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
 }
 

@@ -8,8 +8,23 @@ pub trait Effect: Send {
 }
 
 /// A mod, levelled like speech before and after it.
+#[cfg(test)]
 pub fn effect(m: Mod, rate: u32) -> Box<dyn Effect> {
-    levelled(raw(m, rate), rate)
+    effect_of(m, rate).unwrap_or_else(|| levelled(Box::new(Unchanged), rate))
+}
+
+/// None for an own mod that is not in the library (any more).
+pub fn effect_of(m: Mod, rate: u32) -> Option<Box<dyn Effect>> {
+    match m {
+        Mod::Custom(i) => super::library::get().mods.get(i as usize).map(|c| super::blocks::build(&c.blocks, rate)),
+        built_in => Some(levelled(raw(built_in, rate), rate)),
+    }
+}
+
+struct Unchanged;
+
+impl Effect for Unchanged {
+    fn process(&mut self, _: &mut [f32]) {}
 }
 
 /// `inner` between two level controls.
@@ -30,6 +45,8 @@ fn raw(m: Mod, rate: u32) -> Box<dyn Effect> {
         Mod::Robot => Box::new(Robot::new()),
         Mod::Demon => Box::new(Demon::new(rate)),
         Mod::Alien => Box::new(Alien::new(rate)),
+        // Own mods are built by `effect_of`.
+        Mod::Custom(_) => Box::new(Unchanged),
     }
 }
 
@@ -441,7 +458,7 @@ impl Chain {
     }
 
     pub fn set(&mut self, m: Option<Mod>) {
-        self.effect = m.map(|m| effect(m, self.rate));
+        self.effect = m.and_then(|m| effect_of(m, self.rate));
         self.slow = 0;
     }
 

@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn every_voice_key_is_listed() {
         let ids: Vec<&str> = catalog().iter().filter(|a| a.group == "voice").map(|a| a.id).collect();
-        let want: Vec<String> = ["normal", "mute", "monitor", "chat"].into_iter().chain(crate::voice::Mod::ALL.map(|m| m.id()))
+        let want: Vec<String> = ["normal", "mute", "monitor", "chat"].map(String::from).into_iter().chain(crate::voice::Mod::ALL.map(|m| m.id().into_owned()))
             .map(|k| format!("com.deckd.voice.{k}")).collect();
         assert_eq!(ids, want);
     }
