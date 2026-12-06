@@ -54,7 +54,8 @@ impl VoicePanel {
             "available": state.available,
             "monitor": state.monitor,
             "active": state.active.map(|m| m.id()),
-            "mods": crate::voice::Mod::ALL.iter().map(|m| json!({"id": m.id(), "name": m.name()})).collect::<Vec<_>>(),
+            "mods": crate::voice::Mod::ALL.iter().map(|m| json!({"id": m.id(), "name": m.name()}))
+                .chain(crate::voice::library::get().mods.iter().map(|m| json!({"id": m.id, "name": m.name, "custom": true}))).collect::<Vec<_>>(),
         })
     }
 
