@@ -1,12 +1,10 @@
 //! Voice changer: the microphone through one effect into a virtual cable.
 
-pub mod blocks;
 pub mod cable;
 pub mod devices;
 pub mod dsp;
 pub mod engine;
 pub mod guard;
-pub mod library;
 pub mod spectral;
 
 pub use engine::Voice;
@@ -61,8 +59,6 @@ pub enum Mod {
     Underwater,
     Stadium,
     Echo,
-    /// The user's own mod at this place of `library::get()`.
-    Custom(u8),
 }
 
 impl Mod {
@@ -70,7 +66,6 @@ impl Mod {
 
     fn texts(self) -> (&'static str, &'static str) {
         match self {
-            Mod::Custom(_) => ("", ""),
             Mod::Demon => ("demon", "Dämon"),
             Mod::Chipmunk => ("chipmunk", "Chipmunk"),
             Mod::High => ("high", "Hohe Stimme"),
@@ -84,25 +79,16 @@ impl Mod {
         }
     }
 
-    pub fn id(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Mod::Custom(i) => library::get().mods.get(i as usize).map(|m| m.id.clone()).unwrap_or_default().into(),
-            built_in => built_in.texts().0.into(),
-        }
+    pub fn id(self) -> &'static str {
+        self.texts().0
     }
 
-    pub fn name(self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Mod::Custom(i) => library::get().mods.get(i as usize).map(|m| m.name.clone()).unwrap_or_default().into(),
-            built_in => built_in.texts().1.into(),
-        }
+    pub fn name(self) -> &'static str {
+        self.texts().1
     }
 
     pub fn from_id(id: &str) -> Option<Mod> {
-        Mod::ALL.into_iter().find(|m| m.id() == id).or_else(|| {
-            let at = library::get().mods.iter().position(|m| m.id == id)?;
-            u8::try_from(at).ok().map(Mod::Custom)
-        })
+        Mod::ALL.into_iter().find(|m| m.id() == id)
     }
 }
 
@@ -201,7 +187,7 @@ mod tests {
     #[test]
     fn ids_name_every_mod_once() {
         for m in Mod::ALL {
-            assert_eq!(Mod::from_id(&m.id()), Some(m));
+            assert_eq!(Mod::from_id(m.id()), Some(m));
         }
         assert_eq!(Mod::from_id("normal"), None);
     }

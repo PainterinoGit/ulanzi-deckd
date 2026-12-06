@@ -51,10 +51,7 @@ pub fn voice_view(kind: &str, s: &crate::voice::State, font: &serde_json::Value)
 <g stroke="{ink}" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round">{symbol}</g>
 </svg>"##
     );
-    let text = Mod::from_id(kind).map(|m| m.name().into_owned())
-        .or_else(|| SWITCHES.iter().find(|(id, _)| *id == kind).map(|(_, n)| n.to_string()))
-        // A key of an own mod that was deleted.
-        .or_else(|| kind.starts_with("custom.").then(|| "Mod fehlt".to_string()));
+    let text = Mod::from_id(kind).map(|m| m.name()).or_else(|| SWITCHES.iter().find(|(id, _)| *id == kind).map(|(_, n)| *n));
     KeyView { text: text.unwrap_or_default().into(), font: font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
 }
 
@@ -74,8 +71,6 @@ fn voice_symbol(kind: &str) -> &'static str {
         "echo" => r#"<path d="M62 76 Q86 98 62 120 M90 62 Q126 98 90 134 M118 48 Q166 98 118 148"/>"#,
         "mute" => r#"<rect x="82" y="46" width="32" height="60" rx="16"/><path d="M66 94 Q66 126 98 126 Q130 126 130 94 M98 126 V148 M80 148 H116 M54 52 L142 140"/>"#,
         "monitor" => r#"<path d="M56 116 V96 Q56 54 98 54 Q140 54 140 96 V116"/><rect x="48" y="108" width="24" height="36" rx="8"/><rect x="124" y="108" width="24" height="36" rx="8"/>"#,
-        // Own mods: three sliders.
-        k if k.starts_with("custom.") => r#"<path d="M64 50 V146 M98 50 V146 M132 50 V146"/><rect x="52" y="104" width="24" height="16" rx="5"/><rect x="86" y="68" width="24" height="16" rx="5"/><rect x="120" y="92" width="24" height="16" rx="5"/>"#,
         "chat" => r#"<path d="M50 56 H146 V122 H100 L74 146 V122 H50 Z M90 104 V74 L116 68 V98 M82 104 H90 M108 98 H116"/>"#,
         _ => MIC,
     }
@@ -125,22 +120,6 @@ mod tests {
 
     fn svg_of(kind: &str, s: &crate::voice::State) -> String {
         String::from_utf8(voice_view(kind, s, &serde_json::json!({})).icon.unwrap().1).unwrap()
-    }
-
-    #[test]
-    fn own_mods_are_drawn_like_the_others() {
-        use crate::voice::{library::{self, CustomMod}, Mod, State};
-        let _own = library::tests::serial();
-        library::set(library::Library { mods: vec![CustomMod { id: "custom.hoch".into(), name: "Hoch".into(), blocks: vec![] }], skipped: vec![] });
-        let ready = State { enabled: true, available: true, ..Default::default() };
-        let on = State { active: Some(Mod::Custom(0)), ..ready };
-        let view = |s: &State| voice_view("custom.hoch", s, &serde_json::json!({}));
-        assert_eq!(view(&ready).text, "Hoch");
-        let (a, b) = (String::from_utf8(view(&ready).icon.unwrap().1).unwrap(), String::from_utf8(view(&on).icon.unwrap().1).unwrap());
-        assert!(b.contains("#a855f7") && !a.contains("#a855f7"), "framed in purple only while on");
-        assert_ne!(a, svg_of("echo", &ready), "its own symbol, not the microphone");
-        assert_eq!(voice_view("custom.weg", &on, &serde_json::json!({})).text, "Mod fehlt");
-        library::set(Default::default());
     }
 
     #[test]

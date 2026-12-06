@@ -275,28 +275,6 @@ fn start_voice() -> Option<voice::Voice> {
     Some(voice::Voice::windows(config::load(&path).voice))
 }
 
-/// Own mods: hand edits of mods.json are picked up (looked at every 2 s), and an own mod that is on stops when the
-/// list changes, because the places of the mods shift.
-fn serve_mods(os: &mut actions::WinOs) {
-    use actions::Os;
-    static LAST: Mutex<Option<(std::time::Instant, u64)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let (looked, seen) = last.get_or_insert_with(|| (std::time::Instant::now(), voice::library::generation()));
-    if looked.elapsed() >= std::time::Duration::from_secs(2) {
-        *looked = std::time::Instant::now();
-        if let Ok(dir) = deckd_dir() {
-            let path = dir.join("mods.json");
-            if voice::library::stale(&path) {
-                voice::library::load(&path);
-            }
-        }
-    }
-    let now = voice::library::generation();
-    if std::mem::replace(seen, now) != now && matches!(os.voice_state().active, Some(voice::Mod::Custom(_))) {
-        let _ = os.voice(voice::Cmd::Normal);
-    }
-}
-
 fn serve_voice(os: &mut actions::WinOs) {
     use actions::Os;
     for ask in std::mem::take(&mut *VOICE_ASKS.lock().unwrap_or_else(|e| e.into_inner())) {
@@ -585,7 +563,6 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
     os.discord = Some(discord::client::DiscordClient::start(discord));
     // After a restart of Windows that VB-CABLE's installer asked for.
     watch_cable(deckd_dir()?.join("deckd.toml"));
-    voice::library::load(&deckd_dir()?.join("mods.json"));
     // Dropped with `os` on every way out of here (quit, restart, error): the default microphone goes back then.
     os.voice = start_voice();
     let mut runner = Runner::new(profile, status.clone());
@@ -640,7 +617,6 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
             }
         }
         serve_voice(&mut os);
-        serve_mods(&mut os);
         for (page, key) in presses {
             runner.test_press(&page, key, &mut os);
         }

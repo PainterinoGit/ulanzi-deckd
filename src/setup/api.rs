@@ -164,21 +164,7 @@ impl Api {
             // Only the file name goes back: the full path would show the user's folders.
             ("POST", "/api/bugreport") => (self.make_report)()
                 .map(|p| json!({"file": p.file_name().unwrap_or_default().to_string_lossy()})),
-            ("GET", "/api/editor/catalog") => {
-                let mut all = json!(crate::catalog::catalog());
-                if let Some(list) = all.as_array_mut() {
-                    list.extend(crate::catalog::custom_actions());
-                }
-                Ok(all)
-            }
-            ("GET", "/api/mods") => Ok(super::voice::mods_view()),
-            ("PUT", "/api/mods") => match parsed() {
-                Some(v) => match super::voice::mods_from_request(&v) {
-                    Ok(mods) => crate::voice::library::save(&self.paths.deckd_dir.join("mods.json"), &mods).map(|_| super::voice::mods_view()),
-                    Err(why) => return (400, json!({"error": why}).to_string()),
-                },
-                None => return bad_json(),
-            },
+            ("GET", "/api/editor/catalog") => Ok(json!(crate::catalog::catalog())),
             ("GET", p) if p.starts_with("/api/editor/list/") => match self.lists.get(&p["/api/editor/list/".len()..]) {
                 Some(v) => Ok(v),
                 None => return (404, json!({"error": "no such list"}).to_string()),
@@ -598,61 +584,6 @@ mod tests {
         assert!(crate::config::load(&e.dir.join("cfg").join("deckd.toml")).voice.enabled);
         assert_eq!(api.handle("POST", "/api/voice/monitor", br#"{"on":true}"#).0, 200);
         assert_eq!(*asked.lock().unwrap(), [Ask::Reload, Ask::Monitor(true)]);
-    }
-
-    fn put_mods(api: &mut Api, body: &str) -> (u16, Value) {
-        json(api.handle("PUT", "/api/mods", body.as_bytes()))
-    }
-
-    #[test]
-    fn mods_api_lists_templates_and_saves() {
-        let _own = crate::voice::library::tests::serial();
-        let e = Env::new("ms");
-        let mut api = e.api();
-        let (code, v) = put_mods(&mut api, r#"{"mods":[{"name":"Eins","blocks":[{"type":"robot"}]},{"name":"Eins","blocks":[]}]}"#);
-        assert_eq!(code, 200);
-        let ids: Vec<&str> = v["mods"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["custom.eins", "custom.eins-2"]);
-        assert!(e.dir.join("cfg").join("mods.json").is_file());
-        let (code, v) = json(api.handle("GET", "/api/mods", b""));
-        assert_eq!(code, 200);
-        assert_eq!((v["mods"].as_array().unwrap().len(), v["templates"].as_array().unwrap().len()), (2, 8));
-        assert_eq!((&v["limits"]["mods"], &v["limits"]["blocks"], &v["limits"]["name"]), (&json!(32), &json!(6), &json!(30)));
-        assert_eq!(v["mods"][0]["blocks"][0], json!({"type": "robot"}));
-    }
-
-    #[test]
-    fn mods_api_refuses_bad_input() {
-        let _own = crate::voice::library::tests::serial();
-        let e = Env::new("mb");
-        let mut api = e.api();
-        let many = vec![r#"{"name":"A","blocks":[]}"#; 33].join(",");
-        let blocks = vec![r#"{"type":"robot"}"#; 7].join(",");
-        let long = "x".repeat(31);
-        for body in [format!(r#"{{"mods":[{many}]}}"#), format!(r#"{{"mods":[{{"name":"{long}","blocks":[]}}]}}"#), r#"{"mods":[{"name":" ","blocks":[]}]}"#.into(),
-                     format!(r#"{{"mods":[{{"name":"A","blocks":[{blocks}]}}]}}"#), r#"{"mods":[{"name":"A","blocks":[{"type":"nope"}]}]}"#.into(),
-                     r#"{"nothing":1}"#.into(), "[1]".into()] {
-            let (code, v) = put_mods(&mut api, &body);
-            assert_eq!(code, 400, "{}", &body[..body.len().min(60)]);
-            assert!(v["error"].as_str().is_some_and(|s| !s.is_empty()));
-        }
-        assert!(!e.dir.join("cfg").join("mods.json").exists());
-    }
-
-    #[test]
-    fn catalog_lists_own_mods_after_the_voice_keys() {
-        let _own = crate::voice::library::tests::serial();
-        let e = Env::new("mc");
-        let mut api = e.api();
-        put_mods(&mut api, r#"{"mods":[{"name":"Hoch","blocks":[{"type":"pitch","semitones":5,"character":1}]}]}"#);
-        let (_, v) = json(api.handle("GET", "/api/editor/catalog", b""));
-        let all = v.as_array().unwrap();
-        let mine = all.iter().find(|a| a["id"] == "com.deckd.voice.custom.hoch").expect("listed");
-        assert_eq!((&mine["group"], &mine["name"], &mine["states"]), (&json!("voice"), &json!("Hoch"), &json!(2)));
-        assert!(mine["drawn"]["icon"].as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
-        let at = |id: &str| all.iter().position(|a| a["id"] == id).unwrap();
-        assert!(at("com.deckd.voice.echo") < at("com.deckd.voice.custom.hoch"));
-        crate::voice::library::set(Default::default());
     }
 
     #[test]

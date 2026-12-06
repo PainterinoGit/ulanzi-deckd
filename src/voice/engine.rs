@@ -117,7 +117,7 @@ pub fn speak(chain: &mut Chain, muted: bool, block: &mut [f32]) -> Option<Fault>
 #[derive(Default)]
 pub struct Shared {
     state: Mutex<State>,
-    /// 0: normal voice, 1 + index in `Mod::ALL`, or 11 + the place of an own mod.
+    /// 0: normal voice, else 1 + index in `Mod::ALL`.
     wanted: AtomicU8,
     muted: AtomicBool,
     monitor: AtomicBool,
@@ -141,22 +141,14 @@ impl Shared {
     }
 
     fn publish(&self, s: &State) {
-        let wanted = match s.active {
-            None => 0,
-            Some(Mod::Custom(i)) => 11 + i.min(200),
-            Some(m) => Mod::ALL.iter().position(|a| *a == m).map_or(0, |i| i as u8 + 1),
-        };
+        let wanted = s.active.and_then(|m| Mod::ALL.iter().position(|a| *a == m)).map_or(0, |i| i as u8 + 1);
         self.wanted.store(wanted, Ordering::SeqCst);
         self.muted.store(s.muted, Ordering::SeqCst);
         self.monitor.store(s.monitor, Ordering::SeqCst);
     }
 
     pub fn wanted(&self) -> Option<Mod> {
-        match self.wanted.load(Ordering::SeqCst) {
-            0 => None,
-            n @ 1..=10 => Mod::ALL.get(n as usize - 1).copied(),
-            n => Some(Mod::Custom(n - 11)),
-        }
+        (self.wanted.load(Ordering::SeqCst) as usize).checked_sub(1).and_then(|i| Mod::ALL.get(i).copied())
     }
 
     /// From the audio callback: the effect was given up.

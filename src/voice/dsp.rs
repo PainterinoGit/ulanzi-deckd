@@ -8,28 +8,8 @@ pub trait Effect: Send {
 }
 
 /// A mod, levelled like speech before and after it.
-#[cfg(test)]
 pub fn effect(m: Mod, rate: u32) -> Box<dyn Effect> {
-    effect_of(m, rate).unwrap_or_else(|| levelled(Box::new(Unchanged), rate))
-}
-
-/// None for an own mod that is not in the library (any more).
-pub fn effect_of(m: Mod, rate: u32) -> Option<Box<dyn Effect>> {
-    match m {
-        Mod::Custom(i) => super::library::get().mods.get(i as usize).map(|c| super::blocks::build(&c.blocks, rate)),
-        built_in => Some(levelled(raw(built_in, rate), rate)),
-    }
-}
-
-struct Unchanged;
-
-impl Effect for Unchanged {
-    fn process(&mut self, _: &mut [f32]) {}
-}
-
-/// `inner` between two level controls.
-pub fn levelled(inner: Box<dyn Effect>, rate: u32) -> Box<dyn Effect> {
-    Box::new(Levelled { before: Level::new(rate, 0.01), inner, after: Level::new(rate, 0.002) })
+    Box::new(Levelled { before: Level::new(rate, 0.01), inner: raw(m, rate), after: Level::new(rate, 0.002) })
 }
 
 /// The mod alone, without levelling.
@@ -45,8 +25,6 @@ fn raw(m: Mod, rate: u32) -> Box<dyn Effect> {
         Mod::Robot => Box::new(Robot::new()),
         Mod::Demon => Box::new(Demon::new(rate)),
         Mod::Alien => Box::new(Alien::new(rate)),
-        // Own mods are built by `effect_of`.
-        Mod::Custom(_) => Box::new(Unchanged),
     }
 }
 
@@ -172,10 +150,6 @@ impl Filter {
 
     pub fn low(rate: u32, f: f32, order: usize) -> Self {
         Filter(Self::sections(rate, f, order, false).collect())
-    }
-
-    pub fn high(rate: u32, f: f32, order: usize) -> Self {
-        Filter(Self::sections(rate, f, order, true).collect())
     }
 
     pub fn band(rate: u32, lo: f32, hi: f32, order: usize) -> Self {
@@ -396,7 +370,7 @@ impl Effect for Underwater {
 }
 
 /// The voice shapes a chord of saws, band by band.
-pub(super) struct Vocoder {
+struct Vocoder {
     bands: Vec<(Filter, Filter, f32)>,
     saws: [(f32, f32); 3],
     noise: Noise,
@@ -404,7 +378,7 @@ pub(super) struct Vocoder {
 }
 
 impl Vocoder {
-    pub(super) fn new(rate: u32) -> Self {
+    fn new(rate: u32) -> Self {
         const BANDS: i32 = 28;
         let edge = |i: i32| 100.0 * 80f32.powf(i as f32 / BANDS as f32);
         let bands = (0..BANDS).map(|i| {
@@ -458,7 +432,7 @@ impl Chain {
     }
 
     pub fn set(&mut self, m: Option<Mod>) {
-        self.effect = m.and_then(|m| effect_of(m, self.rate));
+        self.effect = m.map(|m| effect(m, self.rate));
         self.slow = 0;
     }
 
