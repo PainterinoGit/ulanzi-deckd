@@ -71,7 +71,7 @@ const T: Record<string, string> = {
     pluginRunning: "Läuft · {0} MB", pluginStarting: "Startet …", pluginFailed: "Startet nicht. Aus- und wieder einschalten versucht es erneut.",
     pluginIdle: "Eingeschaltet. Läuft, sobald eine Taste eine Aktion von {0} benutzt.", pluginOffCount: "Aus · {0} Aktionen",
     pluginUnsupported: "Diese Art Plugin kann deckd nicht ausführen.",
-    pluginHtmlCost: "Läuft in einem gemeinsamen Browser: ca. 100 MB Arbeitsspeicher, jedes weitere HTML-Plugin ca. 30 MB.",
+    pluginHtmlCost: "Läuft in einem gemeinsamen Browser: ca. 100 MB Arbeitsspeicher, jedes weitere HTML-Plugin ca. 40 MB.",
     pluginRunningShared: "Läuft im Plugin-Browser", pluginTotal: "Plugins zusammen: {0} MB", pluginBrowser: "Plugin-Browser: {0} MB",
     pluginNoWebview: "HTML-Plugins brauchen die WebView2-Laufzeit von Microsoft, auf diesem PC wurde keine gefunden.",
     pluginNoNode: "Plugins brauchen Node.js, auf diesem PC wurde keines gefunden.", pluginGetNode: "Node.js herunterladen (ca. 38 MB)",
