@@ -68,3 +68,6 @@ const T: Record<string, string> = {
 export function t(key: string, ...args: unknown[]): string {
   return (T[key] || key).replace(/\{(\d)\}/g, (_, i) => String(args[+i]));
 }
+
+/** The heading of an action group; a plugin's group is called what the plugin is called. */
+export const groupName = (group: string) => (group.startsWith("plugin:") ? group.slice(7) : t("group_" + group));

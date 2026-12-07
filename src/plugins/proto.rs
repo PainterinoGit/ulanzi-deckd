@@ -27,6 +27,8 @@ pub struct Entry {
 pub enum Msg {
     Connected { uuid: String },
     State(Vec<Entry>),
+    /// A key's text alone; empty: the key's own again.
+    Title { actionid: String, text: String },
     Settings { ctx: Ctx, settings: Value },
     /// The older way to save the same (`paramfromplugin`).
     Param { ctx: Ctx, param: Value },
@@ -129,6 +131,8 @@ pub fn parse(raw: &str) -> Option<Msg> {
         "hotkey" => Msg::Hotkey { keys: text(&v["keylist"]) },
         "toast" => Msg::Toast { text: text(&v["msg"]) },
         "showAlert" => Msg::Alert { ctx: ctx(&v) },
+        // The key is named inside `param`.
+        "setTitle" => Msg::Title { actionid: text(&v["param"]["actionid"]), text: text(&v["param"]["text"]) },
         "logMessage" => Msg::Log { text: text(&v["message"]) },
         "sendToPlugin" => Msg::ToPlugin { ctx: ctx(&v), payload: v["payload"].clone() },
         "sendToPropertyInspector" => Msg::ToPage { ctx: ctx(&v), payload: v["payload"].clone() },

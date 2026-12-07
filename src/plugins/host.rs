@@ -668,6 +668,15 @@ impl Host {
                 Msg::ToPlugin { .. } => {}
                 // The D200 has nothing to show for it.
                 Msg::Alert { .. } => {}
+                Msg::Title { actionid, text } => {
+                    let Some(s) = self.known(&plugin, &actionid) else { continue };
+                    let mut view = self.views.get(&actionid).cloned().unwrap_or_else(|| key_view(&s.def, 0));
+                    view.text = if text.is_empty() { s.def.title.clone() } else { text.chars().take(NOTICE_MAX).collect() };
+                    if self.shown.iter().any(|k| k.ctx.actionid == actionid) && self.views.get(&actionid) != Some(&view) {
+                        self.views.insert(actionid, view.clone());
+                        out.views.push((s.key, s.ctx.action.clone(), view));
+                    }
+                }
             }
         }
         for (actionid, (plugin, entry)) in newest {
@@ -928,6 +937,18 @@ mod tests {
         }
         assert!(back > 0, "pictures after coming back");
         drop(h);
+    }
+
+    #[test]
+    fn set_title_changes_the_key_text_and_empty_gives_the_own_back() {
+        let (mut h, _f, mut p, id) = up("host-title");
+        let say = |p: &mut Plug, text: &str| p.say(json!({"cmd": "setTitle", "uuid": ID, "param": {"actionid": id, "text": text}}));
+        say(&mut p, "offline");
+        assert_eq!(settle(&mut h).views.last().unwrap().2.text, "offline");
+        say(&mut p, "");
+        assert_eq!(settle(&mut h).views.last().unwrap().2.text, "T");
+        p.say(json!({"cmd": "setTitle", "uuid": ID, "param": {"actionid": "other", "text": "x"}}));
+        assert!(settle(&mut h).views.is_empty());
     }
 
     #[test]

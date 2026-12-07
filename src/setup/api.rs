@@ -187,7 +187,11 @@ impl Api {
             // Only the file name goes back: the full path would show the user's folders.
             ("POST", "/api/bugreport") => (self.make_report)()
                 .map(|p| json!({"file": p.file_name().unwrap_or_default().to_string_lossy()})),
-            ("GET", "/api/editor/catalog") => Ok(json!(crate::catalog::catalog())),
+            ("GET", "/api/editor/catalog") => {
+                let mut all: Vec<serde_json::Value> = crate::catalog::catalog().iter().map(|a| json!(a)).collect();
+                all.extend(self.plugins.actions());
+                Ok(serde_json::Value::Array(all))
+            }
             ("GET", p) if p.starts_with("/api/editor/list/") => match self.lists.get(&p["/api/editor/list/".len()..]) {
                 Some(v) => Ok(v),
                 None => return (404, json!({"error": "no such list"}).to_string()),

@@ -79,6 +79,18 @@ impl PluginPanel {
         })
     }
 
+    /// What switched-on plugins add to the action list, shaped like deckd's own actions.
+    pub fn actions(&self) -> Vec<Value> {
+        let on = store::enabled(&self.root, &mut Default::default());
+        found(&self.root).iter().filter(|p| p.problem.is_none() && on.contains(&p.id)).flat_map(|p| {
+            let group = format!("plugin:{}", if p.name.is_empty() { &p.id } else { &p.name });
+            p.actions.iter().filter(|a| !plugins::native(&a.uuid)).map(move |a| json!({
+                "id": a.uuid, "group": group, "name": if a.name.is_empty() { &a.uuid } else { &a.name },
+                "states": a.states.len().max(1), "fields": [], "defaults": {}, "example": {}, "display": false,
+            }))
+        }).collect()
+    }
+
     fn known(&self, id: &str) -> bool {
         found(&self.root).iter().any(|p| p.id == id)
     }
@@ -209,10 +221,13 @@ mod tests {
         p.copy(ID).unwrap().unwrap();
         let v = p.view();
         assert_eq!((&v["installed"][0]["enabled"], &v["installed"][0]["memory"], &v["installed"][0]["actions"]), (&json!(false), &json!(7), &json!(1)));
+        assert!(p.actions().is_empty(), "off: nothing to put on a key");
         assert!(p.enable("other", true).unwrap().is_err());
         asked.lock().unwrap().clear();
         p.enable(ID, true).unwrap().unwrap();
         assert_eq!(*asked.lock().unwrap(), [(true, true)], "the deck loop looks again after the switch");
+        let added = p.actions();
+        assert_eq!((added.len(), &added[0]["id"], &added[0]["group"]), (1, &json!(format!("{ID}.a")), &json!("plugin:P")));
         asked.lock().unwrap().clear();
         p.remove(ID).unwrap().unwrap();
         assert_eq!(*asked.lock().unwrap(), [(true, false)], "off and ended before the folder goes");

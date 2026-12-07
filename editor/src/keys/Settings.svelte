@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "../lib/api.svelte";
   import { BACK, deleteKey, FOLDER, pageTree, updateKey, type Action, type Key } from "../lib/doc";
-  import { t } from "../lib/i18n";
+  import { groupName, t } from "../lib/i18n";
   import Icon from "../lib/Icon.svelte";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
@@ -83,7 +83,7 @@
       <div class="field"><label for="s-action">{t("action")}</label>
         <select id="s-action" value={key.action} onchange={(e) => setAction(e.currentTarget.value)}>
           {#each groups as g (g)}
-            <optgroup label={t("group_" + g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER) as a}<option value={a.id}>{a.name}</option>{/each}</optgroup>
+            <optgroup label={groupName(g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER) as a}<option value={a.id}>{a.name}</option>{/each}</optgroup>
           {/each}
         </select></div>
     {/if}
@@ -94,7 +94,7 @@
           {#each pageTree(store.doc!) as p}<option value={p.id}>{store.doc!.pages[p.id].name || p.id.slice(0, 8)}</option>{/each}
         </select></div>
       <div class="row"><button type="button" class="secondary wide" id="open-folder" onclick={() => store.open(key.param.ProfileUUID)}>{t("openFolder")}</button></div>
-    {:else if known}
+    {:else if known && !known.group.startsWith("plugin:")}
       {#each known.fields as f (selected + store.page + key.action + f.key)}
         <Field field={f} param={key.param} at={here} onchange={(patch, where) => changeAt(where ?? here, (k) => void (k.param = { ...k.param, ...patch }))} />
       {/each}
