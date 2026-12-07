@@ -5,7 +5,8 @@ use anyhow::Context;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-const ENTRIES_MAX: usize = 5000;
+// Meld Studio ships 22,000 files of its libraries.
+const ENTRIES_MAX: usize = 30_000;
 const TOTAL_MAX: u64 = 200 << 20;
 
 /// A work folder beside the plugin folder (never scanned), gone when dropped.
