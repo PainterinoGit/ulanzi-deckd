@@ -39,6 +39,8 @@ pub struct PluginPanel {
     market: market::Market,
     list: Arc<Mutex<List>>,
     job: Arc<Mutex<Job>>,
+    /// The deck loop's last answer, and whether the next one is on its way.
+    running: Arc<Mutex<(Vec<Running>, bool)>>,
 }
 
 fn found(root: &Path) -> Vec<Plugin> {
@@ -51,7 +53,7 @@ fn folder(p: &Plugin) -> String {
 
 impl PluginPanel {
     pub fn new(deckd_dir: PathBuf, ulanzi: PathBuf, ask: AskFn, market: market::Market) -> PluginPanel {
-        PluginPanel { root: deckd_dir.join("plugins"), ulanzi, deckd_dir, ask, market, list: Default::default(), job: Default::default() }
+        PluginPanel { root: deckd_dir.join("plugins"), ulanzi, deckd_dir, ask, market, list: Default::default(), job: Default::default(), running: Default::default() }
     }
 
     fn node(&self) -> bool {
@@ -59,10 +61,24 @@ impl PluginPanel {
         process::find_node(&configured, &std::env::var("PATH").unwrap_or_default(), &process::ulanzi_nodes()).is_some()
     }
 
+    /// What runs, as last heard: the view is asked every two seconds and must never wait for the deck loop.
+    fn running(&self) -> Vec<Running> {
+        let mut last = locked(&self.running);
+        if !last.1 {
+            last.1 = true;
+            let (ask, into) = (self.ask.clone(), self.running.clone());
+            std::thread::spawn(move || {
+                let heard = ask(false).unwrap_or_default();
+                *locked(&into) = (heard, false);
+            });
+        }
+        last.0.clone()
+    }
+
     pub fn view(&self) -> Value {
         let installed = found(&self.root);
         let on = store::enabled(&self.root, &mut Default::default());
-        let running = (self.ask)(false).unwrap_or_default();
+        let running = self.running();
         let installed: Vec<Value> = installed.iter().map(|p| {
             let now = running.iter().find(|r| r.0 == p.id);
             json!({
@@ -235,24 +251,52 @@ mod tests {
     }
 
     #[test]
+    fn the_view_does_not_wait_for_a_silent_deck_loop() {
+        let dir = temp("panel-slow");
+        let ask: AskFn = Arc::new(|_| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            None
+        });
+        let p = PluginPanel::new(dir.clone(), dir.join("ulanzi"), ask, offline());
+        let began = std::time::Instant::now();
+        p.view();
+        p.view();
+        assert!(began.elapsed() < std::time::Duration::from_secs(1), "{:?}", began.elapsed());
+    }
+
+    /// The view once the deck loop's answer has arrived.
+    fn answered(p: &PluginPanel) -> Value {
+        for _ in 0..500 {
+            let v = p.view();
+            if !v["installed"][0]["memory"].is_null() {
+                return v;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("no answer");
+    }
+
+    #[test]
     fn view_copy_switch_and_remove() {
         let (p, asked) = panel("panel", offline());
         plugin_at(&p.ulanzi.join("p.ulanziPlugin"));
         assert_eq!(p.view()["ulanzi"][0]["id"], ID);
         assert_eq!(p.copy("other").unwrap(), Err("Dieses Plugin gibt es in Ulanzi Studio nicht."));
         p.copy(ID).unwrap().unwrap();
-        let v = p.view();
+        let v = answered(&p);
         assert_eq!((&v["installed"][0]["enabled"], &v["installed"][0]["memory"], &v["installed"][0]["actions"]), (&json!(false), &json!(7), &json!(1)));
         assert!(p.actions().is_empty(), "off: nothing to put on a key");
         assert!(p.enable("other", true).unwrap().is_err());
         asked.lock().unwrap().clear();
         p.enable(ID, true).unwrap().unwrap();
-        assert_eq!(*asked.lock().unwrap(), [(true, true)], "the deck loop looks again after the switch");
+        // The view's own questions arrive when they like: only the rescans count.
+        let rescans = || asked.lock().unwrap().iter().copied().filter(|a| a.0).collect::<Vec<_>>();
+        assert_eq!(rescans(), [(true, true)], "the deck loop looks again after the switch");
         let added = p.actions();
         assert_eq!((added.len(), &added[0]["id"], &added[0]["group"]), (1, &json!(format!("{ID}.a")), &json!("plugin:P")));
         asked.lock().unwrap().clear();
         p.remove(ID).unwrap().unwrap();
-        assert_eq!(*asked.lock().unwrap(), [(true, false)], "off and ended before the folder goes");
+        assert_eq!(rescans(), [(true, false)], "off and ended before the folder goes");
         assert_eq!(p.view()["installed"], json!([]));
     }
 

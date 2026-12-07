@@ -9,7 +9,11 @@ const ENTRIES_MAX: usize = 5000;
 const TOTAL_MAX: u64 = 200 << 20;
 
 /// A work folder beside the plugin folder (never scanned), gone when dropped.
-struct Part(PathBuf);
+struct Part {
+    dir: PathBuf,
+    /// It holds the only copy of a plugin that could not be put back.
+    keep: std::cell::Cell<bool>,
+}
 
 impl Part {
     fn new(root: &Path) -> anyhow::Result<Part> {
@@ -19,13 +23,15 @@ impl Part {
         let dir = root.with_file_name(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
-        Ok(Part(dir))
+        Ok(Part { dir, keep: Default::default() })
     }
 }
 
 impl Drop for Part {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if !self.keep.get() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
@@ -33,7 +39,8 @@ impl Drop for Part {
 fn plain(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit()));
+        || matches!(stem.as_str(), "CONIN$" | "CONOUT$")
+        || stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|n| n.len() <= 2 && n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)));
     !part.is_empty() && !device && !part.ends_with(['.', ' ']) && !part.chars().any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
 }
 
@@ -64,7 +71,7 @@ pub fn from_zip(root: &Path, archive: impl Read + Seek, ending: &dyn Fn()) -> an
         let parts: Vec<&str> = name.strip_suffix('/').unwrap_or(&name).split('/').collect();
         anyhow::ensure!(parts.iter().all(|p| plain(p)), "the archive has an unsafe file name");
         anyhow::ensure!(parts[0].ends_with(".ulanziPlugin"), "the archive has files outside a plugin folder");
-        let path = parts.iter().fold(part.0.clone(), |d, p| d.join(p));
+        let path = parts.iter().fold(part.dir.clone(), |d, p| d.join(p));
         if name.ends_with('/') {
             std::fs::create_dir_all(&path)?;
         } else {
@@ -99,7 +106,7 @@ pub fn from_folder(root: &Path, dir: &Path, ending: &dyn Fn()) -> anyhow::Result
     anyhow::ensure!(name.to_string_lossy().ends_with(".ulanziPlugin"), "this is not a plugin folder");
     std::fs::create_dir_all(root)?;
     let part = Part::new(root)?;
-    copy(dir, &part.0.join(name), &mut 0, &mut 0)?;
+    copy(dir, &part.dir.join(name), &mut 0, &mut 0)?;
     move_in(root, &part, ending)
 }
 
@@ -107,10 +114,26 @@ fn installed(root: &Path, id: &str) -> Option<Plugin> {
     store::scan(root, &mut Default::default()).into_iter().find(|p| p.id == id)
 }
 
+struct SwapFailed {
+    error: std::io::Error,
+    /// The old plugin is still aside.
+    stranded: bool,
+}
+
+type Rename<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+
+/// `old` goes aside, `new` takes `target`; if that fails, `old` goes back.
+fn swap(new: &Path, target: &Path, old: Option<&Path>, aside: &Path, rename: Rename) -> Result<(), SwapFailed> {
+    if let Some(old) = old {
+        rename(old, aside).map_err(|error| SwapFailed { error, stranded: false })?;
+    }
+    rename(new, target).map_err(|error| SwapFailed { error, stranded: old.is_some_and(|old| rename(aside, old).is_err()) })
+}
+
 /// The one plugin in `part` takes the place of the installed one with its ID; it starts switched off.
 fn move_in(root: &Path, part: &Part, ending: &dyn Fn()) -> anyhow::Result<String> {
-    let folders = std::fs::read_dir(&part.0)?.count();
-    let mut found = store::scan(&part.0, &mut Default::default());
+    let folders = std::fs::read_dir(&part.dir)?.count();
+    let mut found = store::scan(&part.dir, &mut Default::default());
     anyhow::ensure!(folders == 1 && found.len() == 1, "there is not exactly one readable plugin in it");
     let new = found.remove(0);
     let target = root.join(new.dir.file_name().context("no folder name")?);
@@ -120,17 +143,23 @@ fn move_in(root: &Path, part: &Part, ending: &dyn Fn()) -> anyhow::Result<String
         anyhow::bail!("Ein anderes installiertes Plugin ({}) hat dieselbe Kennung. Erst das entfernen.", o.name);
     }
     anyhow::ensure!(!target.exists() || old.is_some(), "another plugin has this folder name");
+    let was_on = store::enabled(root, &mut Default::default()).contains(&new.id);
     store::set_enabled(root, &new.id, false)?;
-    let aside = part.0.join("old");
-    if let Some(old) = &old {
+    if old.is_some() {
         ending();
-        crate::profile::own::rename_patiently(&old.dir, &aside).context("the installed plugin is in use")?;
     }
-    if let Err(e) = crate::profile::own::rename_patiently(&new.dir, &target) {
-        if let Some(old) = &old {
-            let _ = crate::profile::own::rename_patiently(&aside, &old.dir);
+    let rename = |a: &Path, b: &Path| crate::profile::own::rename_patiently(a, b);
+    if let Err(failed) = swap(&new.dir, &target, old.as_ref().map(|o| o.dir.as_path()), &part.dir.join("old"), &rename) {
+        if failed.stranded {
+            part.keep.set(true);
+            let folder = part.dir.file_name().unwrap_or_default().to_string_lossy();
+            tracing::warn!("a plugin update failed halfway: the old version is kept in {folder} beside the plugin folder");
+        } else if was_on && old.is_some() {
+            // The old version is back where it was: switched as it was.
+            store::set_enabled(root, &new.id, true)?;
+            ending();
         }
-        return Err(e.into());
+        return Err(anyhow::Error::new(failed.error).context("the installed plugin is in use"));
     }
     Ok(new.id)
 }
@@ -139,7 +168,7 @@ pub fn remove(root: &Path, id: &str) -> anyhow::Result<()> {
     let plugin = installed(root, id).context("this plugin is not installed")?;
     // Renamed away first: half a deleted plugin is never listed, and a plugin that stays keeps its settings.
     let part = Part::new(root)?;
-    crate::profile::own::rename_patiently(&plugin.dir, &part.0.join("old")).context("the plugin is in use")?;
+    crate::profile::own::rename_patiently(&plugin.dir, &part.dir.join("old")).context("the plugin is in use")?;
     store::forget(root, id)
 }
 
@@ -199,7 +228,7 @@ mod tests {
         let (root, dir) = setup("inst-bad");
         let m = manifest("1");
         for bad in ["p.ulanziPlugin/../../evil.js", "/p.ulanziPlugin/evil.js", "C:/p.ulanziPlugin/evil.js", "p.ulanziPlugin/NUL",
-            "p.ulanziPlugin/com1.js", "p.ulanziPlugin/a.js:stream", "p.ulanziPlugin/dot.", "loose.js", r"p.ulanziPlugin\..\..\evil.js"] {
+            "p.ulanziPlugin/com1.js", "p.ulanziPlugin/CONIN$", "p.ulanziPlugin/conout$.js", "p.ulanziPlugin/COM¹", "p.ulanziPlugin/lpt³.js", "p.ulanziPlugin/a.js:stream", "p.ulanziPlugin/dot.", "loose.js", r"p.ulanziPlugin\..\..\evil.js"] {
             let z = zip_of(&[("p.ulanziPlugin/manifest.json", &m), (bad, "x")]);
             assert!(from_zip(&root, z, &|| {}).is_err(), "{bad}");
         }
@@ -251,6 +280,37 @@ mod tests {
         drop(held);
         remove(&root, ID).unwrap();
         assert!(store::global(&root).is_empty());
+    }
+
+    #[test]
+    fn an_update_that_cannot_move_the_old_one_leaves_it_switched_on() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (root, _dir) = setup("inst-busy");
+        from_zip(&root, good("1"), &|| {}).unwrap();
+        store::set_enabled(&root, ID, true).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("p.ulanziPlugin/app.js")).unwrap();
+        assert!(from_zip(&root, good("2"), &|| {}).is_err());
+        drop(held);
+        assert_eq!(version(&root).as_deref(), Some("1"));
+        assert!(store::enabled(&root, &mut Default::default()).contains(ID));
+    }
+
+    #[test]
+    fn a_swap_that_cannot_be_undone_says_where_the_old_one_is() {
+        let moves = std::cell::Cell::new(0);
+        // Old one aside works; new one in and old one back do not.
+        let rename = |_: &Path, _: &Path| {
+            moves.set(moves.get() + 1);
+            if moves.get() == 1 { Ok(()) } else { Err(std::io::Error::other("held")) }
+        };
+        let failed = swap(Path::new("new"), Path::new("target"), Some(Path::new("old")), Path::new("aside"), &rename).unwrap_err();
+        assert!(failed.stranded);
+        moves.set(0);
+        let rename = |_: &Path, _: &Path| {
+            moves.set(moves.get() + 1);
+            if moves.get() == 2 { Err(std::io::Error::other("held")) } else { Ok(()) }
+        };
+        assert!(!swap(Path::new("new"), Path::new("target"), Some(Path::new("old")), Path::new("aside"), &rename).unwrap_err().stranded);
     }
 
     #[test]
