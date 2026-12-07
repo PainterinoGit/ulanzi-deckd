@@ -54,9 +54,39 @@ fn table(family: u32, read: impl Fn(*const u32) -> Vec<(u32, u32)>) -> Vec<(u32,
     Vec::new()
 }
 
+/// The job object of one plugin or of the plugin browser: closing its last handle ends every process in it.
+struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+// A job handle may be used and closed from any thread.
+unsafe impl Send for Job {}
+unsafe impl Sync for Job {}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+impl Job {
+    /// Every process in it.
+    fn pids(&self) -> Vec<u32> {
+        use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject, JOBOBJECT_BASIC_PROCESS_ID_LIST};
+        // Room for far more processes than a plugin or the browser has.
+        let mut buffer = [0usize; 258];
+        let size = std::mem::size_of_val(&buffer) as u32;
+        if unsafe { QueryInformationJobObject(self.0, JobObjectBasicProcessIdList, buffer.as_mut_ptr() as _, size, std::ptr::null_mut()) } == 0 {
+            return Vec::new();
+        }
+        let list = buffer.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST;
+        let ids = unsafe { std::slice::from_raw_parts((*list).ProcessIdList.as_ptr(), ((*list).NumberOfProcessIdsInList as usize).min(256)) };
+        ids.iter().map(|id| *id as u32).collect()
+    }
+}
+
 pub struct Process {
     child: std::process::Child,
-    job: windows_sys::Win32::Foundation::HANDLE,
+    /// Only `Drop` takes it; `member` looks at it without keeping it.
+    job: Option<std::sync::Arc<Job>>,
 }
 
 fn kill_on_close_job(child: &std::process::Child) -> std::io::Result<windows_sys::Win32::Foundation::HANDLE> {
@@ -85,24 +115,38 @@ fn kill_on_close_job(child: &std::process::Child) -> std::io::Result<windows_sys
 impl Process {
     /// `node <program> 127.0.0.1 <port> de`, without a window; what the plugin prints is dropped.
     pub fn spawn(node: &Path, plugin: &Plugin, port: u16) -> std::io::Result<Process> {
-        use std::os::windows::process::CommandExt;
         use std::process::Stdio;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut child = std::process::Command::new(node)
-            .arg(&plugin.code)
+        let mut command = std::process::Command::new(node);
+        command.arg(&plugin.code)
             .args(["127.0.0.1", &port.to_string(), "de"])
             .current_dir(&plugin.dir)
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()?;
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        Process::command(command)
+    }
+
+    /// Starts `command` without a console, in a job of its own.
+    pub fn command(mut command: std::process::Command) -> std::io::Result<Process> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = command.creation_flags(CREATE_NO_WINDOW).spawn()?;
         // shortcut: a helper started in the instant before this would escape; start suspended if that ever shows.
         match kill_on_close_job(&child) {
-            Ok(job) => Ok(Process { child, job }),
+            Ok(job) => Ok(Process { child, job: Some(std::sync::Arc::new(Job(job))) }),
             Err(e) => {
                 let _ = child.kill();
                 Err(e)
             }
         }
+    }
+
+    pub fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
+        self.child.stdin.take()
+    }
+
+    /// Tells whether a process is this one or one it started.
+    pub fn member(&self) -> std::sync::Arc<dyn Fn(u32) -> bool + Send + Sync> {
+        let job = self.job.as_ref().map(std::sync::Arc::downgrade).unwrap_or_default();
+        std::sync::Arc::new(move |pid| job.upgrade().is_some_and(|j| j.pids().contains(&pid)))
     }
 
     pub fn pid(&self) -> u32 {
@@ -138,27 +182,16 @@ impl Process {
         }).sum()
     }
 
-    /// The plugin and every helper in its job (the plugin itself may be listed twice).
+    /// The plugin and every helper in its job (the plugin itself is listed twice).
     fn pids(&self) -> Vec<u32> {
-        use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject, JOBOBJECT_BASIC_PROCESS_ID_LIST};
-        // Room for far more helpers than a plugin has.
-        let mut buffer = [0usize; 258];
-        let size = std::mem::size_of_val(&buffer) as u32;
-        let asked = unsafe { QueryInformationJobObject(self.job, JobObjectBasicProcessIdList, buffer.as_mut_ptr() as _, size, std::ptr::null_mut()) };
-        let mut pids = vec![self.pid()];
-        if asked != 0 {
-            let list = buffer.as_ptr() as *const JOBOBJECT_BASIC_PROCESS_ID_LIST;
-            let ids = unsafe { std::slice::from_raw_parts((*list).ProcessIdList.as_ptr(), ((*list).NumberOfProcessIdsInList as usize).min(256)) };
-            pids.extend(ids.iter().map(|id| *id as u32));
-        }
-        pids
+        std::iter::once(self.pid()).chain(self.job.iter().flat_map(|j| j.pids())).collect()
     }
 }
 
 impl Drop for Process {
     fn drop(&mut self) {
         // Closing the last handle of the job ends every process in it.
-        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.job) };
+        self.job = None;
         let _ = self.child.wait();
     }
 }
