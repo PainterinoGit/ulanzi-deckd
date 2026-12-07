@@ -1,0 +1,247 @@
+//! Putting plugin folders into `%APPDATA%\deckd\plugins` and taking them out. Foreign archives: everything is checked
+//! beside the plugin folder, and only a complete, readable plugin is moved in.
+use super::{Plugin, store};
+use anyhow::Context;
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
+
+const ENTRIES_MAX: usize = 5000;
+const TOTAL_MAX: u64 = 200 << 20;
+
+/// A work folder beside the plugin folder (never scanned), gone when dropped.
+struct Part(PathBuf);
+
+impl Part {
+    fn new(root: &Path) -> anyhow::Result<Part> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("{}.part-{}-{n}", root.file_name().context("no plugin folder")?.to_string_lossy(), std::process::id());
+        let dir = root.with_file_name(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        Ok(Part(dir))
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A file or folder name Windows takes literally.
+fn plain(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit()));
+    !part.is_empty() && !device && !part.ends_with(['.', ' ']) && !part.chars().any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
+}
+
+/// Copies at most what is left of the total.
+fn copy_limited(from: impl Read, to: &Path, total: &mut u64) -> anyhow::Result<()> {
+    let mut file = std::fs::File::create(to)?;
+    let n = std::io::copy(&mut from.take(TOTAL_MAX - *total + 1), &mut file)?;
+    file.flush()?;
+    *total += n;
+    anyhow::ensure!(*total <= TOTAL_MAX, "the plugin is too large");
+    Ok(())
+}
+
+pub fn from_zip(root: &Path, archive: impl Read + Seek) -> anyhow::Result<String> {
+    let mut zip = zip::ZipArchive::new(archive).context("not a zip file")?;
+    anyhow::ensure!(zip.len() <= ENTRIES_MAX, "too many files");
+    std::fs::create_dir_all(root)?;
+    let part = Part::new(root)?;
+    let mut total = 0;
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i)?;
+        let name = entry.name()?.replace('\\', "/");
+        // What macOS adds beside the real files.
+        if name.starts_with("__MACOSX/") || name.rsplit('/').next() == Some(".DS_Store") {
+            continue;
+        }
+        let parts: Vec<&str> = name.strip_suffix('/').unwrap_or(&name).split('/').collect();
+        anyhow::ensure!(parts.iter().all(|p| plain(p)), "the archive has an unsafe file name");
+        anyhow::ensure!(parts[0].ends_with(".ulanziPlugin"), "the archive has files outside a plugin folder");
+        let path = parts.iter().fold(part.0.clone(), |d, p| d.join(p));
+        if name.ends_with('/') {
+            std::fs::create_dir_all(&path)?;
+        } else {
+            std::fs::create_dir_all(path.parent().context("no folder")?)?;
+            copy_limited(entry, &path, &mut total)?;
+        }
+    }
+    move_in(root, &part)
+}
+
+pub fn from_folder(root: &Path, dir: &Path) -> anyhow::Result<String> {
+    fn copy(from: &Path, to: &Path, count: &mut usize, total: &mut u64) -> anyhow::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            let kind = e.file_type()?;
+            *count += 1;
+            anyhow::ensure!(*count <= ENTRIES_MAX, "too many files");
+            // Links and junctions could lead anywhere.
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                copy(&e.path(), &to.join(e.file_name()), count, total)?;
+            } else {
+                copy_limited(std::fs::File::open(e.path())?, &to.join(e.file_name()), total)?;
+            }
+        }
+        Ok(())
+    }
+    let name = dir.file_name().context("no folder name")?;
+    anyhow::ensure!(name.to_string_lossy().ends_with(".ulanziPlugin"), "this is not a plugin folder");
+    std::fs::create_dir_all(root)?;
+    let part = Part::new(root)?;
+    copy(dir, &part.0.join(name), &mut 0, &mut 0)?;
+    move_in(root, &part)
+}
+
+fn installed(root: &Path, id: &str) -> Option<Plugin> {
+    store::scan(root, &mut Default::default()).into_iter().find(|p| p.id == id)
+}
+
+/// The one plugin in `part` takes the place of the installed one with its ID; it starts switched off.
+fn move_in(root: &Path, part: &Part) -> anyhow::Result<String> {
+    let folders = std::fs::read_dir(&part.0)?.count();
+    let mut found = store::scan(&part.0, &mut Default::default());
+    anyhow::ensure!(folders == 1 && found.len() == 1, "there is not exactly one readable plugin in it");
+    let new = found.remove(0);
+    let target = root.join(new.dir.file_name().context("no folder name")?);
+    let old = installed(root, &new.id);
+    anyhow::ensure!(!target.exists() || old.as_ref().is_some_and(|o| o.dir == target), "another plugin has this folder name");
+    store::set_enabled(root, &new.id, false)?;
+    let aside = part.0.join("old");
+    if let Some(old) = &old {
+        crate::profile::own::rename_patiently(&old.dir, &aside).context("the installed plugin is in use")?;
+    }
+    if let Err(e) = crate::profile::own::rename_patiently(&new.dir, &target) {
+        if let Some(old) = &old {
+            let _ = crate::profile::own::rename_patiently(&aside, &old.dir);
+        }
+        return Err(e.into());
+    }
+    Ok(new.id)
+}
+
+pub fn remove(root: &Path, id: &str) -> anyhow::Result<()> {
+    let plugin = installed(root, id).context("this plugin is not installed")?;
+    store::forget(root, id)?;
+    // Renamed away first: half a deleted plugin is never listed.
+    let part = Part::new(root)?;
+    crate::profile::own::rename_patiently(&plugin.dir, &part.0.join("old")).context("the plugin is in use")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::testutil::temp;
+
+    const ID: &str = "dev.test.p";
+
+    fn manifest(version: &str) -> String {
+        format!(r#"{{"UUID":"{ID}","Name":"P","Version":"{version}","Type":"JavaScript","CodePath":"app.js","Actions":[]}}"#)
+    }
+
+    fn zip_of(files: &[(&str, &str)]) -> std::io::Cursor<Vec<u8>> {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, text) in files {
+            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(text.as_bytes()).unwrap();
+        }
+        let mut c = z.finish().unwrap();
+        c.set_position(0);
+        c
+    }
+
+    fn good(version: &str) -> std::io::Cursor<Vec<u8>> {
+        zip_of(&[("p.ulanziPlugin/manifest.json", &manifest(version)), ("p.ulanziPlugin/app.js", ""), ("__MACOSX/p.ulanziPlugin/._app.js", "x")])
+    }
+
+    /// The plugin folder and everything beside it.
+    fn setup(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = temp(tag);
+        (dir.join("plugins"), dir)
+    }
+
+    fn beside(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    fn version(root: &Path) -> Option<String> {
+        installed(root, ID).map(|p| p.version)
+    }
+
+    #[test]
+    fn zip_installs_one_plugin_folder_switched_off() {
+        let (root, dir) = setup("inst-zip");
+        std::fs::create_dir_all(&root).unwrap();
+        store::set_enabled(&root, ID, true).unwrap();
+        assert_eq!(from_zip(&root, good("1")).unwrap(), ID);
+        assert_eq!(version(&root).as_deref(), Some("1"));
+        assert!(!store::enabled(&root, &mut Default::default()).contains(ID), "never on by itself");
+        assert_eq!(beside(&dir), ["plugins"], "nothing left over");
+    }
+
+    #[test]
+    fn hostile_or_odd_zips_leave_nothing() {
+        let (root, dir) = setup("inst-bad");
+        let m = manifest("1");
+        for bad in ["p.ulanziPlugin/../../evil.js", "/p.ulanziPlugin/evil.js", "C:/p.ulanziPlugin/evil.js", "p.ulanziPlugin/NUL",
+            "p.ulanziPlugin/com1.js", "p.ulanziPlugin/a.js:stream", "p.ulanziPlugin/dot.", "loose.js", r"p.ulanziPlugin\..\..\evil.js"] {
+            let z = zip_of(&[("p.ulanziPlugin/manifest.json", &m), (bad, "x")]);
+            assert!(from_zip(&root, z).is_err(), "{bad}");
+        }
+        let two = zip_of(&[("p.ulanziPlugin/manifest.json", &m), ("q.ulanziPlugin/manifest.json", &m)]);
+        let none = zip_of(&[("p.ulanziPlugin/app.js", "")]);
+        assert!(from_zip(&root, two).is_err() && from_zip(&root, none).is_err());
+        assert!(from_zip(&root, std::io::Cursor::new(b"<html>".to_vec())).is_err());
+        assert_eq!(beside(&dir), ["plugins"]);
+        assert!(beside(&root).is_empty(), "{:?}", beside(&root));
+    }
+
+    #[test]
+    fn a_failed_update_keeps_the_old_plugin_and_a_good_one_replaces_it() {
+        let (root, _dir) = setup("inst-update");
+        from_zip(&root, good("1")).unwrap();
+        store::set_enabled(&root, ID, true).unwrap();
+        store::set_global(&root, ID, &serde_json::json!({"a": 1})).unwrap();
+        assert!(from_zip(&root, zip_of(&[("p.ulanziPlugin/manifest.json", "{")])).is_err());
+        assert_eq!(version(&root).as_deref(), Some("1"));
+        assert!(store::enabled(&root, &mut Default::default()).contains(ID));
+        from_zip(&root, good("2")).unwrap();
+        assert_eq!(version(&root).as_deref(), Some("2"));
+        assert!(!store::enabled(&root, &mut Default::default()).contains(ID), "a new version asks again");
+        assert_eq!(store::global(&root)[ID]["a"], 1);
+    }
+
+    #[test]
+    fn a_folder_is_copied() {
+        let (root, dir) = setup("inst-folder");
+        let from = dir.join("src").join("p.ulanziPlugin");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("manifest.json"), manifest("3")).unwrap();
+        assert_eq!(from_folder(&root, &from).unwrap(), ID);
+        assert_eq!(version(&root).as_deref(), Some("3"));
+        assert!(from.join("manifest.json").is_file(), "the source stays");
+        assert!(from_folder(&root, &dir.join("src")).is_err());
+    }
+
+    #[test]
+    fn remove_deletes_folder_switch_and_settings() {
+        let (root, dir) = setup("inst-remove");
+        from_zip(&root, good("1")).unwrap();
+        store::set_enabled(&root, ID, true).unwrap();
+        store::set_global(&root, ID, &serde_json::json!({"a": 1})).unwrap();
+        remove(&root, ID).unwrap();
+        assert!(version(&root).is_none() && store::enabled(&root, &mut Default::default()).is_empty() && store::global(&root).is_empty());
+        assert_eq!(beside(&dir), ["plugins"]);
+        assert!(remove(&root, ID).is_err());
+    }
+}

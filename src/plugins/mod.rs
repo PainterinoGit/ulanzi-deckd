@@ -1,6 +1,7 @@
 //! Host for Ulanzi plugins. Nothing of it runs unless a switched-on plugin has a key.
 pub mod host;
 pub mod icon;
+pub mod install;
 pub mod pages;
 pub mod process;
 pub mod proto;

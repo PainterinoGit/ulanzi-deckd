@@ -96,14 +96,11 @@ pub fn global(root: &Path) -> std::collections::HashMap<String, Value> {
 }
 
 /// Keeps what else is in `state.json`; a file that does not read is left alone.
-pub fn set_global(root: &Path, id: &str, settings: &Value) -> anyhow::Result<()> {
+fn change(root: &Path, f: impl FnOnce(&mut Value)) -> anyhow::Result<()> {
     let path = root.join("state.json");
     let mut doc = if path.exists() { json(&path)? } else { Value::Object(Default::default()) };
     anyhow::ensure!(doc.is_object(), "state.json is not an object");
-    if !doc["global"].is_object() {
-        doc["global"] = Value::Object(Default::default());
-    }
-    doc["global"][id] = settings.clone();
+    f(&mut doc);
     let text = serde_json::to_string_pretty(&doc)?;
     // A larger file would not be read again, and every plugin would stay off.
     anyhow::ensure!(text.len() as u64 <= MANIFEST_MAX, "the global settings are too large");
@@ -111,6 +108,37 @@ pub fn set_global(root: &Path, id: &str, settings: &Value) -> anyhow::Result<()>
     std::fs::write(&tmp, text)?;
     crate::profile::own::rename_patiently(&tmp, &path)?;
     Ok(())
+}
+
+pub fn set_global(root: &Path, id: &str, settings: &Value) -> anyhow::Result<()> {
+    change(root, |doc| {
+        if !doc["global"].is_object() {
+            doc["global"] = Value::Object(Default::default());
+        }
+        doc["global"][id] = settings.clone();
+    })
+}
+
+pub fn set_enabled(root: &Path, id: &str, on: bool) -> anyhow::Result<()> {
+    change(root, |doc| {
+        let mut ids: BTreeSet<String> = doc["enabled"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
+        if on {
+            ids.insert(id.to_string());
+        } else {
+            ids.remove(id);
+        }
+        doc["enabled"] = ids.into_iter().collect();
+    })
+}
+
+/// Switch and global settings of a removed plugin.
+pub fn forget(root: &Path, id: &str) -> anyhow::Result<()> {
+    set_enabled(root, id, false)?;
+    change(root, |doc| {
+        if let Some(global) = doc["global"].as_object_mut() {
+            global.remove(id);
+        }
+    })
 }
 
 /// Enabled, working plugins with at least one key; actions deckd does itself do not count.
