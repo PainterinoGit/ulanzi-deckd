@@ -2,7 +2,7 @@
 use super::icon::{Job, Painter};
 use super::proto::{self, Ctx, Entry, Msg};
 use super::server::{From, Server};
-use super::{native, process, store, Plugin};
+use super::{browser, native, process, store, Plugin};
 use crate::device::KeyView;
 use crate::key::KeyId;
 use crate::profile::KeyDef;
@@ -34,6 +34,18 @@ pub trait Child {
     /// Bytes it and its helpers hold.
     fn memory(&self) -> u64 {
         0
+    }
+    /// For a web page: how its connection is recognised.
+    fn web(&self) -> Option<super::server::Web> {
+        None
+    }
+    /// Bytes of the browser it shares with the other web pages.
+    fn shared_memory(&self) -> Option<u64> {
+        None
+    }
+    /// Why it ended, where it says.
+    fn reason(&mut self) -> Option<String> {
+        None
     }
     /// What it listens on; its settings page may talk to that.
     fn ports(&self) -> Vec<u16> {
@@ -82,6 +94,8 @@ struct Past {
     restart: process::Restart,
     /// Restarts already named in the log.
     warned: u8,
+    /// Why it last ended or did not start.
+    reason: Option<String>,
 }
 
 /// What a plugin saved for one key: not yet offered, and when and what was offered last.
@@ -164,8 +178,13 @@ fn web(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://")
 }
 
-fn spawn_node(node: String) -> Spawn {
+fn spawn(node: String) -> Spawn {
+    let data = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(r"deckd\plugin-browser");
+    let mut shared = browser::Browser::new(std::env::current_exe().unwrap_or_default(), data);
     Box::new(move |plugin, port| {
+        if plugin.html {
+            return Ok(Box::new(shared.open(plugin, port)?) as Box<dyn Child>);
+        }
         let path = std::env::var("PATH").unwrap_or_default();
         let found = process::find_node(&node, &path, &process::ulanzi_nodes())
             .ok_or_else(|| anyhow::anyhow!("no Node.js found (set [plugins] node in deckd.toml)"))?;
@@ -191,7 +210,7 @@ impl Child for process::Process {
 impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
-            spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
+            spawn: spawn(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
             running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), visible: Vec::new(), editing: None, flushed: None, page_opened: None, page_urls: 0, page_seen: None, views: HashMap::new(),
             settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(),
         }
@@ -284,12 +303,16 @@ impl Host {
         self.show(&actions, &visible, now);
     }
 
-    /// Per started plugin: ID, "running", "starting" or "failed", and its memory in bytes.
-    pub fn report(&self) -> Vec<(String, &'static str, u64)> {
+    /// Per started plugin: ID, "running", "starting" or "failed", its memory in bytes and, when failed, why. The
+    /// browser the web pages share comes once, without an ID.
+    pub fn report(&self) -> Vec<(String, &'static str, u64, Option<String>)> {
+        let browser = self.running.values().find_map(|r| r.child.as_ref().and_then(|c| c.shared_memory()));
         self.running.iter().map(|(id, r)| {
-            let state = if self.past.get(id).is_some_and(|p| p.restart.gave_up()) { "failed" } else if r.connected { "running" } else { "starting" };
-            (id.clone(), state, r.child.as_ref().map_or(0, |c| c.memory()))
-        }).collect()
+            let past = self.past.get(id);
+            let failed = past.is_some_and(|p| p.restart.gave_up());
+            let state = if failed { "failed" } else if r.connected { "running" } else { "starting" };
+            (id.clone(), state, r.child.as_ref().map_or(0, |c| c.memory()), past.filter(|_| failed).and_then(|p| p.reason.clone()))
+        }).chain(browser.map(|bytes| (String::new(), "browser", bytes, None))).collect()
     }
 
     fn start(&mut self, id: &str, now: Instant) {
@@ -299,7 +322,10 @@ impl Host {
         let past = self.past.entry(id.to_string()).or_default();
         match (self.spawn)(&r.plugin, server.port()) {
             Ok(child) => {
-                server.allow(id, child.pid());
+                match child.web() {
+                    Some(web) => server.allow_web(id, web),
+                    None => server.allow(id, child.pid()),
+                }
                 r.child = Some(child);
                 past.restart.began(now);
                 if !retry {
@@ -307,6 +333,7 @@ impl Host {
                 }
             }
             Err(e) => {
+                past.reason = Some(e.to_string());
                 r.again = past.restart.next(now);
                 // Once per plugin: the retries that follow stay quiet.
                 if past.restart.tries() <= 1 && !retry {
@@ -709,9 +736,11 @@ impl Host {
         let mut due = Vec::new();
         for (id, r) in &mut self.running {
             if r.child.as_mut().is_some_and(|c| c.exited()) {
-                r.child = None;
+                let reason = r.child.take().and_then(|mut c| c.reason());
                 r.connected = false;
                 let past = self.past.entry(id.clone()).or_default();
+                let why = reason.as_ref().map(|why| format!(": {why}")).unwrap_or_default();
+                past.reason = reason;
                 r.again = past.restart.next(now);
                 if let Some(server) = &self.server {
                     server.forget(id);
@@ -722,10 +751,10 @@ impl Host {
                     // A plugin that crashes now and then must not fill the log.
                     Some(_) if past.warned < RESTART_LINES => {
                         past.warned += 1;
-                        tracing::warn!("plugin {id} ended, starting it again");
+                        tracing::warn!("plugin {id} ended, starting it again{why}");
                     }
-                    Some(_) => tracing::debug!("plugin {id} ended, starting it again"),
-                    None => tracing::warn!("plugin {id} keeps ending; left alone until deckd restarts"),
+                    Some(_) => tracing::debug!("plugin {id} ended, starting it again{why}"),
+                    None => tracing::warn!("plugin {id} keeps ending; left alone until deckd restarts{why}"),
                 }
             } else if r.child.is_none() && r.again.is_some_and(|at| now >= at) {
                 due.push(id.clone());
@@ -758,11 +787,14 @@ mod tests {
         dead: Cell<bool>,
         port: Cell<u16>,
         fail: RefCell<bool>,
+        web: RefCell<Option<crate::plugins::server::Web>>,
     }
     struct FakeChild(Rc<Fake>);
     impl Child for FakeChild {
         fn pid(&self) -> u32 { std::process::id() }
         fn exited(&mut self) -> bool { self.0.dead.get() }
+        fn web(&self) -> Option<crate::plugins::server::Web> { self.0.web.borrow().clone() }
+        fn shared_memory(&self) -> Option<u64> { self.0.web.borrow().as_ref().map(|_| 5) }
     }
     impl Drop for FakeChild {
         fn drop(&mut self) { self.0.alive.set(self.0.alive.get() - 1) }
@@ -790,6 +822,19 @@ mod tests {
             Ok(Box::new(FakeChild(f.clone())) as Box<dyn Child>)
         });
         (h, fake)
+    }
+
+    #[test]
+    fn a_plugin_that_never_starts_says_why() {
+        let (mut h, fake) = host("host-why");
+        *fake.fail.borrow_mut() = true;
+        let mut now = Instant::now();
+        h.show(&actions(), &on_screen(), now);
+        for _ in 0..4 {
+            now += Duration::from_secs(40);
+            h.poll(now);
+        }
+        assert_eq!(h.report(), [(ID.to_string(), "failed", 0, Some("no Node.js".to_string()))]);
     }
 
     fn def() -> KeyDef {
@@ -856,6 +901,25 @@ mod tests {
         }
         svg.push_str(r##"</defs><use href="#u5"/></svg>"##);
         base64::engine::general_purpose::STANDARD.encode(svg)
+    }
+
+    #[test]
+    fn a_web_child_is_let_in_by_origin_and_the_report_names_the_browser_once() {
+        let (mut h, f) = host("host-web");
+        let origin = "http://0123456789abcdef0123456789abcdef.localhost:5000";
+        *f.web.borrow_mut() = Some(crate::plugins::server::Web { origin: origin.into(), member: std::sync::Arc::new(|pid| pid == std::process::id()) });
+        h.show(&actions(), &on_screen(), Instant::now());
+        let port = h.port().unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut request = tungstenite::client::IntoClientRequest::into_client_request(format!("ws://127.0.0.1:{port}")).unwrap();
+        request.headers_mut().insert("origin", origin.parse().unwrap());
+        let mut p = Plug(tungstenite::client(request, tcp).unwrap().0);
+        p.say(json!({"cmd": "connected", "code": 0, "uuid": ID}));
+        settle(&mut h);
+        assert_eq!(p.hear()["cmd"], "add");
+        let report = h.report();
+        assert_eq!(report, [(ID.to_string(), "running", 0, None), (String::new(), "browser", 5, None)]);
     }
 
     #[test]
@@ -956,7 +1020,7 @@ mod tests {
     fn rescan_ends_and_starts_without_a_profile_change() {
         let (mut h, f) = host("host-rescan");
         h.show(&actions(), &on_screen(), Instant::now());
-        assert_eq!(h.report(), [(ID.to_string(), "starting", 0)]);
+        assert_eq!(h.report(), [(ID.to_string(), "starting", 0, None)]);
         store::set_enabled(&h.root, ID, false).unwrap();
         h.rescan(Instant::now());
         assert!(h.report().is_empty());

@@ -1,4 +1,5 @@
 //! Host for Ulanzi plugins. Nothing of it runs unless a switched-on plugin has a key.
+pub mod browser;
 pub mod host;
 pub mod icon;
 pub mod install;
@@ -25,6 +26,8 @@ pub struct Plugin {
     pub actions: Vec<Action>,
     /// Uses Ulanzi's private interface: may not work here.
     pub private_api: bool,
+    /// A web page instead of a Node program: runs in the shared browser.
+    pub html: bool,
     /// Why deckd cannot run it.
     pub problem: Option<String>,
 }

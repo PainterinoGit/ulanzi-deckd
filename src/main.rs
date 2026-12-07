@@ -44,6 +44,10 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--editor") {
         window::run();
     }
+    // The browser of HTML plugins: no log and no single-instance lock either.
+    if std::env::args().nth(1).as_deref() == Some(plugins::browser::OPTION) {
+        plugins::browser::run(&std::env::args().nth(2).unwrap_or_default());
+    }
     // The guard of the default microphone: no log (only the service writes it), no single-instance lock.
     if std::env::args().nth(1).as_deref() == Some(voice::guard::OPTION) {
         voice::guard::run(std::io::stdin().lock(), voice::restore_windows_default);

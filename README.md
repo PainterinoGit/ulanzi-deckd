@@ -204,7 +204,7 @@ In the setup window, **Update** checks for a newer release, downloads it, verifi
 
 ## Plugins (early)
 
-`deckd` can run Ulanzi plugins written in JavaScript. Open the **Plugins** tab of the editor:
+`deckd` can run Ulanzi plugins written in JavaScript, both Node programs and web pages (HTML plugins). Open the **Plugins** tab of the editor:
 
 1. Install a plugin from the catalogue (Ulanzi marketplace or the unofficial [community store](https://github.com/narlei/ulanzicommunitystore)), from a `.zip` file, or copy it from Ulanzi Studio.
 2. Switch it on.
@@ -215,7 +215,8 @@ In the setup window, **Update** checks for a newer release, downloads it, verifi
 The Ulanzi catalogue is read from the undocumented list Ulanzi Studio uses; it may change or stop working at any time. Not every plugin works in deckd.
 
 - **Resources:** a plugin only runs while it is switched on and a key uses one of its actions.
-- **Runtime:** plugins require Node.js (`[plugins] node` in `deckd.toml`, `node` on `PATH`, or the one Ulanzi Studio ships). Without any, the Plugins tab offers to download it.
+- **HTML plugins** run in one hidden browser (Microsoft WebView2) that costs about 100 MB of memory, and about 40 MB for each further one. The Plugins tab shows what plugins use.
+- **Runtime:** other plugins require Node.js (`[plugins] node` in `deckd.toml`, `node` on `PATH`, or the one Ulanzi Studio ships). Without any, the Plugins tab offers to download it.
 - **Settings pages:** selecting a plugin key in the editor opens the plugin's own settings page. It can talk to its local plugin process and load `https` images, with no other internet access.
 - **Not yet implemented:** file choosers / extra popup windows on settings pages, automatic plugin updates, and Stream Deck SDK / OpenAction plugins.
 

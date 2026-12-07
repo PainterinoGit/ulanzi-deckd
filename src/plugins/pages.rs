@@ -43,6 +43,15 @@ pub struct PageServer {
 
 impl PageServer {
     pub fn start(dir: &Path, folder: &str) -> anyhow::Result<PageServer> {
+        PageServer::serve(dir, folder, false)
+    }
+
+    /// For the page a plugin runs in: no content policy (a Node plugin has the internet too), and it stays.
+    pub fn run(dir: &Path, folder: &str) -> anyhow::Result<PageServer> {
+        PageServer::serve(dir, folder, true)
+    }
+
+    fn serve(dir: &Path, folder: &str, run: bool) -> anyhow::Result<PageServer> {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("settings page server: {e}"))?);
         let port = server.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| anyhow::anyhow!("settings page server: no port"))?;
         let host = format!("{}.localhost:{port}", crate::setup::server::new_token());
@@ -55,9 +64,9 @@ impl PageServer {
                 let Ok(request) = srv.recv() else { continue };
                 let ports = {
                     let l = lock(&live_of);
-                    (l.asked.elapsed() <= l.kept).then(|| l.ports.clone())
+                    (run || l.asked.elapsed() <= l.kept).then(|| l.ports.clone())
                 };
-                answer(request, &dir_of, &folder_of, &host_of, ports);
+                answer(request, &dir_of, &folder_of, &host_of, ports, run);
             }
         });
         Ok(PageServer { host, dir: dir.to_path_buf(), folder, server, stop, live, thread: Some(thread) })
@@ -104,7 +113,7 @@ fn lock(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
 }
 
 /// `ports`: None once nobody asks for the page anymore.
-fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str, ports: Option<Vec<u16>>) {
+fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str, ports: Option<Vec<u16>>, run: bool) {
     use tiny_http::{Header, Method, Response};
     let named = request.headers().iter().any(|h| h.field.equiv("Host") && h.value.as_str().eq_ignore_ascii_case(host));
     let Some(ports) = ports.filter(|_| named && *request.method() == Method::Get) else {
@@ -117,8 +126,11 @@ fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str, por
         return;
     };
     let mut response = Response::from_data(bytes);
-    for (name, value) in [("Content-Type", kind), ("Content-Security-Policy", policy.as_str()), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
+    for (name, value) in [("Content-Type", kind), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
         response.add_header(Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("static header"));
+    }
+    if !run {
+        response.add_header(Header::from_bytes("Content-Security-Policy".as_bytes(), policy.as_bytes()).expect("static header"));
     }
     let _ = request.respond(response);
 }
@@ -300,6 +312,19 @@ mod tests {
             assert!(policy.contains(part), "{part}: {policy}");
         }
         assert!(!policy.split("frame-ancestors").next().unwrap().contains(":*"), "{policy}");
+    }
+
+    #[test]
+    fn a_run_page_is_served_without_policy_and_does_not_expire() {
+        let (_old, dir) = server("pages-run");
+        let s = PageServer::run(&dir, FOLDER).unwrap();
+        s.expire_after(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let r = get(&s, "/demo.ulanziPlugin/ui/index.html");
+        assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("<p>hi</p>"), "{r}");
+        assert!(!r.contains("Content-Security-Policy"), "it may use the internet, as a Node plugin can");
+        assert!(r.contains("Referrer-Policy: no-referrer"));
+        assert!(ask(&s, "GET", "/ui/index.html", "localhost").starts_with("HTTP/1.1 403"), "only under its secret name");
     }
 
     #[test]

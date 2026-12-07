@@ -1,6 +1,7 @@
 //! The loopback WebSocket server plugins connect to. The SDK has no authentication: plugins deckd started
 //! are let in by the process behind the connection (no web origin), one connection each; of web pages only
-//! the one settings page deckd opened, by its origin and key.
+//! the one settings page deckd opened, by its origin and key, and the run pages of HTML plugins, each by its
+//! secret origin and only from the browser deckd started.
 use super::proto::{self, Ctx, Msg};
 use std::collections::HashMap;
 use std::net::{SocketAddr, SocketAddrV4, TcpListener, TcpStream};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
 const MESSAGE_MAX: usize = 2 << 20;
-const CONNECTIONS: usize = 16;
+const CONNECTIONS: usize = 48;
 /// Of one process: its plugin and one attempt to come back.
 const PER_PROCESS: usize = 2;
 /// Messages not yet fetched: with MESSAGE_MAX this bounds the memory while nobody fetches (deck unplugged).
@@ -42,9 +43,25 @@ pub enum From {
     Page,
 }
 
-/// An expected plugin: its process and, once connected, the way to it. Dropping the sender ends that connection.
+/// A plugin that is a web page: where it is served from, and which processes are the browser showing it.
+#[derive(Clone)]
+pub struct Web {
+    pub origin: String,
+    pub member: Arc<dyn Fn(u32) -> bool + Send + Sync>,
+}
+
+impl Web {
+    fn is(&self, origin: &[u8], pid: u32) -> bool {
+        self.origin.as_bytes() == origin && (self.member)(pid)
+    }
+}
+
+/// An expected plugin: its process or web page and, once connected, the way to it. Dropping the sender ends that
+/// connection.
 struct Slot {
+    /// 0 for a web plugin.
     pid: u32,
+    web: Option<Web>,
     link: Option<(usize, Sender<String>)>,
 }
 type Plugins = HashMap<String, Slot>;
@@ -64,6 +81,8 @@ struct Shared {
     serial: AtomicUsize,
     plugins: Mutex<Plugins>,
     page: Mutex<Option<PageSlot>>,
+    /// Origins of web pages that connected and have not said who they are.
+    quiet: Mutex<Vec<Vec<u8>>>,
 }
 
 impl Shared {
@@ -77,6 +96,34 @@ impl Shared {
 
     fn plugins(&self) -> MutexGuard<'_, Plugins> {
         self.plugins.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn quiet(&self) -> MutexGuard<'_, Vec<Vec<u8>>> {
+        self.quiet.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// One of the few connections a page may hold before saying hello: all pages share one process, so without
+/// this one page could take every place.
+struct Quiet<'a>(&'a Shared, Vec<u8>);
+
+impl<'a> Quiet<'a> {
+    fn take(shared: &'a Shared, origin: &[u8]) -> Option<Quiet<'a>> {
+        let mut quiet = shared.quiet();
+        if quiet.iter().filter(|o| *o == origin).count() >= PER_PROCESS {
+            return None;
+        }
+        quiet.push(origin.to_vec());
+        Some(Quiet(shared, origin.to_vec()))
+    }
+}
+
+impl Drop for Quiet<'_> {
+    fn drop(&mut self) {
+        let mut quiet = self.0.quiet();
+        if let Some(i) = quiet.iter().position(|o| *o == self.1) {
+            quiet.swap_remove(i);
+        }
     }
 }
 
@@ -104,14 +151,16 @@ impl Server {
                 // Only processes deckd started get as far as a thread, and while a settings page is open
                 // whoever sends its origin: others cannot occupy anything.
                 let pid = stream.peer_addr().ok().zip(stream.local_addr().ok()).and_then(|(peer, local)| owner(peer, local));
-                let plugin = pid.is_some_and(|pid| s.plugins().values().any(|slot| slot.pid == pid));
-                if !plugin && s.page().is_none() {
+                let plugin = pid.is_some_and(|pid| s.plugins().values().any(|slot| slot.web.is_none() && slot.pid == pid));
+                // One browser process makes the connections of all web plugins.
+                let pages = pid.map_or(0, |pid| s.plugins().values().filter(|slot| slot.web.as_ref().is_some_and(|w| (w.member)(pid))).count());
+                if !plugin && pages == 0 && s.page().is_none() {
                     continue;
                 }
                 let pid = pid.unwrap_or(0);
                 {
                     let mut open = s.open();
-                    if open.len() >= CONNECTIONS || open.iter().filter(|p| **p == pid).count() >= PER_PROCESS {
+                    if open.len() >= CONNECTIONS || open.iter().filter(|p| **p == pid).count() >= PER_PROCESS * pages.max(1) {
                         continue;
                     }
                     open.push(pid);
@@ -135,7 +184,15 @@ impl Server {
 
     /// Lets the plugin process `pid` connect as `id`.
     pub fn allow(&self, id: &str, pid: u32) {
-        self.shared.plugins().insert(id.to_string(), Slot { pid, link: None });
+        self.shared.plugins().insert(id.to_string(), Slot { pid, web: None, link: None });
+    }
+
+    /// Lets the web page of plugin `id` connect.
+    pub fn allow_web(&self, id: &str, web: Web) {
+        let web = secret_origin(&web.origin).then_some(web);
+        if web.is_some() {
+            self.shared.plugins().insert(id.to_string(), Slot { pid: 0, web, link: None });
+        }
     }
 
     /// Lets one settings page connect; an earlier one is cut off.
@@ -233,10 +290,18 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
     let _ = stream.set_write_timeout(Some(HELLO));
     let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MESSAGE_MAX)).max_frame_size(Some(MESSAGE_MAX));
     let web = std::cell::Cell::new(false);
+    // The origin of a web plugin's page.
+    let hosted = std::cell::RefCell::new(None::<Vec<u8>>);
+    let quiet = std::cell::RefCell::new(None);
     #[allow(clippy::result_large_err)]
     let gate = |request: &Request, response: Response| {
         let welcome = match request.headers().get("origin") {
-            None => shared.plugins().values().any(|slot| slot.pid == pid),
+            None => shared.plugins().values().any(|slot| slot.web.is_none() && slot.pid == pid),
+            Some(o) if shared.plugins().values().any(|slot| slot.web.as_ref().is_some_and(|w| w.is(o.as_bytes(), pid))) => {
+                *hosted.borrow_mut() = Some(o.as_bytes().to_vec());
+                *quiet.borrow_mut() = Quiet::take(shared, o.as_bytes());
+                quiet.borrow().is_some()
+            }
             Some(o) => {
                 web.set(true);
                 shared.page().as_ref().is_some_and(|p| o.as_bytes() == p.page.origin.as_bytes())
@@ -259,11 +324,15 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
             Err(_) => return,
         }
     };
+    drop(quiet.take());
     let (to, outgoing) = std::sync::mpsc::channel();
     let serial = shared.serial.fetch_add(1, Ordering::SeqCst);
     let from = match web.get() {
         false => match shared.plugins().get_mut(&uuid) {
-            Some(slot) if slot.pid == pid && slot.link.is_none() => {
+            Some(slot) if slot.link.is_none() && match &*hosted.borrow() {
+                None => slot.web.is_none() && slot.pid == pid,
+                Some(o) => slot.web.as_ref().is_some_and(|w| w.is(o, pid)),
+            } => {
                 slot.link = Some((serial, to));
                 From::Plugin(uuid.clone())
             }
@@ -570,6 +639,54 @@ mod tests {
         // A connection with the page's origin is the page, whichever process it is: it cannot take a plugin's place.
         assert!(closed(&mut hello_with(s.port(), ORIGIN, ID)));
         assert!(s.poll().is_empty());
+    }
+
+    fn web(origin: &str, member: u32) -> Web {
+        Web { origin: origin.into(), member: Arc::new(move |pid| pid == member) }
+    }
+    const OTHER: &str = "http://fedcba9876543210fedcba9876543210.localhost:5001";
+
+    #[test]
+    fn a_web_plugin_needs_its_origin_and_its_process() {
+        let s = Server::start().unwrap();
+        s.allow_web(ID, web(ORIGIN, 4));
+        assert!(connect(s.port(), Some(ORIGIN)).is_none(), "right origin, process outside the browser");
+        s.allow_web(ID, web(ORIGIN, std::process::id()));
+        s.allow_web("e.f.g.h", web(OTHER, std::process::id()));
+        assert!(connect(s.port(), Some("http://evil.example")).is_none());
+        assert!(connect(s.port(), None).is_none(), "a web plugin's process is not a Node plugin");
+        assert!(closed(&mut hello_with(s.port(), OTHER, ID)), "one plugin's page cannot be another plugin");
+        assert!(s.poll().is_empty());
+        let mut c = hello_with(s.port(), ORIGIN, ID);
+        assert_eq!(wait(&s, 1), [(From::Plugin(ID.into()), Msg::Connected { uuid: ID.into() })]);
+        s.send(ID, "to plugin".into());
+        assert_eq!(c.read().unwrap().to_text().unwrap(), "to plugin");
+        s.forget(ID);
+        assert!(closed(&mut c));
+        assert!(connect(s.port(), Some(ORIGIN)).is_none(), "forgotten");
+    }
+
+    #[test]
+    fn many_web_plugins_share_one_process() {
+        let s = Server::start().unwrap();
+        let origins: Vec<String> = (0..6).map(|i| format!("http://{i:032}.localhost:5000")).collect();
+        for (i, o) in origins.iter().enumerate() {
+            s.allow_web(&format!("p.{i}"), web(o, std::process::id()));
+        }
+        let _all: Vec<Client> = origins.iter().enumerate().map(|(i, o)| hello_with(s.port(), o, &format!("p.{i}"))).collect();
+        assert_eq!(wait(&s, 6).len(), 6);
+    }
+
+    #[test]
+    fn a_page_that_never_says_hello_holds_two_connections_at_most() {
+        let s = Server::start().unwrap();
+        s.allow_web(ID, web(ORIGIN, std::process::id()));
+        s.allow_web("e.f.g.h", web(OTHER, std::process::id()));
+        s.allow_web("i.j.k.l", web("http://11111111111111111111111111111111.localhost:5000", std::process::id()));
+        let _silent: Vec<Client> = (0..2).map(|_| connect(s.port(), Some(ORIGIN)).unwrap()).collect();
+        assert!(connect(s.port(), Some(ORIGIN)).is_none());
+        let _other = hello_with(s.port(), OTHER, "e.f.g.h");
+        assert_eq!(wait(&s, 1).len(), 1);
     }
 
     #[test]

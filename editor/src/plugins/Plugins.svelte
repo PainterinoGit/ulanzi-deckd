@@ -4,9 +4,9 @@
   import { api } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
 
-  type Installed = { id: string; folder: string; name: string; version: string; enabled: boolean; state: string | null; memory: number | null; problem: string | null; actions: number };
+  type Installed = { id: string; folder: string; name: string; version: string; enabled: boolean; state: string | null; memory: number | null; reason?: string | null; problem: string | null; actions: number; html?: boolean };
   type Entry = { source: string; id: string; folder: string | null; name: string; author: string; description: string; version: string; size: string };
-  type View = { installed: Installed[]; ulanzi: { id: string; name: string; version: string }[]; node: boolean; job: { source: string; id: string; running: boolean; error: string | null } };
+  type View = { installed: Installed[]; ulanzi: { id: string; name: string; version: string }[]; node: boolean; browser?: number | null; webview?: boolean; job: { source: string; id: string; running: boolean; error: string | null } };
   const SHOWN = 60;
 
   let v = $state.raw<View | null>(null);
@@ -43,7 +43,8 @@
     if (!box.checked) return void send("enable", { id: p.id, on: false });
     // Stays off until the question is answered.
     box.checked = false;
-    ask = { text: t("pluginAskOn", p.name), yes: t("pluginOn"), run: () => void send("enable", { id: p.id, on: true }) };
+    const cost = p.html ? " " + t("pluginHtmlCost") : "";
+    ask = { text: t("pluginAskOn", p.name) + cost, yes: t("pluginOn"), run: () => void send("enable", { id: p.id, on: true }) };
   }
   const drop = (p: Installed) => (ask = { text: t("pluginAskRemove", p.name), yes: t("remove"), run: () => void send("remove", { id: p.id }) });
 
@@ -54,6 +55,8 @@
     return false;
   }
   const mine = (e: Entry) => v?.installed.find((p) => p.id === e.id || p.folder === e.folder || p.folder === e.id);
+  const mb = (bytes: number) => Math.round(bytes / 1048576);
+  const total = $derived((v?.installed.reduce((sum, p) => sum + (p.memory ?? 0), 0) ?? 0) + (v?.browser ?? 0));
   const found = $derived((list?.entries ?? []).filter((e) => `${e.name} ${e.author} ${e.description}`.toLowerCase().includes(search.trim().toLowerCase())));
   const copyable = $derived(v?.ulanzi.filter((u) => !v!.installed.some((p) => p.id === u.id)) ?? []);
   const working = (e: Entry) => v?.job.running && v.job.source === e.source && v.job.id === e.id;
@@ -62,28 +65,34 @@
 <main class="plugins">
   {#if problem}<p class="st bad" role="alert">{problem}</p>{/if}
   {#if v?.job.error}<p class="st bad" role="alert">{t("problem", v.job.error)}</p>{/if}
-  {#if v && !v.node && v.installed.length}
+  {#if v && !v.node && v.installed.some((p) => !p.html)}
     <div class="step plain">
       <p class="st wait">{t("pluginNoNode")}</p>
       <div class="row"><button type="button" id="get-node" disabled={busy || v.job.running} onclick={() => send("node")}>{v.job.running && v.job.source === "node" ? t("pluginLoading") : t("pluginGetNode")}</button></div>
     </div>
   {/if}
 
+  {#if v && v.webview === false && v.installed.some((p) => p.html)}
+    <div class="step plain"><p class="st wait">{t("pluginNoWebview")}</p></div>
+  {/if}
+
   <section class="step plain" id="installed">
     <h2>{t("pluginInstalled")}</h2>
+    {#if total}<p class="hint" id="memory">{t("pluginTotal", mb(total))}{#if v?.browser} · {t("pluginBrowser", mb(v.browser))}{/if}</p>{/if}
     {#if v && !v.installed.length}<p class="hint">{t("pluginNone")}</p>{/if}
     {#each v?.installed ?? [] as p (p.id)}
       <div class="plugin">
         <div class="grow">
-          <strong>{p.name || p.id}</strong> <span class="hint">{p.version}</span>
+          <strong>{p.name || p.id}</strong> <span class="hint">{p.version}</span>{#if p.html} <span class="tag">HTML</span>{/if}
           <p class="hint">
             {#if p.problem}{t("pluginUnsupported")}
-            {:else if p.state === "running"}{t("pluginRunning", Math.round((p.memory ?? 0) / 1048576))}
-            {:else if p.state === "failed"}{t("pluginFailed")}
+            {:else if p.state === "running"}{p.html ? t("pluginRunningShared") : t("pluginRunning", mb(p.memory ?? 0))}
+            {:else if p.state === "failed"}{t("pluginFailed")}{#if p.reason} {t("pluginReason", p.reason)}{/if}
             {:else if p.state}{t("pluginStarting")}
             {:else if p.enabled}{t("pluginIdle", p.name || p.id)}
             {:else}{t("pluginOffCount", p.actions)}{/if}
           </p>
+          {#if p.html}<p class="hint">{t("pluginHtmlCost")}</p>{/if}
         </div>
         <label class="switch"><input type="checkbox" role="switch" id="on-{p.id}" checked={p.enabled} disabled={busy || !!p.problem} onchange={(e) => toggle(p, e.currentTarget)} /> <span class="sr-only">{t("pluginOn")}: {p.name}</span></label>
         <button type="button" class="secondary" id="remove-{p.id}" disabled={busy} onclick={() => drop(p)}>{t("remove")}</button>
