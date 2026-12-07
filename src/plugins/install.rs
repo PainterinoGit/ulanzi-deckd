@@ -47,7 +47,8 @@ fn copy_limited(from: impl Read, to: &Path, total: &mut u64) -> anyhow::Result<(
     Ok(())
 }
 
-pub fn from_zip(root: &Path, archive: impl Read + Seek) -> anyhow::Result<String> {
+/// `ending`: called with the switch already off, before an installed version is moved away.
+pub fn from_zip(root: &Path, archive: impl Read + Seek, ending: &dyn Fn()) -> anyhow::Result<String> {
     let mut zip = zip::ZipArchive::new(archive).context("not a zip file")?;
     anyhow::ensure!(zip.len() <= ENTRIES_MAX, "too many files");
     std::fs::create_dir_all(root)?;
@@ -71,10 +72,10 @@ pub fn from_zip(root: &Path, archive: impl Read + Seek) -> anyhow::Result<String
             copy_limited(entry, &path, &mut total)?;
         }
     }
-    move_in(root, &part)
+    move_in(root, &part, ending)
 }
 
-pub fn from_folder(root: &Path, dir: &Path) -> anyhow::Result<String> {
+pub fn from_folder(root: &Path, dir: &Path, ending: &dyn Fn()) -> anyhow::Result<String> {
     fn copy(from: &Path, to: &Path, count: &mut usize, total: &mut u64) -> anyhow::Result<()> {
         std::fs::create_dir_all(to)?;
         for e in std::fs::read_dir(from)? {
@@ -99,7 +100,7 @@ pub fn from_folder(root: &Path, dir: &Path) -> anyhow::Result<String> {
     std::fs::create_dir_all(root)?;
     let part = Part::new(root)?;
     copy(dir, &part.0.join(name), &mut 0, &mut 0)?;
-    move_in(root, &part)
+    move_in(root, &part, ending)
 }
 
 fn installed(root: &Path, id: &str) -> Option<Plugin> {
@@ -107,7 +108,7 @@ fn installed(root: &Path, id: &str) -> Option<Plugin> {
 }
 
 /// The one plugin in `part` takes the place of the installed one with its ID; it starts switched off.
-fn move_in(root: &Path, part: &Part) -> anyhow::Result<String> {
+fn move_in(root: &Path, part: &Part, ending: &dyn Fn()) -> anyhow::Result<String> {
     let folders = std::fs::read_dir(&part.0)?.count();
     let mut found = store::scan(&part.0, &mut Default::default());
     anyhow::ensure!(folders == 1 && found.len() == 1, "there is not exactly one readable plugin in it");
@@ -118,6 +119,7 @@ fn move_in(root: &Path, part: &Part) -> anyhow::Result<String> {
     store::set_enabled(root, &new.id, false)?;
     let aside = part.0.join("old");
     if let Some(old) = &old {
+        ending();
         crate::profile::own::rename_patiently(&old.dir, &aside).context("the installed plugin is in use")?;
     }
     if let Err(e) = crate::profile::own::rename_patiently(&new.dir, &target) {
@@ -183,7 +185,7 @@ mod tests {
         let (root, dir) = setup("inst-zip");
         std::fs::create_dir_all(&root).unwrap();
         store::set_enabled(&root, ID, true).unwrap();
-        assert_eq!(from_zip(&root, good("1")).unwrap(), ID);
+        assert_eq!(from_zip(&root, good("1"), &|| {}).unwrap(), ID);
         assert_eq!(version(&root).as_deref(), Some("1"));
         assert!(!store::enabled(&root, &mut Default::default()).contains(ID), "never on by itself");
         assert_eq!(beside(&dir), ["plugins"], "nothing left over");
@@ -196,12 +198,12 @@ mod tests {
         for bad in ["p.ulanziPlugin/../../evil.js", "/p.ulanziPlugin/evil.js", "C:/p.ulanziPlugin/evil.js", "p.ulanziPlugin/NUL",
             "p.ulanziPlugin/com1.js", "p.ulanziPlugin/a.js:stream", "p.ulanziPlugin/dot.", "loose.js", r"p.ulanziPlugin\..\..\evil.js"] {
             let z = zip_of(&[("p.ulanziPlugin/manifest.json", &m), (bad, "x")]);
-            assert!(from_zip(&root, z).is_err(), "{bad}");
+            assert!(from_zip(&root, z, &|| {}).is_err(), "{bad}");
         }
         let two = zip_of(&[("p.ulanziPlugin/manifest.json", &m), ("q.ulanziPlugin/manifest.json", &m)]);
         let none = zip_of(&[("p.ulanziPlugin/app.js", "")]);
-        assert!(from_zip(&root, two).is_err() && from_zip(&root, none).is_err());
-        assert!(from_zip(&root, std::io::Cursor::new(b"<html>".to_vec())).is_err());
+        assert!(from_zip(&root, two, &|| {}).is_err() && from_zip(&root, none, &|| {}).is_err());
+        assert!(from_zip(&root, std::io::Cursor::new(b"<html>".to_vec()), &|| {}).is_err());
         assert_eq!(beside(&dir), ["plugins"]);
         assert!(beside(&root).is_empty(), "{:?}", beside(&root));
     }
@@ -209,13 +211,13 @@ mod tests {
     #[test]
     fn a_failed_update_keeps_the_old_plugin_and_a_good_one_replaces_it() {
         let (root, _dir) = setup("inst-update");
-        from_zip(&root, good("1")).unwrap();
+        from_zip(&root, good("1"), &|| {}).unwrap();
         store::set_enabled(&root, ID, true).unwrap();
         store::set_global(&root, ID, &serde_json::json!({"a": 1})).unwrap();
-        assert!(from_zip(&root, zip_of(&[("p.ulanziPlugin/manifest.json", "{")])).is_err());
+        assert!(from_zip(&root, zip_of(&[("p.ulanziPlugin/manifest.json", "{")]), &|| {}).is_err());
         assert_eq!(version(&root).as_deref(), Some("1"));
         assert!(store::enabled(&root, &mut Default::default()).contains(ID));
-        from_zip(&root, good("2")).unwrap();
+        from_zip(&root, good("2"), &|| {}).unwrap();
         assert_eq!(version(&root).as_deref(), Some("2"));
         assert!(!store::enabled(&root, &mut Default::default()).contains(ID), "a new version asks again");
         assert_eq!(store::global(&root)[ID]["a"], 1);
@@ -227,16 +229,16 @@ mod tests {
         let from = dir.join("src").join("p.ulanziPlugin");
         std::fs::create_dir_all(&from).unwrap();
         std::fs::write(from.join("manifest.json"), manifest("3")).unwrap();
-        assert_eq!(from_folder(&root, &from).unwrap(), ID);
+        assert_eq!(from_folder(&root, &from, &|| {}).unwrap(), ID);
         assert_eq!(version(&root).as_deref(), Some("3"));
         assert!(from.join("manifest.json").is_file(), "the source stays");
-        assert!(from_folder(&root, &dir.join("src")).is_err());
+        assert!(from_folder(&root, &dir.join("src"), &|| {}).is_err());
     }
 
     #[test]
     fn remove_deletes_folder_switch_and_settings() {
         let (root, dir) = setup("inst-remove");
-        from_zip(&root, good("1")).unwrap();
+        from_zip(&root, good("1"), &|| {}).unwrap();
         store::set_enabled(&root, ID, true).unwrap();
         store::set_global(&root, ID, &serde_json::json!({"a": 1})).unwrap();
         remove(&root, ID).unwrap();

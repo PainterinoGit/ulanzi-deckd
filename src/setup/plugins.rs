@@ -1,0 +1,269 @@
+//! The Plugins view: what is installed, the catalogue, and the wishes for the deck loop.
+use crate::plugins::{self, Plugin, install, market, process, store};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// One started plugin: ID, state, memory in bytes.
+pub type Running = (String, &'static str, u64);
+/// Asks the deck loop for the running plugins; true: look at the plugin folder again first.
+/// None: nobody answered.
+pub type AskFn = Arc<dyn Fn(bool) -> Option<Vec<Running>> + Send + Sync>;
+
+#[derive(Default)]
+struct List {
+    loading: bool,
+    loaded: bool,
+    entries: Vec<market::Entry>,
+    failed: Vec<&'static str>,
+}
+
+#[derive(Default)]
+struct Job {
+    source: String,
+    id: String,
+    running: bool,
+    error: Option<String>,
+}
+
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct PluginPanel {
+    root: PathBuf,
+    /// Ulanzi Studio's plugin folder: only read.
+    ulanzi: PathBuf,
+    deckd_dir: PathBuf,
+    ask: AskFn,
+    market: market::Market,
+    list: Arc<Mutex<List>>,
+    job: Arc<Mutex<Job>>,
+}
+
+fn found(root: &Path) -> Vec<Plugin> {
+    store::scan(root, &mut Default::default())
+}
+
+fn folder(p: &Plugin) -> String {
+    p.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+impl PluginPanel {
+    pub fn new(deckd_dir: PathBuf, ulanzi: PathBuf, ask: AskFn, market: market::Market) -> PluginPanel {
+        PluginPanel { root: deckd_dir.join("plugins"), ulanzi, deckd_dir, ask, market, list: Default::default(), job: Default::default() }
+    }
+
+    fn node(&self) -> bool {
+        let configured = crate::config::load(&self.deckd_dir.join("deckd.toml")).plugins.node;
+        process::find_node(&configured, &std::env::var("PATH").unwrap_or_default(), &process::ulanzi_nodes()).is_some()
+    }
+
+    pub fn view(&self) -> Value {
+        let installed = found(&self.root);
+        let on = store::enabled(&self.root, &mut Default::default());
+        let running = (self.ask)(false).unwrap_or_default();
+        let installed: Vec<Value> = installed.iter().map(|p| {
+            let now = running.iter().find(|r| r.0 == p.id);
+            json!({
+                "id": p.id, "folder": folder(p), "name": p.name, "version": p.version, "enabled": on.contains(&p.id),
+                "state": now.map(|r| r.1), "memory": now.map(|r| r.2), "problem": p.problem,
+                "actions": p.actions.iter().filter(|a| !plugins::native(&a.uuid)).count(),
+            })
+        }).collect();
+        let theirs: Vec<Value> = found(&self.ulanzi).iter().map(|p| json!({"id": p.id, "name": p.name, "version": p.version})).collect();
+        let job = locked(&self.job);
+        json!({
+            "installed": installed, "ulanzi": theirs, "node": self.node(),
+            "job": {"source": job.source, "id": job.id, "running": job.running, "error": job.error},
+        })
+    }
+
+    fn known(&self, id: &str) -> bool {
+        found(&self.root).iter().any(|p| p.id == id)
+    }
+
+    /// Err holds the reason for a 400.
+    pub fn enable(&self, id: &str, on: bool) -> anyhow::Result<Result<(), &'static str>> {
+        if !self.known(id) {
+            return Ok(Err("Dieses Plugin ist nicht installiert."));
+        }
+        store::set_enabled(&self.root, id, on)?;
+        (self.ask)(true);
+        Ok(Ok(()))
+    }
+
+    pub fn remove(&self, id: &str) -> anyhow::Result<Result<(), &'static str>> {
+        if !self.known(id) {
+            return Ok(Err("Dieses Plugin ist nicht installiert."));
+        }
+        // Off and ended first: a running plugin holds its folder.
+        store::set_enabled(&self.root, id, false)?;
+        (self.ask)(true);
+        install::remove(&self.root, id)?;
+        Ok(Ok(()))
+    }
+
+    fn ending(ask: &AskFn) -> impl Fn() + '_ {
+        move || {
+            ask(true);
+        }
+    }
+
+    /// A `.zip` the user chose.
+    pub fn add_file(&self, path: &Path) -> anyhow::Result<String> {
+        let file = std::fs::File::open(path)?;
+        let id = install::from_zip(&self.root, std::io::BufReader::new(file), &Self::ending(&self.ask))?;
+        (self.ask)(true);
+        Ok(id)
+    }
+
+    /// Copies one plugin of Ulanzi Studio.
+    pub fn copy(&self, id: &str) -> anyhow::Result<Result<(), &'static str>> {
+        let Some(theirs) = found(&self.ulanzi).into_iter().find(|p| p.id == id) else {
+            return Ok(Err("Dieses Plugin gibt es in Ulanzi Studio nicht."));
+        };
+        install::from_folder(&self.root, &theirs.dir, &Self::ending(&self.ask))?;
+        (self.ask)(true);
+        Ok(Ok(()))
+    }
+
+    /// The catalogue as far as it is; the first look (or `again`) fetches it in the background.
+    pub fn catalogue(&self, again: bool) -> Value {
+        let mut list = locked(&self.list);
+        if !list.loading && (again || !list.loaded) {
+            list.loading = true;
+            let (market, into) = (self.market.clone(), self.list.clone());
+            std::thread::spawn(move || {
+                let (entries, failed) = market.list();
+                *locked(&into) = List { loading: false, loaded: true, entries, failed };
+            });
+        }
+        json!({"loading": list.loading, "entries": list.entries, "failed": list.failed})
+    }
+
+    /// Installs an entry of the list just shown; nothing else can be asked for.
+    pub fn install(&self, source: &str, id: &str) -> Result<(), &'static str> {
+        let entry = locked(&self.list).entries.iter().find(|e| e.source == source && e.id == id).cloned()
+            .ok_or("Das steht nicht im Katalog.")?;
+        {
+            let mut job = locked(&self.job);
+            if job.running {
+                return Err("Es wird schon ein Plugin installiert.");
+            }
+            *job = Job { source: source.to_string(), id: id.to_string(), running: true, error: None };
+        }
+        let (market, root, ask, job) = (self.market.clone(), self.root.clone(), self.ask.clone(), self.job.clone());
+        std::thread::spawn(move || {
+            let done = market.download(&entry)
+                .and_then(|bytes| install::from_zip(&root, std::io::Cursor::new(bytes), &Self::ending(&ask)));
+            if done.is_ok() {
+                ask(true);
+            }
+            let mut job = locked(&job);
+            job.running = false;
+            job.error = done.err().map(|e| format!("{e:#}"));
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::testutil::temp;
+    use std::io::{Read, Write};
+
+    const ID: &str = "dev.test.p";
+
+    fn plugin_at(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), format!(r#"{{"UUID":"{ID}","Name":"P","Version":"1","Type":"JavaScript","CodePath":"app.js","Actions":[{{"UUID":"{ID}.a"}}]}}"#)).unwrap();
+        std::fs::write(dir.join("app.js"), "").unwrap();
+    }
+
+    type Asked = Arc<Mutex<Vec<(bool, bool)>>>;
+
+    /// A panel whose deck loop notes (rescan, switched on at that moment).
+    fn panel(tag: &str, market: market::Market) -> (PluginPanel, Asked) {
+        let dir = temp(tag);
+        let asked: Asked = Default::default();
+        let (log, root) = (asked.clone(), dir.join("plugins"));
+        let ask: AskFn = Arc::new(move |rescan| {
+            log.lock().unwrap().push((rescan, store::enabled(&root, &mut Default::default()).contains(ID)));
+            Some(vec![(ID.to_string(), "running", 7)])
+        });
+        (PluginPanel::new(dir.clone(), dir.join("ulanzi"), ask, market), asked)
+    }
+
+    fn offline() -> market::Market {
+        market::Market::with("http://127.0.0.1:9/u".into(), "http://127.0.0.1:9/c".into(), |_| false)
+    }
+
+    #[test]
+    fn view_copy_switch_and_remove() {
+        let (p, asked) = panel("panel", offline());
+        plugin_at(&p.ulanzi.join("p.ulanziPlugin"));
+        assert_eq!(p.view()["ulanzi"][0]["id"], ID);
+        assert_eq!(p.copy("other").unwrap(), Err("Dieses Plugin gibt es in Ulanzi Studio nicht."));
+        p.copy(ID).unwrap().unwrap();
+        let v = p.view();
+        assert_eq!((&v["installed"][0]["enabled"], &v["installed"][0]["memory"], &v["installed"][0]["actions"]), (&json!(false), &json!(7), &json!(1)));
+        assert!(p.enable("other", true).unwrap().is_err());
+        asked.lock().unwrap().clear();
+        p.enable(ID, true).unwrap().unwrap();
+        assert_eq!(*asked.lock().unwrap(), [(true, true)], "the deck loop looks again after the switch");
+        asked.lock().unwrap().clear();
+        p.remove(ID).unwrap().unwrap();
+        assert_eq!(*asked.lock().unwrap(), [(true, false)], "off and ended before the folder goes");
+        assert_eq!(p.view()["installed"], json!([]));
+    }
+
+    fn finished(p: &PluginPanel) -> Value {
+        for _ in 0..500 {
+            let v = p.view()["job"].clone();
+            if v["running"] == false {
+                return v;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("job does not end");
+    }
+
+    #[test]
+    fn only_listed_entries_are_installed() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0; 2048];
+                let _ = s.read(&mut buf);
+                let body = "<html>not a zip</html>";
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let (p, _) = panel("panel-install", market::Market::with(format!("{base}/u"), format!("{base}/c"), |u| u.starts_with("http://127.0.0.1:")));
+        assert_eq!(p.install("ulanzi", "x"), Err("Das steht nicht im Katalog."));
+        locked(&p.list).entries = vec![market::Entry { source: "ulanzi", id: "x".into(), folder: None, name: "X".into(), author: String::new(),
+            description: String::new(), version: String::new(), size: String::new(), url: format!("{base}/x.zip") }];
+        p.install("ulanzi", "x").unwrap();
+        let job = finished(&p);
+        assert!(job["error"].as_str().unwrap().contains("zip"), "{job}");
+        assert_eq!(p.view()["installed"], json!([]));
+    }
+
+    #[test]
+    fn catalogue_loads_in_the_background() {
+        let (p, _) = panel("panel-list", offline());
+        assert_eq!(p.catalogue(false)["loading"], true);
+        for _ in 0..500 {
+            let v = p.catalogue(false);
+            if v["loading"] == false {
+                assert_eq!(v["failed"], json!(["ulanzi", "community"]));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("never loaded");
+    }
+}

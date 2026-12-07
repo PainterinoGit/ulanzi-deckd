@@ -90,6 +90,7 @@ pub struct Api {
     pub press: Box<dyn FnMut(&str, crate::key::KeyId) + Send>,
     /// Settings pages of plugins.
     pub plugin_pages: crate::setup::plugin_page::PluginPages,
+    pub plugins: crate::setup::plugins::PluginPanel,
     pub logins: Logins,
     pub update: crate::update::Updater,
     pub voice: super::voice::VoicePanel,
@@ -103,6 +104,28 @@ impl Api {
         }
         (self.on_copied)(self.paths.current_exe.clone());
         (299, json!({"ok": true}).to_string())
+    }
+
+    /// `enable {id, on}`, `remove {id}`, `copy {id}` (from Ulanzi Studio), `install {source, id}`, `file`.
+    fn plugin_change(&mut self, what: &str, v: Option<serde_json::Value>) -> (u16, String) {
+        let Some(v) = v else { return bad_json() };
+        let text = |k: &str| v[k].as_str().unwrap_or_default();
+        let done = match what {
+            "enable" => match v["on"].as_bool() {
+                Some(on) => self.plugins.enable(text("id"), on),
+                None => return bad_json(),
+            },
+            "remove" => self.plugins.remove(text("id")),
+            "copy" => self.plugins.copy(text("id")),
+            "install" => Ok(self.plugins.install(text("source"), text("id"))),
+            "file" => (self.pick)("plugin").and_then(|p| p.map(|p| self.plugins.add_file(&p).map(|_| ())).transpose()).map(|_| Ok(())),
+            _ => return (404, json!({"error": "no such page"}).to_string()),
+        };
+        match done {
+            Ok(Ok(())) => (200, json!({}).to_string()),
+            Ok(Err(why)) => (400, json!({"error": why}).to_string()),
+            Err(e) => (500, json!({"error": format!("{e:#}")}).to_string()),
+        }
     }
 
     pub fn handle(&mut self, method: &str, path: &str, body: &[u8]) -> (u16, String) {
@@ -183,6 +206,10 @@ impl Api {
             ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
             ("POST", "/api/editor/screen-picture") => return self.editor.add_screen_picture(body),
             ("POST", "/api/editor/press") => return self.press(parsed()),
+            ("GET", "/api/plugins") => Ok(self.plugins.view()),
+            ("GET", "/api/plugins/catalogue") => Ok(self.plugins.catalogue(false)),
+            ("POST", "/api/plugins/catalogue") => Ok(self.plugins.catalogue(true)),
+            ("POST", p) if p.starts_with("/api/plugins/") => return self.plugin_change(&p["/api/plugins/".len()..], parsed()),
             ("POST", "/api/editor/plugin/close") => return self.plugin_pages.close(),
             ("POST", "/api/editor/plugin/open") => {
                 let v = parsed().unwrap_or_default();
@@ -522,6 +549,8 @@ mod tests {
                     "http://127.0.0.1:9/".into(), "http://127.0.0.1:9/".into(), 1 << 20),
                 press: Box::new(|_, _| {}),
                 plugin_pages: crate::setup::plugin_page::PluginPages::new(self.dir.join("plugins"), Box::new(|_| Err("nodeck"))),
+                plugins: crate::setup::plugins::PluginPanel::new(self.dir.clone(), self.dir.join("ulanzi-plugins"), std::sync::Arc::new(|_| None),
+                    crate::plugins::market::Market::with("http://127.0.0.1:9/u".into(), "http://127.0.0.1:9/c".into(), |_| false)),
                 logins: Logins::default(),
                 voice: self.panel(Default::default()),
             }
@@ -830,6 +859,19 @@ mod tests {
         assert_eq!([press("0_0"), press("1_0"), press("4_1"), press("zz")], [400, 400, 404, 400]);
         assert_eq!(press("2_0"), 200);
         assert_eq!(*pressed.lock().unwrap(), [("a".to_string(), "2_0".to_string())]);
+    }
+
+    #[test]
+    fn plugin_routes_check_what_they_are_given() {
+        let e = Env::new("api-plugins");
+        let mut api = e.api();
+        assert_eq!(api.handle("GET", "/api/plugins", b"").0, 200);
+        assert_eq!(api.handle("POST", "/api/plugins/enable", br#"{"id":"nope","on":true}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/plugins/enable", br#"{"id":"nope"}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/plugins/remove", br#"{"id":"..\\.."}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/plugins/install", br#"{"source":"ulanzi","id":"https://evil"}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/plugins/nothing", b"{}").0, 404);
+        assert_eq!(api.handle("POST", "/api/plugins/enable", b"[").0, 400);
     }
 
     #[test]

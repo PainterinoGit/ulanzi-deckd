@@ -31,6 +31,10 @@ const NOTICE_PAUSE: Duration = Duration::from_secs(10);
 pub trait Child {
     fn pid(&self) -> u32;
     fn exited(&mut self) -> bool;
+    /// Bytes it and its helpers hold.
+    fn memory(&self) -> u64 {
+        0
+    }
     /// What it listens on; its settings page may talk to that.
     fn ports(&self) -> Vec<u16> {
         Vec::new()
@@ -125,6 +129,8 @@ pub struct Host {
     server: Option<Server>,
     painter: Option<Painter>,
     shown: Vec<Shown>,
+    /// The keys last said to be on screen, to arrange them again after a rescan.
+    visible: Vec<(KeyId, String, KeyDef)>,
     /// The key whose settings page the editor shows; on screen or not.
     editing: Option<Shown>,
     /// When saves were last handed out.
@@ -168,6 +174,9 @@ fn spawn_node(node: String) -> Spawn {
 }
 
 impl Child for process::Process {
+    fn memory(&self) -> u64 {
+        process::Process::memory(self)
+    }
     fn pid(&self) -> u32 {
         process::Process::pid(self)
     }
@@ -183,7 +192,7 @@ impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
             spawn: spawn_node(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
-            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), editing: None, flushed: None, page_opened: None, page_urls: 0, page_seen: None, views: HashMap::new(),
+            running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), visible: Vec::new(), editing: None, flushed: None, page_opened: None, page_urls: 0, page_seen: None, views: HashMap::new(),
             settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(),
         }
     }
@@ -260,7 +269,26 @@ impl Host {
             self.start(&id, now);
         }
         self.rest();
+        self.visible = visible.to_vec();
         self.arrange(visible);
+    }
+
+    /// The Plugins view changed the folder or a switch: look again, end what is off, start what is on.
+    pub fn rescan(&mut self, now: Instant) {
+        self.write_global();
+        let Some(actions) = self.actions.take() else { return };
+        let visible = std::mem::take(&mut self.visible);
+        self.show(&actions, &visible, now);
+        // Switched off and on again is a fresh try.
+        self.past.retain(|id, _| self.running.contains_key(id));
+    }
+
+    /// Per started plugin: ID, "running", "starting" or "failed", and its memory in bytes.
+    pub fn report(&self) -> Vec<(String, &'static str, u64)> {
+        self.running.iter().map(|(id, r)| {
+            let state = if self.past.get(id).is_some_and(|p| p.restart.gave_up()) { "failed" } else if r.connected { "running" } else { "starting" };
+            (id.clone(), state, r.child.as_ref().map_or(0, |c| c.memory()))
+        }).collect()
     }
 
     fn start(&mut self, id: &str, now: Instant) {
@@ -900,6 +928,20 @@ mod tests {
         }
         assert!(back > 0, "pictures after coming back");
         drop(h);
+    }
+
+    #[test]
+    fn rescan_ends_and_starts_without_a_profile_change() {
+        let (mut h, f) = host("host-rescan");
+        h.show(&actions(), &on_screen(), Instant::now());
+        assert_eq!(h.report(), [(ID.to_string(), "starting", 0)]);
+        store::set_enabled(&h.root, ID, false).unwrap();
+        h.rescan(Instant::now());
+        assert!(h.report().is_empty());
+        assert_eq!(f.alive.get(), 0, "the process ended");
+        store::set_enabled(&h.root, ID, true).unwrap();
+        h.rescan(Instant::now());
+        assert_eq!((f.started.get(), f.alive.get()), (2, 1));
     }
 
     #[test]

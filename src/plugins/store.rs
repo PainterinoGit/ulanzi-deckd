@@ -97,6 +97,9 @@ pub fn global(root: &Path) -> std::collections::HashMap<String, Value> {
 
 /// Keeps what else is in `state.json`; a file that does not read is left alone.
 fn change(root: &Path, f: impl FnOnce(&mut Value)) -> anyhow::Result<()> {
+    // The deck loop saves global settings while the Plugins view switches: one at a time.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let path = root.join("state.json");
     let mut doc = if path.exists() { json(&path)? } else { Value::Object(Default::default()) };
     anyhow::ensure!(doc.is_object(), "state.json is not an object");

@@ -114,6 +114,31 @@ impl Process {
 
     /// The ports the plugin and its helpers listen on.
     pub fn ports(&self) -> Vec<u16> {
+        listening(&self.pids())
+    }
+
+    /// Private memory of the plugin and its helpers, in bytes.
+    pub fn memory(&self) -> u64 {
+        use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        let mut pids = self.pids();
+        pids.sort_unstable();
+        pids.dedup();
+        pids.into_iter().map(|pid| unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return 0;
+            }
+            let mut m: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+            let size = std::mem::size_of_val(&m) as u32;
+            let got = K32GetProcessMemoryInfo(process, &mut m as *mut _ as *mut PROCESS_MEMORY_COUNTERS, size);
+            windows_sys::Win32::Foundation::CloseHandle(process);
+            if got != 0 { m.PrivateUsage as u64 } else { 0 }
+        }).sum()
+    }
+
+    /// The plugin and every helper in its job (the plugin itself may be listed twice).
+    fn pids(&self) -> Vec<u32> {
         use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject, JOBOBJECT_BASIC_PROCESS_ID_LIST};
         // Room for far more helpers than a plugin has.
         let mut buffer = [0usize; 258];
@@ -125,7 +150,7 @@ impl Process {
             let ids = unsafe { std::slice::from_raw_parts((*list).ProcessIdList.as_ptr(), ((*list).NumberOfProcessIdsInList as usize).min(256)) };
             pids.extend(ids.iter().map(|id| *id as u32));
         }
-        listening(&pids)
+        pids
     }
 }
 

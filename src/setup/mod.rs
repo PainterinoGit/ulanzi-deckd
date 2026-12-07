@@ -8,6 +8,7 @@ pub mod lists;
 pub mod login;
 pub mod online;
 pub mod plugin_page;
+pub mod plugins;
 pub mod server;
 pub mod voice;
 pub mod window;

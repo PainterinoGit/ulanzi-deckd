@@ -227,6 +227,12 @@ impl Runner {
         self.redraw = true;
     }
 
+    /// Plugins were switched, added or removed: draw the page anew.
+    pub fn replug(&mut self) {
+        self.plugin_views.clear();
+        self.redraw = true;
+    }
+
     /// A wish of the editor about a plugin's settings page.
     pub fn plugin_page(&mut self, os: &mut dyn Os, ask: crate::setup::plugin_page::Ask) -> crate::setup::plugin_page::Answer {
         use crate::setup::plugin_page::Ask;

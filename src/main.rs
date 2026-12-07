@@ -255,6 +255,17 @@ fn ask_deck_loop(ask: setup::plugin_page::Ask) -> setup::plugin_page::Answer {
     answer.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or(Err("notrunning"))
 }
 
+type PluginAsk = (bool, std::sync::mpsc::SyncSender<Vec<setup::plugins::Running>>);
+/// What the Plugins view wants: the running plugins, after a rescan if it changed something.
+static PLUGIN_ASKS: std::sync::Mutex<Vec<PluginAsk>> = std::sync::Mutex::new(Vec::new());
+
+fn ask_plugins(rescan: bool) -> Option<Vec<setup::plugins::Running>> {
+    let (to, answer) = std::sync::mpsc::sync_channel(1);
+    PLUGIN_ASKS.lock().unwrap_or_else(|e| e.into_inner()).push((rescan, to));
+    // The loop turns at least every 2 s.
+    answer.recv_timeout(std::time::Duration::from_secs(3)).ok()
+}
+
 /// The voice changer: what the setup page wants, and what it may show.
 static VOICE_ASKS: Mutex<Vec<setup::voice::Ask>> = Mutex::new(Vec::new());
 static VOICE_STATE: std::sync::LazyLock<Mutex<voice::State>> = std::sync::LazyLock::new(Default::default);
@@ -394,6 +405,8 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         },
         pick: Box::new(setup::lists::pick),
         plugin_pages: setup::plugin_page::PluginPages::new(deckd_dir()?.join("plugins"), Box::new(ask_deck_loop)),
+        plugins: setup::plugins::PluginPanel::new(deckd_dir()?, PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck\Plugins"),
+            std::sync::Arc::new(ask_plugins), plugins::market::Market::new()),
         press: Box::new(|page, key| PRESSES.lock().unwrap_or_else(|e| e.into_inner()).push((page.to_string(), key))),
         // The API already refused a replace that was not asked for.
         import: Box::new(|_| take_over()),
@@ -617,6 +630,19 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
             }
         }
         serve_voice(&mut os);
+        for (rescan, answer) in std::mem::take(&mut *PLUGIN_ASKS.lock().unwrap_or_else(|e| e.into_inner())) {
+            let running = os.plugins.as_mut().map(|h| {
+                if rescan {
+                    h.rescan(std::time::Instant::now());
+                }
+                h.report()
+            });
+            // Their pictures may be of a plugin that is off now.
+            if rescan {
+                runner.replug();
+            }
+            let _ = answer.send(running.unwrap_or_default());
+        }
         for (page, key) in presses {
             runner.test_press(&page, key, &mut os);
         }
