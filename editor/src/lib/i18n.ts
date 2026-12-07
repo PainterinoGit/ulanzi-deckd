@@ -68,7 +68,7 @@ const T: Record<string, string> = {
     pluginLoading: "Wird geladen …", pluginListLoading: "Der Katalog wird geladen …", pluginMore: "{0} weitere: bitte genauer suchen.",
     pluginAskOn: "{0} ist fremder Programmcode und läuft mit deinen Rechten. Er kann Einstellungen deines PCs und anderer Programme ändern. Nur einschalten, wenn du dem Anbieter vertraust.",
     pluginAskRemove: "{0} entfernen? Seine Einstellungen werden gelöscht, die Tasten bleiben.",
-    pluginRunning: "Läuft · {0} MB", pluginStarting: "Startet …", pluginFailed: "Startet nicht. Aus- und wieder einschalten versucht es erneut.",
+    pluginRunning: "Läuft · {0} MB", pluginStarting: "Startet …", pluginFailed: "Startet nicht. Aus- und wieder einschalten versucht es erneut.", pluginReason: "Grund: {0}",
     pluginIdle: "Eingeschaltet. Läuft, sobald eine Taste eine Aktion von {0} benutzt.", pluginOffCount: "Aus · {0} Aktionen",
     pluginUnsupported: "Diese Art Plugin kann deckd nicht ausführen.",
     pluginHtmlCost: "Läuft in einem gemeinsamen Browser: ca. 100 MB Arbeitsspeicher, jedes weitere HTML-Plugin ca. 40 MB.",

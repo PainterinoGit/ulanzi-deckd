@@ -12,14 +12,21 @@ use std::cell::RefCell;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{BasicAuthenticationRequestedEventHandler, ClientCertificateRequestedEventHandler, LaunchingExternalUriSchemeEventHandler};
 use webview_core::Interface;
 
 pub const OPTION: &str = "--plugin-browser";
+/// Every plugin has a browser profile of its own, several MB each.
+const DATA: u64 = 4 * DATA_LIMIT;
 /// wry's own list plus: no graphics process work, and pages nobody sees keep their timers.
-const LEAN: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --disable-background-timer-throttling --disable-renderer-backgrounding --renderer-process-limit=1";
+const LEAN: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --disable-background-timer-throttling --disable-renderer-backgrounding";
+
+/// How long a helper may take to write what its pages stored and close its browser.
+const GOODBYE: Duration = Duration::from_secs(2);
 
 /// The helper process (faked in tests).
 pub trait Helping {
@@ -30,6 +37,10 @@ pub trait Helping {
     fn memory(&self) -> u64;
     /// Tells whether a process is one of them.
     fn member(&self) -> Arc<dyn Fn(u32) -> bool + Send + Sync>;
+    /// Why it ended, once it has.
+    fn reason(&mut self) -> Option<String> {
+        None
+    }
 }
 
 type Shared = Rc<RefCell<Box<dyn Helping>>>;
@@ -54,15 +65,16 @@ impl Browser {
 
     /// Runs `exe --plugin-browser <data>`.
     pub fn new(exe: PathBuf, data: PathBuf) -> Browser {
+        let ending = Rc::new(Ending::default());
         Browser::with(move || {
+            // A browser still closing would serve the next helper from outside its job, and be refused.
+            wait(&ending);
             // Every start has a new origin, so what pages stored piles up.
-            prune_data_dir(&data, DATA_LIMIT);
+            prune_data_dir(&data, DATA);
             anyhow::ensure!(wry::webview_version().is_ok(), "the WebView2 runtime is missing");
             let mut command = std::process::Command::new(&exe);
-            command.arg(OPTION).arg(&data).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            let mut process = Process::command(command)?;
-            let stdin = process.take_stdin().ok_or_else(|| anyhow::anyhow!("no pipe to the plugin browser"))?;
-            Ok(Box::new(Real { process, stdin }) as Box<dyn Helping>)
+            command.arg(OPTION).arg(&data);
+            Ok(Box::new(Real::start(command, ending.clone())?) as Box<dyn Helping>)
         })
     }
 
@@ -98,6 +110,9 @@ impl Child for Tab {
     fn shared_memory(&self) -> Option<u64> {
         Some(self.helper.borrow().memory())
     }
+    fn reason(&mut self) -> Option<String> {
+        self.helper.borrow_mut().reason()
+    }
 }
 
 impl Drop for Tab {
@@ -106,28 +121,118 @@ impl Drop for Tab {
     }
 }
 
+/// A helper that was told to end and may still be closing. Whoever lets go of it last waits for it, so that
+/// deckd quitting does not cut the browser off.
+#[derive(Default)]
+struct Ending(RefCell<Option<std::thread::JoinHandle<()>>>);
+
+fn wait(ending: &Ending) {
+    if let Some(thread) = ending.0.borrow_mut().take() {
+        let _ = thread.join();
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        wait(self);
+    }
+}
+
 struct Real {
-    process: Process,
-    stdin: std::process::ChildStdin,
+    /// Only `Drop` takes it.
+    process: Option<Process>,
+    /// Dropping it closes the pipe once everything is written.
+    lines: Option<Sender<String>>,
+    /// The first line it wrote about itself, then the answer once asked.
+    said: Receiver<String>,
+    reason: Option<Option<String>>,
+    ending: Rc<Ending>,
+}
+
+impl Real {
+    fn start(mut command: std::process::Command, ending: Rc<Ending>) -> anyhow::Result<Real> {
+        use std::process::Stdio;
+        command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut process = Process::command(command)?;
+        let mut stdin = process.take_stdin().ok_or_else(|| anyhow::anyhow!("no pipe to the plugin browser"))?;
+        let stderr = process.take_stderr().ok_or_else(|| anyhow::anyhow!("no pipe from the plugin browser"))?;
+        let (lines, queue) = std::sync::mpsc::channel::<String>();
+        // A helper that is slow to read must not stop the deck's keys.
+        std::thread::spawn(move || {
+            for line in queue {
+                // A helper that no longer takes orders has ended, and `exited` says so.
+                if writeln!(stdin, "{line}").and_then(|_| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        let (say, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut from = std::io::BufReader::new(stderr);
+            let mut line = String::new();
+            if from.read_line(&mut line).is_ok_and(|n| n > 0) {
+                let _ = say.send(line.trim().chars().take(200).collect());
+            }
+            // Whatever else comes must not fill the pipe.
+            let _ = std::io::copy(&mut from, &mut std::io::sink());
+        });
+        Ok(Real { process: Some(process), lines: Some(lines), said, reason: None, ending })
+    }
 }
 
 impl Helping for Real {
     fn send(&mut self, line: &str) {
-        // A helper that no longer takes orders has ended, and `exited` says so.
-        let _ = writeln!(self.stdin, "{line}").and_then(|_| self.stdin.flush());
+        if let Some(lines) = &self.lines {
+            let _ = lines.send(line.to_string());
+        }
     }
     fn exited(&mut self) -> bool {
-        self.process.exited()
+        self.process.as_mut().is_none_or(|p| p.exited())
     }
     fn pid(&self) -> u32 {
-        self.process.pid()
+        self.process.as_ref().map_or(0, |p| p.pid())
     }
     fn memory(&self) -> u64 {
-        self.process.memory()
+        self.process.as_ref().map_or(0, |p| p.memory())
     }
     fn member(&self) -> Arc<dyn Fn(u32) -> bool + Send + Sync> {
-        self.process.member()
+        self.process.as_ref().map_or_else(|| Arc::new(|_| false) as Arc<dyn Fn(u32) -> bool + Send + Sync>, |p| p.member())
     }
+    fn reason(&mut self) -> Option<String> {
+        if self.reason.is_none() {
+            let code = self.process.as_mut()?.code()?;
+            // Its last words are already in the pipe; a browser process may still hold the other end open.
+            let said = self.said.recv_timeout(Duration::from_millis(200)).ok();
+            self.reason = Some(said.or_else(|| match code {
+                0 => None,
+                2 => Some("a plugin's page or the browser behind it crashed".into()),
+                code => Some(format!("the plugin browser ended with code {code}")),
+            }));
+        }
+        self.reason.clone().flatten()
+    }
+}
+
+impl Drop for Real {
+    fn drop(&mut self) {
+        self.lines = None;
+        let Some(process) = self.process.take() else { return };
+        wait(&self.ending);
+        *self.ending.0.borrow_mut() = Some(std::thread::spawn(move || {
+            let since = Instant::now();
+            while process.busy() && since.elapsed() < GOODBYE {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // Dropping it ends whatever is left.
+        }));
+    }
+}
+
+/// The browser profile of one plugin: cookies and storage that no other plugin sees. The ID itself may be
+/// longer than a profile name may be, or hold characters it may not.
+fn profile(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(id.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
 /// The helper process itself: hidden views, no log, ends with its input.
@@ -136,7 +241,15 @@ pub fn run(data: &str) -> ! {
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
 
     let events = EventLoopBuilder::<Option<String>>::with_user_event().build();
-    let Ok(window) = tao::window::WindowBuilder::new().with_visible(false).build(&events) else { std::process::exit(1) };
+    // deckd reads the first line of stderr as the reason.
+    let fail = |why: &dyn std::fmt::Display| -> ! {
+        eprintln!("{why}");
+        std::process::exit(1)
+    };
+    let window = match tao::window::WindowBuilder::new().with_visible(false).build(&events) {
+        Ok(w) => w,
+        Err(e) => fail(&e),
+    };
     let proxy = events.create_proxy();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -154,27 +267,32 @@ pub fn run(data: &str) -> ! {
                 if let Some(id) = order["close"].as_str() {
                     views.remove(id);
                 } else if let (Some(id), Some(url)) = (order["open"].as_str(), order["url"].as_str()) {
-                    match view(&window, &mut context, url) {
+                    match view(&window, &mut context, id, url) {
                         Ok(v) => {
                             views.insert(id.to_string(), v);
                         }
                         // deckd sees the end, waits a little and tries again.
-                        Err(_) => std::process::exit(1),
+                        Err(e) => fail(&format_args!("{e:#}")),
                     }
                 }
             }
-            Event::UserEvent(None) => *flow = ControlFlow::Exit,
+            Event::UserEvent(None) => {
+                // Closed views let the browser write its cookies; leaving the loop alone would not close them.
+                views.clear();
+                *flow = ControlFlow::Exit;
+            }
             _ => {}
         }
     })
 }
 
 /// A hidden view that stays on its own origin and never puts anything on the screen.
-fn view(window: &tao::window::Window, context: &mut wry::WebContext, url: &str) -> anyhow::Result<wry::WebView> {
+fn view(window: &tao::window::Window, context: &mut wry::WebContext, id: &str, url: &str) -> anyhow::Result<wry::WebView> {
     use wry::{WebViewBuilderExtWindows, WebViewExtWindows};
     let origin = url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/") + "/";
     let view = wry::WebViewBuilder::new_with_web_context(context)
         .with_additional_browser_args(LEAN)
+        .with_profile_name(profile(id))
         .with_visible(false)
         .with_navigation_handler(move |to| to.starts_with(&origin) || to == "about:blank")
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
@@ -303,15 +421,61 @@ mod tests {
         assert_eq!(seen.started.get(), 3, "a dead helper is not used again");
     }
 
+    fn powershell(script: &str) -> std::process::Command {
+        let mut command = std::process::Command::new("powershell");
+        command.args(["-NoProfile", "-Command", script]);
+        command
+    }
+
+    #[test]
+    fn a_helper_that_takes_no_orders_does_not_hold_deckd_up() {
+        let since = std::time::Instant::now();
+        let mut real = Real::start(powershell("Start-Sleep 20"), Default::default()).unwrap();
+        for _ in 0..64 {
+            real.send(&"x".repeat(64 * 1024));
+        }
+        drop(real);
+        assert!(since.elapsed() < std::time::Duration::from_secs(5), "{:?}", since.elapsed());
+    }
+
+    #[test]
+    fn the_helper_may_finish_when_its_last_tab_goes() {
+        let done = temp("browser-bye").join("done");
+        let ending = Rc::<Ending>::default();
+        let real = Real::start(powershell(&format!("$null = [Console]::In.ReadToEnd(); Set-Content -LiteralPath '{}' bye", done.display())), ending.clone()).unwrap();
+        drop(real);
+        wait(&ending);
+        assert!(done.exists());
+    }
+
+    #[test]
+    fn the_helper_says_why_it_ended() {
+        let ended = |script: &str| {
+            let mut real = Real::start(powershell(script), Default::default()).unwrap();
+            while !real.exited() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            real.reason()
+        };
+        assert_eq!(ended("[Console]::Error.WriteLine('no view'); exit 1").as_deref(), Some("no view"));
+        assert_eq!(ended("exit 2").as_deref(), Some("a plugin's page or the browser behind it crashed"));
+        assert_eq!(ended("exit 7").as_deref(), Some("the plugin browser ended with code 7"));
+    }
+
     #[test]
     fn a_grown_browser_profile_is_cleared_before_the_next_start() {
         let root = temp("browser-prune");
         let data = root.join("data");
         std::fs::create_dir_all(&data).unwrap();
-        std::fs::File::create(data.join("big")).unwrap().set_len(DATA_LIMIT + 1).unwrap();
+        std::fs::File::create(data.join("big")).unwrap().set_len(DATA + 1).unwrap();
         let plugin = plugin(&root, "a.b.c.a", "");
         assert!(Browser::new(root.join("no-such.exe"), data.clone()).open(&plugin, 5).is_err());
         assert!(!data.exists());
+        // Six plugins with a profile each already take 42 MB.
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::File::create(data.join("big")).unwrap().set_len(150 << 20).unwrap();
+        assert!(Browser::new(root.join("no-such.exe"), data.clone()).open(&plugin, 5).is_err());
+        assert!(data.exists());
     }
 
     #[test]
@@ -369,6 +533,10 @@ mod tests {
         assert_eq!(drawn.into_iter().collect::<Vec<_>>(), actions);
         assert!(report.iter().any(|r| r.1 == "browser" && r.2 > 20 << 20), "{report:?}");
         assert_eq!(report.iter().filter(|r| r.1 == "running").count(), 2);
+        // Each plugin has its own cookies and storage.
+        for id in ids {
+            assert!(root.join("data/EBWebView").join(format!("WV2Profile_{}", profile(id))).is_dir(), "{id}");
+        }
 
         // The browser under a living helper dies: the helper has to go too, so that deckd starts afresh.
         let first = helper.get();

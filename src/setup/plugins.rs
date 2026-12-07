@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// One started plugin: ID, state, memory in bytes.
-pub type Running = (String, &'static str, u64);
+/// One started plugin: ID, state, memory in bytes, why it failed.
+pub type Running = (String, &'static str, u64, Option<String>);
 /// Asks the deck loop for the running plugins; true: look at the plugin folder again first.
 /// None: nobody answered.
 pub type AskFn = Arc<dyn Fn(bool) -> Option<Vec<Running>> + Send + Sync>;
@@ -83,7 +83,7 @@ impl PluginPanel {
             let now = running.iter().find(|r| r.0 == p.id);
             json!({
                 "id": p.id, "folder": folder(p), "name": p.name, "version": p.version, "enabled": on.contains(&p.id),
-                "state": now.map(|r| r.1), "memory": now.map(|r| r.2), "problem": p.problem, "html": p.html,
+                "state": now.map(|r| r.1), "memory": now.map(|r| r.2), "reason": now.and_then(|r| r.3.as_deref()), "problem": p.problem, "html": p.html,
                 "actions": p.actions.iter().filter(|a| !plugins::native(&a.uuid)).count(),
             })
         }).collect();
@@ -243,7 +243,7 @@ mod tests {
         let (log, root) = (asked.clone(), dir.join("plugins"));
         let ask: AskFn = Arc::new(move |rescan| {
             log.lock().unwrap().push((rescan, store::enabled(&root, &mut Default::default()).contains(ID)));
-            Some(vec![(ID.to_string(), "running", 7)])
+            Some(vec![(ID.to_string(), "running", 7, None)])
         });
         (PluginPanel::new(dir.clone(), dir.join("ulanzi"), ask, market), asked)
     }
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn html_plugins_and_their_browser_are_shown() {
         let dir = temp("panel-html");
-        let ask: AskFn = Arc::new(|_| Some(vec![(ID.to_string(), "running", 0), (String::new(), "browser", 99)]));
+        let ask: AskFn = Arc::new(|_| Some(vec![(ID.to_string(), "failed", 0, Some("kaputt".to_string())), (String::new(), "browser", 99, None)]));
         let p = PluginPanel::new(dir.clone(), dir.join("ulanzi"), ask, offline());
         assert_eq!(p.view()["installed"], json!([]));
         let folder = dir.join("plugins").join("h.ulanziPlugin");
@@ -291,6 +291,7 @@ mod tests {
         let v = answered(&p);
         assert_eq!((&v["installed"][0]["html"], &v["installed"][0]["problem"], &v["browser"]), (&json!(true), &Value::Null, &json!(99)));
         assert!(v["webview"].is_boolean());
+        assert_eq!(v["installed"][0]["reason"], json!("kaputt"));
     }
 
     #[test]

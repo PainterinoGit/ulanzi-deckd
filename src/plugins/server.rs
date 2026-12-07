@@ -81,6 +81,8 @@ struct Shared {
     serial: AtomicUsize,
     plugins: Mutex<Plugins>,
     page: Mutex<Option<PageSlot>>,
+    /// Origins of web pages that connected and have not said who they are.
+    quiet: Mutex<Vec<Vec<u8>>>,
 }
 
 impl Shared {
@@ -94,6 +96,34 @@ impl Shared {
 
     fn plugins(&self) -> MutexGuard<'_, Plugins> {
         self.plugins.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn quiet(&self) -> MutexGuard<'_, Vec<Vec<u8>>> {
+        self.quiet.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// One of the few connections a page may hold before saying hello: all pages share one process, so without
+/// this one page could take every place.
+struct Quiet<'a>(&'a Shared, Vec<u8>);
+
+impl<'a> Quiet<'a> {
+    fn take(shared: &'a Shared, origin: &[u8]) -> Option<Quiet<'a>> {
+        let mut quiet = shared.quiet();
+        if quiet.iter().filter(|o| *o == origin).count() >= PER_PROCESS {
+            return None;
+        }
+        quiet.push(origin.to_vec());
+        Some(Quiet(shared, origin.to_vec()))
+    }
+}
+
+impl Drop for Quiet<'_> {
+    fn drop(&mut self) {
+        let mut quiet = self.0.quiet();
+        if let Some(i) = quiet.iter().position(|o| *o == self.1) {
+            quiet.swap_remove(i);
+        }
     }
 }
 
@@ -262,13 +292,15 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
     let web = std::cell::Cell::new(false);
     // The origin of a web plugin's page.
     let hosted = std::cell::RefCell::new(None::<Vec<u8>>);
+    let quiet = std::cell::RefCell::new(None);
     #[allow(clippy::result_large_err)]
     let gate = |request: &Request, response: Response| {
         let welcome = match request.headers().get("origin") {
             None => shared.plugins().values().any(|slot| slot.web.is_none() && slot.pid == pid),
             Some(o) if shared.plugins().values().any(|slot| slot.web.as_ref().is_some_and(|w| w.is(o.as_bytes(), pid))) => {
                 *hosted.borrow_mut() = Some(o.as_bytes().to_vec());
-                true
+                *quiet.borrow_mut() = Quiet::take(shared, o.as_bytes());
+                quiet.borrow().is_some()
             }
             Some(o) => {
                 web.set(true);
@@ -292,6 +324,7 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
             Err(_) => return,
         }
     };
+    drop(quiet.take());
     let (to, outgoing) = std::sync::mpsc::channel();
     let serial = shared.serial.fetch_add(1, Ordering::SeqCst);
     let from = match web.get() {
@@ -642,6 +675,18 @@ mod tests {
         }
         let _all: Vec<Client> = origins.iter().enumerate().map(|(i, o)| hello_with(s.port(), o, &format!("p.{i}"))).collect();
         assert_eq!(wait(&s, 6).len(), 6);
+    }
+
+    #[test]
+    fn a_page_that_never_says_hello_holds_two_connections_at_most() {
+        let s = Server::start().unwrap();
+        s.allow_web(ID, web(ORIGIN, std::process::id()));
+        s.allow_web("e.f.g.h", web(OTHER, std::process::id()));
+        s.allow_web("i.j.k.l", web("http://11111111111111111111111111111111.localhost:5000", std::process::id()));
+        let _silent: Vec<Client> = (0..2).map(|_| connect(s.port(), Some(ORIGIN)).unwrap()).collect();
+        assert!(connect(s.port(), Some(ORIGIN)).is_none());
+        let _other = hello_with(s.port(), OTHER, "e.f.g.h");
+        assert_eq!(wait(&s, 1).len(), 1);
     }
 
     #[test]

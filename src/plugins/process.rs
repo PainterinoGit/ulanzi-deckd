@@ -143,6 +143,20 @@ impl Process {
         self.child.stdin.take()
     }
 
+    pub fn take_stderr(&mut self) -> Option<std::process::ChildStderr> {
+        self.child.stderr.take()
+    }
+
+    /// The exit code, once it has ended.
+    pub fn code(&mut self) -> Option<i32> {
+        self.child.try_wait().ok().flatten().and_then(|s| s.code())
+    }
+
+    /// Whether it or one it started still runs.
+    pub fn busy(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| !j.pids().is_empty())
+    }
+
     /// Tells whether a process is this one or one it started.
     pub fn member(&self) -> std::sync::Arc<dyn Fn(u32) -> bool + Send + Sync> {
         let job = self.job.as_ref().map(std::sync::Arc::downgrade).unwrap_or_default();

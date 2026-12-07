@@ -71,6 +71,11 @@ describe("plugins view", () => {
     expect($("#plugin-ask").textContent).toContain("ca. 100 MB");
   });
 
+  it("says why a plugin does not start", async () => {
+    await open(() => view({ installed: [plugin({ enabled: true, state: "failed", reason: "the WebView2 runtime is missing" })] }));
+    expect(document.body.textContent).toContain("Grund: the WebView2 runtime is missing");
+  });
+
   it("shows the browser's memory and the sum of all plugins", async () => {
     await open(() => view({ browser: 120 * 1048576, installed: [plugin({ enabled: true, html: true, state: "running", memory: 0 }),
       plugin({ id: "c.d", folder: "c", name: "Beta", enabled: true, state: "running", memory: 50 * 1048576 })] }));

@@ -43,6 +43,10 @@ pub trait Child {
     fn shared_memory(&self) -> Option<u64> {
         None
     }
+    /// Why it ended, where it says.
+    fn reason(&mut self) -> Option<String> {
+        None
+    }
     /// What it listens on; its settings page may talk to that.
     fn ports(&self) -> Vec<u16> {
         Vec::new()
@@ -90,6 +94,8 @@ struct Past {
     restart: process::Restart,
     /// Restarts already named in the log.
     warned: u8,
+    /// Why it last ended or did not start.
+    reason: Option<String>,
 }
 
 /// What a plugin saved for one key: not yet offered, and when and what was offered last.
@@ -297,14 +303,16 @@ impl Host {
         self.show(&actions, &visible, now);
     }
 
-    /// Per started plugin: ID, "running", "starting" or "failed", and its memory in bytes. The browser the
-    /// web pages share comes once, without an ID.
-    pub fn report(&self) -> Vec<(String, &'static str, u64)> {
+    /// Per started plugin: ID, "running", "starting" or "failed", its memory in bytes and, when failed, why. The
+    /// browser the web pages share comes once, without an ID.
+    pub fn report(&self) -> Vec<(String, &'static str, u64, Option<String>)> {
         let browser = self.running.values().find_map(|r| r.child.as_ref().and_then(|c| c.shared_memory()));
         self.running.iter().map(|(id, r)| {
-            let state = if self.past.get(id).is_some_and(|p| p.restart.gave_up()) { "failed" } else if r.connected { "running" } else { "starting" };
-            (id.clone(), state, r.child.as_ref().map_or(0, |c| c.memory()))
-        }).chain(browser.map(|bytes| (String::new(), "browser", bytes))).collect()
+            let past = self.past.get(id);
+            let failed = past.is_some_and(|p| p.restart.gave_up());
+            let state = if failed { "failed" } else if r.connected { "running" } else { "starting" };
+            (id.clone(), state, r.child.as_ref().map_or(0, |c| c.memory()), past.filter(|_| failed).and_then(|p| p.reason.clone()))
+        }).chain(browser.map(|bytes| (String::new(), "browser", bytes, None))).collect()
     }
 
     fn start(&mut self, id: &str, now: Instant) {
@@ -325,6 +333,7 @@ impl Host {
                 }
             }
             Err(e) => {
+                past.reason = Some(e.to_string());
                 r.again = past.restart.next(now);
                 // Once per plugin: the retries that follow stay quiet.
                 if past.restart.tries() <= 1 && !retry {
@@ -727,9 +736,11 @@ impl Host {
         let mut due = Vec::new();
         for (id, r) in &mut self.running {
             if r.child.as_mut().is_some_and(|c| c.exited()) {
-                r.child = None;
+                let reason = r.child.take().and_then(|mut c| c.reason());
                 r.connected = false;
                 let past = self.past.entry(id.clone()).or_default();
+                let why = reason.as_ref().map(|why| format!(": {why}")).unwrap_or_default();
+                past.reason = reason;
                 r.again = past.restart.next(now);
                 if let Some(server) = &self.server {
                     server.forget(id);
@@ -740,10 +751,10 @@ impl Host {
                     // A plugin that crashes now and then must not fill the log.
                     Some(_) if past.warned < RESTART_LINES => {
                         past.warned += 1;
-                        tracing::warn!("plugin {id} ended, starting it again");
+                        tracing::warn!("plugin {id} ended, starting it again{why}");
                     }
-                    Some(_) => tracing::debug!("plugin {id} ended, starting it again"),
-                    None => tracing::warn!("plugin {id} keeps ending; left alone until deckd restarts"),
+                    Some(_) => tracing::debug!("plugin {id} ended, starting it again{why}"),
+                    None => tracing::warn!("plugin {id} keeps ending; left alone until deckd restarts{why}"),
                 }
             } else if r.child.is_none() && r.again.is_some_and(|at| now >= at) {
                 due.push(id.clone());
@@ -811,6 +822,19 @@ mod tests {
             Ok(Box::new(FakeChild(f.clone())) as Box<dyn Child>)
         });
         (h, fake)
+    }
+
+    #[test]
+    fn a_plugin_that_never_starts_says_why() {
+        let (mut h, fake) = host("host-why");
+        *fake.fail.borrow_mut() = true;
+        let mut now = Instant::now();
+        h.show(&actions(), &on_screen(), now);
+        for _ in 0..4 {
+            now += Duration::from_secs(40);
+            h.poll(now);
+        }
+        assert_eq!(h.report(), [(ID.to_string(), "failed", 0, Some("no Node.js".to_string()))]);
     }
 
     fn def() -> KeyDef {
@@ -895,7 +919,7 @@ mod tests {
         settle(&mut h);
         assert_eq!(p.hear()["cmd"], "add");
         let report = h.report();
-        assert_eq!(report, [(ID.to_string(), "running", 0), (String::new(), "browser", 5)]);
+        assert_eq!(report, [(ID.to_string(), "running", 0, None), (String::new(), "browser", 5, None)]);
     }
 
     #[test]
@@ -996,7 +1020,7 @@ mod tests {
     fn rescan_ends_and_starts_without_a_profile_change() {
         let (mut h, f) = host("host-rescan");
         h.show(&actions(), &on_screen(), Instant::now());
-        assert_eq!(h.report(), [(ID.to_string(), "starting", 0)]);
+        assert_eq!(h.report(), [(ID.to_string(), "starting", 0, None)]);
         store::set_enabled(&h.root, ID, false).unwrap();
         h.rescan(Instant::now());
         assert!(h.report().is_empty());

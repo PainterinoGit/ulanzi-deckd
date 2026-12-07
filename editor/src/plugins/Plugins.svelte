@@ -4,7 +4,7 @@
   import { api } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
 
-  type Installed = { id: string; folder: string; name: string; version: string; enabled: boolean; state: string | null; memory: number | null; problem: string | null; actions: number; html?: boolean };
+  type Installed = { id: string; folder: string; name: string; version: string; enabled: boolean; state: string | null; memory: number | null; reason?: string | null; problem: string | null; actions: number; html?: boolean };
   type Entry = { source: string; id: string; folder: string | null; name: string; author: string; description: string; version: string; size: string };
   type View = { installed: Installed[]; ulanzi: { id: string; name: string; version: string }[]; node: boolean; browser?: number | null; webview?: boolean; job: { source: string; id: string; running: boolean; error: string | null } };
   const SHOWN = 60;
@@ -87,7 +87,7 @@
           <p class="hint">
             {#if p.problem}{t("pluginUnsupported")}
             {:else if p.state === "running"}{p.html ? t("pluginRunningShared") : t("pluginRunning", mb(p.memory ?? 0))}
-            {:else if p.state === "failed"}{t("pluginFailed")}
+            {:else if p.state === "failed"}{t("pluginFailed")}{#if p.reason} {t("pluginReason", p.reason)}{/if}
             {:else if p.state}{t("pluginStarting")}
             {:else if p.enabled}{t("pluginIdle", p.name || p.id)}
             {:else}{t("pluginOffCount", p.actions)}{/if}
