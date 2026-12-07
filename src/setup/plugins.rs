@@ -83,7 +83,7 @@ impl PluginPanel {
             let now = running.iter().find(|r| r.0 == p.id);
             json!({
                 "id": p.id, "folder": folder(p), "name": p.name, "version": p.version, "enabled": on.contains(&p.id),
-                "state": now.map(|r| r.1), "memory": now.map(|r| r.2), "problem": p.problem,
+                "state": now.map(|r| r.1), "memory": now.map(|r| r.2), "problem": p.problem, "html": p.html,
                 "actions": p.actions.iter().filter(|a| !plugins::native(&a.uuid)).count(),
             })
         }).collect();
@@ -91,6 +91,8 @@ impl PluginPanel {
         let job = locked(&self.job);
         json!({
             "installed": installed, "ulanzi": theirs, "node": self.node(),
+            // The entry without an ID is the browser the HTML plugins share.
+            "browser": running.iter().find(|r| r.0.is_empty()).map(|r| r.2), "webview": wry::webview_version().is_ok(),
             "job": {"source": job.source, "id": job.id, "running": job.running, "error": job.error},
         })
     }
@@ -274,6 +276,21 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("no answer");
+    }
+
+    #[test]
+    fn html_plugins_and_their_browser_are_shown() {
+        let dir = temp("panel-html");
+        let ask: AskFn = Arc::new(|_| Some(vec![(ID.to_string(), "running", 0), (String::new(), "browser", 99)]));
+        let p = PluginPanel::new(dir.clone(), dir.join("ulanzi"), ask, offline());
+        assert_eq!(p.view()["installed"], json!([]));
+        let folder = dir.join("plugins").join("h.ulanziPlugin");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("app.html"), "").unwrap();
+        std::fs::write(folder.join("manifest.json"), json!({"UUID": ID, "Name": "H", "Type": "JavaScript", "CodePath": "app.html", "Actions": []}).to_string()).unwrap();
+        let v = answered(&p);
+        assert_eq!((&v["installed"][0]["html"], &v["installed"][0]["problem"], &v["browser"]), (&json!(true), &Value::Null, &json!(99)));
+        assert!(v["webview"].is_boolean());
     }
 
     #[test]

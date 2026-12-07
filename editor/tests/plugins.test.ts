@@ -61,6 +61,30 @@ describe("plugins view", () => {
     expect(s.posts("/api/plugins/enable")[0].body).toEqual({ id: "a.b", on: false });
   });
 
+  it("says what an HTML plugin costs, also before switching it on", async () => {
+    await open(() => view({ installed: [plugin({ html: true })], node: false }));
+    expect($("#installed").textContent).toContain("HTML");
+    expect($("#installed").textContent).toContain("ca. 100 MB");
+    expect($("#get-node")).toBeNull();
+    await click("#on-a\\.b");
+    expect($("#plugin-ask").textContent).toContain("fremder Programmcode");
+    expect($("#plugin-ask").textContent).toContain("ca. 100 MB");
+  });
+
+  it("shows the browser's memory and the sum of all plugins", async () => {
+    await open(() => view({ browser: 120 * 1048576, installed: [plugin({ enabled: true, html: true, state: "running", memory: 0 }),
+      plugin({ id: "c.d", folder: "c", name: "Beta", enabled: true, state: "running", memory: 50 * 1048576 })] }));
+    expect($("#memory").textContent).toContain("Plugins zusammen: 170 MB");
+    expect($("#memory").textContent).toContain("Plugin-Browser: 120 MB");
+    expect($("#installed").textContent).toContain("Läuft im Plugin-Browser");
+    expect($("#installed").textContent).not.toContain("Läuft · 0 MB");
+  });
+
+  it("says why HTML plugins cannot run without WebView2", async () => {
+    await open(() => view({ webview: false, installed: [plugin({ html: true })] }));
+    expect($("main").textContent).toContain("WebView2");
+  });
+
   it("searches the catalogue and names the source of each entry", async () => {
     const s = await open(() => view(), catalogue([entry(), entry({ source: "community", id: "c", name: "Discord" })]));
     expect($("#found").textContent).toContain("Community");
