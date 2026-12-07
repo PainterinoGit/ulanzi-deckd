@@ -62,6 +62,18 @@ const T: Record<string, string> = {
     voicePages: "Seite „Voicechanger“ anlegen", voicePagesDone: "Seiten angelegt: „Voicechanger“ auf der Startseite.", voicePagesNo: "Nicht angelegt: Es gibt die Seite schon, oder auf der Startseite ist keine Taste frei.",
     voicePagesOwn: "Erst das Profil nach deckd übernehmen (Schritt 1).",
     problem: "Problem: {0}",
+    tabPlugins: "Plugins", pluginInstalled: "Installiert", pluginDiscover: "Entdecken", pluginNone: "Noch kein Plugin installiert.",
+    pluginOn: "Einschalten", pluginInstall: "Installieren", pluginUpdate: "Aktualisieren", pluginCopy: "Übernehmen", pluginRetry: "Nochmal versuchen",
+    pluginFile: "Aus Datei installieren …", pluginFromUlanzi: "Aus Ulanzi Studio übernehmen", pluginSearch: "Plugin suchen",
+    pluginLoading: "Wird geladen …", pluginListLoading: "Der Katalog wird geladen …", pluginMore: "{0} weitere: bitte genauer suchen.",
+    pluginAskOn: "{0} ist fremder Programmcode und läuft mit deinen Rechten. Er kann Einstellungen deines PCs und anderer Programme ändern. Nur einschalten, wenn du dem Anbieter vertraust.",
+    pluginAskRemove: "{0} entfernen? Seine Einstellungen werden gelöscht, die Tasten bleiben.",
+    pluginRunning: "Läuft · {0} MB", pluginStarting: "Startet …", pluginFailed: "Startet nicht. Aus- und wieder einschalten versucht es erneut.",
+    pluginIdle: "Eingeschaltet. Läuft, sobald eine Taste eine Aktion von {0} benutzt.", pluginOffCount: "Aus · {0} Aktionen",
+    pluginUnsupported: "Diese Art Plugin kann deckd nicht ausführen.",
+    pluginNoNode: "Plugins brauchen Node.js, auf diesem PC wurde keines gefunden.", pluginGetNode: "Node.js herunterladen (ca. 38 MB)",
+    pluginSources: "Plugins aus dem Ulanzi-Marktplatz und dem inoffiziellen Community Store. deckd prüft sie nicht, und nicht jedes funktioniert.",
+    pluginSourceDown: "{0} antwortet nicht.", source_ulanzi: "Ulanzi", source_community: "Community Store",
 };
 
 /** The text for `key`, with {0}, {1} ... replaced. */

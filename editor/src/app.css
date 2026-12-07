@@ -44,6 +44,13 @@
   h2 { font-size: 17px; line-height: 1.3; margin: 6px 0 var(--s2); display: flex; gap: var(--s2); align-items: baseline; flex-wrap: wrap; }
   .tag { font-size: 12px; font-weight: 500; color: var(--text-dim); border: 1px solid var(--line-strong); border-radius: 99px; padding: 0 var(--s2); }
 
+  /* Plugins view */
+  .step.plain { display: block; padding: var(--s4) var(--s5); }
+  .plugin { display: flex; gap: var(--s3); align-items: center; padding: var(--s3) 0; border-top: 1px solid var(--line); }
+  .plugin .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .plugin .hint { margin: 0; }
+  .plugin .switch { margin: 0; }
+
   /* Status line: icon + text, never color alone */
   .st { display: flex; gap: var(--s2); align-items: flex-start; margin: 0 0 var(--s2); color: var(--text-dim); font-size: 15px; }
   .st svg { width: 18px; height: 18px; flex: none; margin-top: 2px; }
