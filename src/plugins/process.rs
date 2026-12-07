@@ -276,7 +276,7 @@ mod tests {
             setTimeout(() => fs.writeFileSync("pids", `${process.pid} ${c.pid} ${process.argv.slice(2).join(",")}`), 200);
             setInterval(() => {}, 1000);
         "#).unwrap();
-        let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), dir: dir.clone(), code: dir.join("app.js"), actions: vec![], private_api: false, problem: None };
+        let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), dir: dir.clone(), code: dir.join("app.js"), actions: vec![], private_api: false, html: false, problem: None };
         let mut p = Process::spawn(&node, &plugin, 4711).unwrap();
         let since = Instant::now();
         let text = loop {

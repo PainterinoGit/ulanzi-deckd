@@ -25,6 +25,8 @@ pub struct Plugin {
     pub actions: Vec<Action>,
     /// Uses Ulanzi's private interface: may not work here.
     pub private_api: bool,
+    /// A web page instead of a Node program: runs in the shared browser.
+    pub html: bool,
     /// Why deckd cannot run it.
     pub problem: Option<String>,
 }

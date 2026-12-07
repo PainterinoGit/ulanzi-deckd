@@ -30,10 +30,13 @@ fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
         Some(Action { uuid, name: text(&a["Name"]), page: text(&a["PropertyInspectorPath"]), states })
     }).collect();
     let code = inside(&dir, m["CodePath"].as_str().unwrap_or_default());
+    let program = |kinds: &[&str]| code.as_ref().is_some_and(|c| c.extension().is_some_and(|e| kinds.iter().any(|k| e.eq_ignore_ascii_case(k))) && c.is_file());
+    // Ulanzi calls both kinds "JavaScript": the program file says which it is.
+    let html = m["Type"] == "JavaScript" && program(&["html", "htm"]);
     let problem = if m["Type"] != "JavaScript" {
         Some("only JavaScript plugins are supported")
-    } else if !code.as_ref().is_some_and(|c| c.extension().is_some_and(|e| e.eq_ignore_ascii_case("js") || e.eq_ignore_ascii_case("mjs") || e.eq_ignore_ascii_case("cjs")) && c.is_file()) {
-        Some("the plugin's program file is missing or not a JavaScript file inside its folder")
+    } else if !html && !program(&["js", "mjs", "cjs"]) {
+        Some("the plugin's program file is missing or not a JavaScript file or web page inside its folder")
     } else {
         None
     };
@@ -44,6 +47,7 @@ fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
         actions,
         private_api: m["PrivateAPI"] == true,
         problem: problem.map(str::to_string),
+        html,
         id,
         dir,
     })
@@ -197,6 +201,17 @@ mod tests {
         assert_eq!(all.iter().map(|p| (p.id.as_str(), p.problem.is_some())).collect::<Vec<_>>(),
             [("a.b.c.a", true), ("a.b.c.b", true), ("a.b.c.c", true), ("a.b.c.d", false)]);
         assert!(all[3].private_api);
+    }
+
+    #[test]
+    fn html_plugins_are_recognised() {
+        let root = temp("plug-html");
+        for (name, code) in [("a", "plugin/app.html"), ("b", "plugin/gone.html"), ("c", "plugin/app.js")] {
+            plugin_dir(&root, name, &format!(r#"{{"UUID":"a.b.c.{name}","Type":"JavaScript","CodePath":"{code}"}}"#));
+            std::fs::write(root.join(format!("{name}.ulanziPlugin")).join("plugin/app.html"), "").unwrap();
+        }
+        let all = scan(&root, &mut Default::default());
+        assert_eq!(all.iter().map(|p| (p.html, p.problem.is_some())).collect::<Vec<_>>(), [(true, false), (false, true), (false, false)]);
     }
 
     #[test]
