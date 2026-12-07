@@ -154,6 +154,28 @@ impl PluginPanel {
         json!({"loading": list.loading, "entries": list.entries, "failed": list.failed})
     }
 
+    /// Downloads Node.js in the background, shown like an installation.
+    pub fn node_download(&self) -> Result<(), &'static str> {
+        {
+            let mut job = locked(&self.job);
+            if job.running {
+                return Err("Es wird schon etwas heruntergeladen.");
+            }
+            *job = Job { source: "node".into(), id: "node".into(), running: true, error: None };
+        }
+        let (ask, job) = (self.ask.clone(), self.job.clone());
+        std::thread::spawn(move || {
+            let done = plugins::node::fetch();
+            if done.is_ok() {
+                ask(true);
+            }
+            let mut job = locked(&job);
+            job.running = false;
+            job.error = done.err().map(|e| format!("{e:#}"));
+        });
+        Ok(())
+    }
+
     /// Installs an entry of the list just shown; nothing else can be asked for.
     pub fn install(&self, source: &str, id: &str) -> Result<(), &'static str> {
         let entry = locked(&self.list).entries.iter().find(|e| e.source == source && e.id == id).cloned()
@@ -161,7 +183,7 @@ impl PluginPanel {
         {
             let mut job = locked(&self.job);
             if job.running {
-                return Err("Es wird schon ein Plugin installiert.");
+                return Err("Es wird schon etwas heruntergeladen.");
             }
             *job = Job { source: source.to_string(), id: id.to_string(), running: true, error: None };
         }

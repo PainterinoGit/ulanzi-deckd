@@ -3,6 +3,7 @@ pub mod host;
 pub mod icon;
 pub mod install;
 pub mod market;
+pub mod node;
 pub mod pages;
 pub mod process;
 pub mod proto;

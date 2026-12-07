@@ -11,9 +11,10 @@ pub fn find_node(configured: &str, path_var: &str, ulanzi: &[PathBuf]) -> Option
     configured.into_iter().chain(on_path).chain(ulanzi.iter().cloned()).find(|p| p.is_file())
 }
 
+/// Where else there may be a Node.js: Ulanzi Studio's, then the one deckd downloaded.
 pub fn ulanzi_nodes() -> Vec<PathBuf> {
     ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(|v| std::env::var_os(v))
-        .map(|d| PathBuf::from(d).join(r"Ulanzi Studio\nodejs\node.exe")).collect()
+        .map(|d| PathBuf::from(d).join(r"Ulanzi Studio\nodejs\node.exe")).chain(super::node::own()).collect()
 }
 
 /// The TCP ports these processes listen on, IPv4 and IPv6.

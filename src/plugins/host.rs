@@ -277,10 +277,11 @@ impl Host {
     pub fn rescan(&mut self, now: Instant) {
         self.write_global();
         let Some(actions) = self.actions.take() else { return };
+        // What did not start gets a fresh try: Node.js may be there now, or the switch was just turned again.
+        self.running.retain(|_, r| r.child.is_some());
+        self.past.retain(|id, _| self.running.contains_key(id));
         let visible = std::mem::take(&mut self.visible);
         self.show(&actions, &visible, now);
-        // Switched off and on again is a fresh try.
-        self.past.retain(|id, _| self.running.contains_key(id));
     }
 
     /// Per started plugin: ID, "running", "starting" or "failed", and its memory in bytes.
@@ -963,6 +964,17 @@ mod tests {
         store::set_enabled(&h.root, ID, true).unwrap();
         h.rescan(Instant::now());
         assert_eq!((f.started.get(), f.alive.get()), (2, 1));
+    }
+
+    #[test]
+    fn rescan_tries_again_what_did_not_start() {
+        let (mut h, f) = host("host-retry");
+        *f.fail.borrow_mut() = true;
+        h.show(&actions(), &on_screen(), Instant::now());
+        assert_eq!(f.alive.get(), 0);
+        *f.fail.borrow_mut() = false;
+        h.rescan(Instant::now());
+        assert_eq!(f.alive.get(), 1);
     }
 
     #[test]

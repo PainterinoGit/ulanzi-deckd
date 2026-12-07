@@ -106,7 +106,7 @@ impl Api {
         (299, json!({"ok": true}).to_string())
     }
 
-    /// `enable {id, on}`, `remove {id}`, `copy {id}` (from Ulanzi Studio), `install {source, id}`, `file`.
+    /// `enable {id, on}`, `remove {id}`, `copy {id}` (from Ulanzi Studio), `install {source, id}`, `file`, `node`.
     fn plugin_change(&mut self, what: &str, v: Option<serde_json::Value>) -> (u16, String) {
         let Some(v) = v else { return bad_json() };
         let text = |k: &str| v[k].as_str().unwrap_or_default();
@@ -118,6 +118,7 @@ impl Api {
             "remove" => self.plugins.remove(text("id")),
             "copy" => self.plugins.copy(text("id")),
             "install" => Ok(self.plugins.install(text("source"), text("id"))),
+            "node" => Ok(self.plugins.node_download()),
             "file" => (self.pick)("plugin").and_then(|p| p.map(|p| self.plugins.add_file(&p).map(|_| ())).transpose()).map(|_| Ok(())),
             _ => return (404, json!({"error": "no such page"}).to_string()),
         };

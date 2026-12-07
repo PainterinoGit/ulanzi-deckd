@@ -89,7 +89,7 @@ fn parse_community(body: &[u8]) -> Option<Vec<Entry>> {
 }
 
 /// Follows at most three redirects, each one checked.
-fn get(url: &str, max: u64, timeout: u64, ok: fn(&str) -> bool) -> anyhow::Result<Vec<u8>> {
+pub(super) fn get(url: &str, max: u64, timeout: u64, ok: fn(&str) -> bool) -> anyhow::Result<Vec<u8>> {
     let agent: ureq::Agent = ureq::Agent::config_builder().max_redirects(0).timeout_global(Some(Duration::from_secs(timeout))).build().into();
     let mut url = url.to_string();
     for _ in 0..4 {
