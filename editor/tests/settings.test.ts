@@ -82,6 +82,18 @@ describe("action list", () => {
 });
 
 describe("key settings", () => {
+  it("drops the old icon and name when a plugin action takes the key", async () => {
+    const clock = { ...action("a.b.clock", {}, 1), group: "plugin:Clock", name: "clock" };
+    const { p } = setup(undefined, { "GET /api/editor/catalog": [...catalog, clock] });
+    await open("2_0");
+    await put("#s-action", "a.b.clock");
+    expect(main(p, "2_0")).toMatchObject({ action: "a.b.clock", title: "clock", icons: [] });
+    // Unsaved again: only waiting, not an action deckd cannot run.
+    await fireEvent.change($("#s-title"), { target: { value: "x" } });
+    await settle();
+    expect($(".settings").textContent).not.toContain("nicht ausführen");
+  });
+
   it("draws every kind of field from the catalogue", async () => {
     setup();
     await open("2_0");

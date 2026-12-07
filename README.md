@@ -150,6 +150,8 @@ It needs **VB-CABLE**, a virtual audio cable by VB-Audio ([www.vb-cable.com](htt
 
 **The default microphone:** while the voice changer is on, deckd makes `CABLE Output` the Windows default microphone and puts yours back when it ends (quit, restart, update, log-off; a small second `deckd.exe` covers crashes and Task Manager). In Discord, OBS and games choose the **Default** microphone. A program set to a fixed device keeps it; one set to `CABLE Output` hears nothing while deckd is not running. After a power loss or blue screen the next start of deckd puts things right.
 
+**Discord filters the effect away:** noise suppression (Krisp) and input sensitivity treat a changed voice as noise. Under **Voice & Video** choose the **Studio** input profile, or **Custom** with noise suppression off, echo cancellation off, automatic gain control off and automatic input sensitivity off (slider far left, or use push-to-talk).
+
 **Hear myself** plays your processed voice on the default speakers, so use headphones. If your stream captures desktop audio, viewers hear it there too.
 
 ---

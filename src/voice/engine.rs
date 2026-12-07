@@ -205,9 +205,9 @@ impl Supervisor {
     fn tick(&mut self) -> bool {
         if let Some(f) = locked(&self.shared.fault).take() {
             let mut s = locked(&self.shared.state);
-            s.active = None;
+            let effect = s.active.take();
             self.shared.publish(&s);
-            tracing::warn!("voice changer: effect given up ({f:?}), back to the normal voice");
+            tracing::warn!("voice changer: effect {effect:?} given up ({f:?}), back to the normal voice");
         }
         if let Some(running) = &mut self.running {
             if running.healthy() {

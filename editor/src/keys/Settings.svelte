@@ -43,7 +43,12 @@
 
   function setAction(id: string) {
     const next = catalog.find((a) => a.id === id);
-    if (next) change((k) => ((k.action = id), (k.param = structuredClone(next.defaults))));
+    if (next) change((k) => {
+      k.action = id;
+      k.param = structuredClone(next.defaults);
+      // A plugin draws its own key: the old action's icon and name would stay in the editor.
+      if (next.group.startsWith("plugin:")) (k.icons = []), (k.title = next.name);
+    });
   }
   let dropFailed = $state("");
   async function dropIcon(e: DragEvent, state: number) {
@@ -102,8 +107,11 @@
       {#key `${here} ${key.action}`}
         <PluginPage page={store.page} slot={selected} dirty={store.dirty}>
           {#snippet unknown()}
-            <p class="hint">{t("unknownAction")}</p>
-            <pre>{JSON.stringify(key.param, null, 1)}</pre>
+            <!-- A plugin deckd knows is only waiting to be saved. -->
+            {#if !known}
+              <p class="hint">{t("unknownAction")}</p>
+              <pre>{JSON.stringify(key.param, null, 1)}</pre>
+            {/if}
           {/snippet}
         </PluginPage>
       {/key}
