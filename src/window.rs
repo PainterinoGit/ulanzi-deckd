@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 /// How long "Saved" stays readable after the service asks the window to close.
 const CLOSE_DELAY: Duration = Duration::from_millis(1500);
 /// The web view's own folder (cache, cookies) is thrown away when it grows past this.
-const DATA_LIMIT: u64 = 50 * 1024 * 1024;
+pub const DATA_LIMIT: u64 = 50 * 1024 * 1024;
 
 /// Resource ID of deckd's logo in the exe (see build.rs).
 const ICON: u16 = 1;
@@ -107,7 +107,8 @@ fn stdin_line(input: &mut impl BufRead) -> Option<String> {
 }
 
 /// A crashed web view would stay as a blank window: end the process, the next "Set up …" starts a new one.
-fn close_when_page_dies(view: &wry::WebView) -> anyhow::Result<()> {
+/// The plugin browser uses it too: deckd sees the helper end and starts a new one.
+pub fn close_when_page_dies(view: &wry::WebView) -> anyhow::Result<()> {
     use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PROCESS_FAILED_KIND;
     use wry::WebViewExtWindows;
     let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(|_, args| {

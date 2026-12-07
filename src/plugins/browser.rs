@@ -6,12 +6,16 @@ use super::pages::PageServer;
 use super::process::Process;
 use super::server::Web;
 use super::Plugin;
+use crate::window::{close_when_page_dies, prune_data_dir, DATA_LIMIT};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::{BasicAuthenticationRequestedEventHandler, ClientCertificateRequestedEventHandler, LaunchingExternalUriSchemeEventHandler};
+use webview_core::Interface;
 
 pub const OPTION: &str = "--plugin-browser";
 /// wry's own list plus: no graphics process work, and pages nobody sees keep their timers.
@@ -51,6 +55,8 @@ impl Browser {
     /// Runs `exe --plugin-browser <data>`.
     pub fn new(exe: PathBuf, data: PathBuf) -> Browser {
         Browser::with(move || {
+            // Every start has a new origin, so what pages stored piles up.
+            prune_data_dir(&data, DATA_LIMIT);
             anyhow::ensure!(wry::webview_version().is_ok(), "the WebView2 runtime is missing");
             let mut command = std::process::Command::new(&exe);
             command.arg(OPTION).arg(&data).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -173,11 +179,50 @@ fn view(window: &tao::window::Window, context: &mut wry::WebContext, url: &str) 
         .with_navigation_handler(move |to| to.starts_with(&origin) || to == "about:blank")
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false)
+        // Sound stays as it is; every other question is answered with no instead of being shown.
+        .with_permission_handler(|kind| match kind {
+            wry::PermissionKind::Autoplay => wry::PermissionResponse::Default,
+            _ => wry::PermissionResponse::Deny,
+        })
         .with_url(url)
         .build_as_child(window)?;
-    // alert() and friends would open a window of their own.
-    unsafe { view.controller().CoreWebView2()?.Settings()?.SetAreDefaultScriptDialogsEnabled(false)? };
+    unsafe { keep_quiet(&view.controller().CoreWebView2()?)? };
+    // A dead page would otherwise count as running for ever.
+    close_when_page_dies(&view)?;
     Ok(view)
+}
+
+/// Turns off the dialogs wry leaves on.
+unsafe fn keep_quiet(web: &ICoreWebView2) -> anyhow::Result<()> {
+    let mut token = 0;
+    unsafe {
+        // alert() and friends would open a window of their own.
+        web.Settings()?.SetAreDefaultScriptDialogsEnabled(false)?;
+        // mailto: and other links that would start a program.
+        web.cast::<ICoreWebView2_18>()?.add_LaunchingExternalUriScheme(
+            &LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, args| match args {
+                Some(args) => args.SetCancel(true),
+                None => Ok(()),
+            })),
+            &mut token,
+        )?;
+        web.cast::<ICoreWebView2_10>()?.add_BasicAuthenticationRequested(
+            &BasicAuthenticationRequestedEventHandler::create(Box::new(|_, args| match args {
+                Some(args) => args.SetCancel(true),
+                None => Ok(()),
+            })),
+            &mut token,
+        )?;
+        web.cast::<ICoreWebView2_5>()?.add_ClientCertificateRequested(
+            &ClientCertificateRequestedEventHandler::create(Box::new(|_, args| match args {
+                // Handled without a chosen certificate: none is sent and nothing is asked.
+                Some(args) => args.SetHandled(true),
+                None => Ok(()),
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -259,6 +304,17 @@ mod tests {
     }
 
     #[test]
+    fn a_grown_browser_profile_is_cleared_before_the_next_start() {
+        let root = temp("browser-prune");
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::File::create(data.join("big")).unwrap().set_len(DATA_LIMIT + 1).unwrap();
+        let plugin = plugin(&root, "a.b.c.a", "");
+        assert!(Browser::new(root.join("no-such.exe"), data.clone()).open(&plugin, 5).is_err());
+        assert!(!data.exists());
+    }
+
+    #[test]
     #[ignore = "needs WebView2 and a built deckd.exe: cargo build && cargo test a_real_html_plugin -- --ignored"]
     fn a_real_html_plugin_connects_and_draws() {
         use crate::key::KeyId;
@@ -271,11 +327,14 @@ mod tests {
             const q = new URLSearchParams(location.search);
             const ws = new WebSocket(`ws://${q.get("address")}:${q.get("port")}`);
             ws.onopen = () => ws.send(JSON.stringify({cmd: "connected", code: 0, uuid: "ID"}));
-            ws.onmessage = (e) => {
+            ws.onmessage = async (e) => {
                 const m = JSON.parse(e.data);
                 if (m.cmd !== "add") return;
                 alert("never seen");
                 window.open("https://example.com");
+                // A question nobody can see must be answered with no, not left open.
+                const answer = await navigator.mediaDevices.getUserMedia({audio: true}).then(() => "yes", (no) => no.name);
+                if (answer !== "NotAllowedError") return;
                 const c = document.createElement("canvas"); c.width = c.height = 196;
                 const g = c.getContext("2d"); g.fillStyle = "red"; g.fillRect(0, 0, 196, 196);
                 ws.send(JSON.stringify({cmd: "state", uuid: "ID", param: {statelist: [{uuid: m.uuid, key: m.key, actionid: m.actionid, type: 1, data: c.toDataURL()}]}}));
@@ -289,7 +348,13 @@ mod tests {
         let exe = std::env::current_dir().unwrap().join("target/debug/deckd.exe");
         let mut browser = Browser::new(exe, root.join("data"));
         let mut host = Host::new(root.clone(), String::new());
-        host.spawn = Box::new(move |p, port| Ok(Box::new(browser.open(p, port)?) as Box<dyn Child>));
+        let helper = Rc::new(Cell::new(0));
+        let seen = helper.clone();
+        host.spawn = Box::new(move |p, port| {
+            let tab = browser.open(p, port)?;
+            seen.set(tab.pid());
+            Ok(Box::new(tab) as Box<dyn Child>)
+        });
         let actions: Vec<String> = ids.iter().map(|id| format!("{id}.one")).collect();
         let keys: Vec<_> = actions.iter().enumerate().map(|(i, a)| (KeyId { col: i as u8, row: 0 }, "page".to_string(), KeyDef { action: a.clone(), param: Value::Null, title: String::new(), font: Value::Null, icons: vec![] })).collect();
         host.show(&actions, &keys, Instant::now());
@@ -304,5 +369,16 @@ mod tests {
         assert_eq!(drawn.into_iter().collect::<Vec<_>>(), actions);
         assert!(report.iter().any(|r| r.1 == "browser" && r.2 > 20 << 20), "{report:?}");
         assert_eq!(report.iter().filter(|r| r.1 == "running").count(), 2);
+
+        // The browser under a living helper dies: the helper has to go too, so that deckd starts afresh.
+        let first = helper.get();
+        let kill = format!("Get-CimInstance Win32_Process -Filter 'ParentProcessId={first}' | Where-Object Name -eq msedgewebview2.exe | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}");
+        assert!(std::process::Command::new("powershell").args(["-NoProfile", "-Command", &kill]).status().unwrap().success());
+        let since = Instant::now();
+        while helper.get() == first && since.elapsed() < Duration::from_secs(40) {
+            host.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_ne!(helper.get(), first, "a dead browser behind a living helper");
     }
 }
