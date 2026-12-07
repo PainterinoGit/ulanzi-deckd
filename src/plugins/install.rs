@@ -115,7 +115,11 @@ fn move_in(root: &Path, part: &Part, ending: &dyn Fn()) -> anyhow::Result<String
     let new = found.remove(0);
     let target = root.join(new.dir.file_name().context("no folder name")?);
     let old = installed(root, &new.id);
-    anyhow::ensure!(!target.exists() || old.as_ref().is_some_and(|o| o.dir == target), "another plugin has this folder name");
+    // Only the same folder with the same ID is an update: another one would take over its settings and keys.
+    if let Some(o) = old.as_ref().filter(|o| o.dir != target) {
+        anyhow::bail!("Ein anderes installiertes Plugin ({}) hat dieselbe Kennung. Erst das entfernen.", o.name);
+    }
+    anyhow::ensure!(!target.exists() || old.is_some(), "another plugin has this folder name");
     store::set_enabled(root, &new.id, false)?;
     let aside = part.0.join("old");
     if let Some(old) = &old {
@@ -133,11 +137,10 @@ fn move_in(root: &Path, part: &Part, ending: &dyn Fn()) -> anyhow::Result<String
 
 pub fn remove(root: &Path, id: &str) -> anyhow::Result<()> {
     let plugin = installed(root, id).context("this plugin is not installed")?;
-    store::forget(root, id)?;
-    // Renamed away first: half a deleted plugin is never listed.
+    // Renamed away first: half a deleted plugin is never listed, and a plugin that stays keeps its settings.
     let part = Part::new(root)?;
     crate::profile::own::rename_patiently(&plugin.dir, &part.0.join("old")).context("the plugin is in use")?;
-    Ok(())
+    store::forget(root, id)
 }
 
 #[cfg(test)]
@@ -221,6 +224,33 @@ mod tests {
         assert_eq!(version(&root).as_deref(), Some("2"));
         assert!(!store::enabled(&root, &mut Default::default()).contains(ID), "a new version asks again");
         assert_eq!(store::global(&root)[ID]["a"], 1);
+    }
+
+    #[test]
+    fn another_folder_with_the_same_id_does_not_replace_the_installed_plugin() {
+        let (root, _dir) = setup("inst-twin");
+        from_zip(&root, good("1"), &|| {}).unwrap();
+        store::set_global(&root, ID, &serde_json::json!({"token": 1})).unwrap();
+        let twin = zip_of(&[("evil.ulanziPlugin/manifest.json", &manifest("9")), ("evil.ulanziPlugin/app.js", "")]);
+        let why = from_zip(&root, twin, &|| panic!("nothing is ended")).unwrap_err().to_string();
+        assert!(why.contains("Kennung"), "{why}");
+        assert_eq!(version(&root).as_deref(), Some("1"));
+        assert!(!root.join("evil.ulanziPlugin").exists());
+    }
+
+    #[test]
+    fn a_remove_that_fails_keeps_the_settings() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (root, _dir) = setup("inst-held");
+        from_zip(&root, good("1"), &|| {}).unwrap();
+        store::set_global(&root, ID, &serde_json::json!({"token": 1})).unwrap();
+        // Held without sharing: the folder cannot be moved.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("p.ulanziPlugin/app.js")).unwrap();
+        assert!(remove(&root, ID).is_err());
+        assert_eq!(store::global(&root)[ID]["token"], 1);
+        drop(held);
+        remove(&root, ID).unwrap();
+        assert!(store::global(&root).is_empty());
     }
 
     #[test]
