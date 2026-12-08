@@ -3,6 +3,7 @@
 
 mod actions;
 mod catalog;
+mod claude;
 mod config;
 mod device;
 mod discord;
@@ -53,6 +54,18 @@ fn main() -> anyhow::Result<()> {
         voice::guard::run(std::io::stdin().lock(), voice::restore_windows_default);
         return Ok(());
     }
+    // Claude Code runs these for its hooks and status line: they only talk to the running deckd.
+    if let Some(option @ (claude::channel::HOOK | claude::channel::STATUSLINE)) = std::env::args().nth(1).as_deref() {
+        // Without the variable there is no deckd to talk to: never a relative folder, which a project could fill.
+        let dir = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("deckd"));
+        let (stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
+        if option == claude::channel::STATUSLINE {
+            claude::channel::run_statusline(dir.as_deref(), stdin, &mut stdout, std::env::args().nth(2).as_deref() == Some("--quiet"));
+        } else if let Some(dir) = dir {
+            claude::channel::run_hook(&dir, stdin, &mut stdout);
+        }
+        return Ok(());
+    }
     let log_dir = PathBuf::from(std::env::var("LOCALAPPDATA")?).join("deckd");
     log::init(&log_dir, false)?;
     tracing::info!("deckd {} on {}", env!("CARGO_PKG_VERSION"), log::windows_version());
@@ -78,7 +91,8 @@ fn main() -> anyhow::Result<()> {
         Some("--install") => return install_autostart(),
         Some("--uninstall") => {
             install::uninstall(install::RUN_KEY, &deckd_dir()?.join("ulanzi-run.txt"))?;
-            println!("deckd removed from autostart, Ulanzi Studio's autostart restored.");
+            claude::settings::disconnect(&claude::settings::path())?;
+            println!("deckd removed from autostart and from Claude Code, Ulanzi Studio's autostart restored.");
             return Ok(());
         }
         Some(other) => anyhow::bail!("unknown option {other}"),
@@ -141,6 +155,20 @@ fn restart_exe() -> PathBuf {
     service::restart_exe(copied, std::env::current_exe().unwrap_or_default())
 }
 
+/// Listens for Claude Code once per process; without it the keys stay empty.
+fn claude_hub() -> std::sync::Arc<claude::Hub> {
+    static HUB: std::sync::OnceLock<std::sync::Arc<claude::Hub>> = std::sync::OnceLock::new();
+    HUB.get_or_init(|| {
+        let hub = std::sync::Arc::new(claude::Hub::default());
+        let served = std::env::var("LOCALAPPDATA").map_err(anyhow::Error::from)
+            .and_then(|d| claude::channel::serve(&PathBuf::from(d).join("deckd"), hub.clone()));
+        if let Err(e) = served {
+            tracing::warn!("Claude Code keys: {e:#}");
+        }
+        hub
+    }).clone()
+}
+
 /// Why the run loop ended.
 #[derive(Debug)]
 enum Exit {
@@ -162,36 +190,6 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
             let exe = tray::ulanzi_exe(backup.as_deref());
             actions::WinOs::default().shell_open(&exe.to_string_lossy())
         }
-        // The question and the copying must not pause the keys.
-        TakeOverProfile => {
-            static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            // A second click while the question is open must not take over twice.
-            let Some(claim) = tray::claim(&BUSY) else { return Ok(()) };
-            std::thread::spawn(move || {
-                let _claim = claim;
-                if let Err(e) = take_over_from_tray() {
-                    tracing::warn!("take over profile: {e:#}");
-                    tray::notify("deckd", &format!("Take over failed: {e:#}"));
-                }
-            });
-            Ok(())
-        }
-        OpenLog => std::env::var("LOCALAPPDATA").map_err(anyhow::Error::from)
-            .and_then(|d| actions::WinOs::default().shell_open(&format!(r"{d}\deckd\deckd.log"))),
-        ToggleDetailedLog => {
-            log::set_detailed(!log::detailed());
-            Ok(())
-        }
-        // Reading and packing up to 5 MB of logs must not pause the keys.
-        BugReport => {
-            std::thread::spawn(|| {
-                if let Err(e) = bug_report() {
-                    tracing::warn!("bug report: {e:#}");
-                    tray::notify("deckd", &format!("Bug report failed: {e:#}"));
-                }
-            });
-            Ok(())
-        }
         ToggleAutostart if install::is_installed(install::RUN_KEY) => {
             deckd_dir().and_then(|d| install::uninstall(install::RUN_KEY, &d.join("ulanzi-run.txt")))
         }
@@ -205,28 +203,8 @@ fn on_tray(cmd: tray::TrayCmd) -> Result<(), Exit> {
     Ok(())
 }
 
-/// Writes deckd's own profile from the active Ulanzi one; the main loop notices the new file.
-fn take_over() -> anyhow::Result<profile::own::ImportReport> {
-    profile::own::import(&ulanzi_root()?, &deckd_dir()?)
-}
-
-fn take_over_from_tray() -> anyhow::Result<()> {
-    if profile::own_file(&deckd_dir()?).is_file() && !tray::ask("deckd", "Replace the deckd profile? The current one is backed up first.") {
-        return Ok(());
-    }
-    tray::notify("deckd", &take_over()?.summary());
-    Ok(())
-}
-
 fn import_profile_cli() -> anyhow::Result<()> {
-    if profile::own_file(&deckd_dir()?).is_file() {
-        let answer = prompt("A deckd profile exists; it is backed up first. Replace? [y/N]", false)?;
-        if !answer.eq_ignore_ascii_case("y") {
-            println!("Nothing changed.");
-            return Ok(());
-        }
-    }
-    let r = take_over()?;
+    let r = profile::library::import(&ulanzi_root()?, &deckd_dir()?)?;
     println!("{}", r.summary());
     if !r.missing.is_empty() {
         println!("Keys without some icons (page/key): {}", r.missing.join(", "));
@@ -395,6 +373,10 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         quit_ulanzi: Box::new(|| guard::quit_with(&mut guard::UlanziProcs, std::time::Duration::from_secs(5))),
         on_copied: Box::new(|p| *COPIED_TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)),
         make_report: Box::new(bug_report),
+        open_log: Box::new(|| {
+            use actions::Os;
+            actions::WinOs::default().shell_open(&format!(r"{}\deckd\deckd.log", std::env::var("LOCALAPPDATA")?))
+        }),
         editor: setup::editor::Editor::new(deckd_dir()?.join(profile::own::DIR),
             PathBuf::from(std::env::var("APPDATA")?).join(r"Ulanzi\UlanziDeck\Icons")),
         online: {
@@ -413,7 +395,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
             std::sync::Arc::new(ask_plugins), plugins::market::Market::new()),
         press: Box::new(|page, key| PRESSES.lock().unwrap_or_else(|e| e.into_inner()).push((page.to_string(), key))),
         // The API already refused a replace that was not asked for.
-        import: Box::new(|_| take_over()),
+        import: Box::new(|| profile::library::import(&ulanzi_root()?, &deckd_dir()?)),
         logins: Default::default(),
         update: update::Updater::new(&deckd_dir()?),
         voice: setup::voice::VoicePanel {
@@ -421,6 +403,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
             ask: Box::new(|a| VOICE_ASKS.lock().unwrap_or_else(|e| e.into_inner()).push(a)),
             state: Box::new(|| *VOICE_STATE.lock().unwrap_or_else(|e| e.into_inner())),
         },
+        claude: claude::settings::path(),
     })
 }
 
@@ -504,6 +487,11 @@ fn log_profile(p: &profile::Profile, source: profile::Source) {
 /// after deckd, or the own profile.json is broken and there is no last good copy.
 fn wait_for_profile(dir: &std::path::Path, root: &std::path::Path, status: &status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>)
     -> Result<(profile::Profile, profile::Source), Exit> {
+    match profile::starter::write(dir, root) {
+        Ok(true) => tracing::info!("no profile and no Ulanzi Studio: default profile created"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("default profile not created: {e:#}"),
+    }
     let mut told = String::new();
     loop {
         match profile::load_current(dir, root) {
@@ -582,6 +570,7 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
     watch_cable(deckd_dir()?.join("deckd.toml"));
     // Dropped with `os` on every way out of here (quit, restart, error): the default microphone goes back then.
     os.voice = start_voice();
+    os.claude = Some(claude_hub());
     let mut runner = Runner::new(profile, status.clone());
     runner.standby_marker = Some(deckd_dir()?.join("standby-sent"));
     runner.devices = DEVICES.clone();

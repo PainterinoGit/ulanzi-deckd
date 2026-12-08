@@ -24,6 +24,75 @@ pub fn mute_view(muted: bool, font: &serde_json::Value) -> KeyView {
 
 const GREY: &str = "#52525b";
 
+/// The Claude Code keys: frame and symbol in the SVG, words in the title (the D200 cannot draw SVG text).
+pub fn claude_view(def: &crate::profile::KeyDef, v: &crate::claude::View) -> KeyView {
+    use crate::claude::State;
+    const CLAY: &str = "#d97757";
+    let kind = def.action.strip_prefix(crate::claude::ACTION).unwrap_or_default();
+    let short = |s: &str, n: usize| s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(n).collect::<String>();
+    // Colour, symbol, title, filled share of the bar.
+    let (colour, symbol, text, bar) = match kind {
+        "session" => {
+            let slot = def.param["slot"].as_str().and_then(|s| s.parse::<usize>().ok()).unwrap_or(1);
+            match v.sessions.get(slot.saturating_sub(1)) {
+                Some(s) => {
+                    let (c, symbol, word) = match s.state {
+                        State::Working => (CLAY, r#"<path d="M98 108 V160 M72 134 H124 M80 116 L116 152 M116 116 L80 152"/>"#, "arbeitet"),
+                        State::Waiting => ("#f59e0b", r#"<path d="M82 118 Q98 100 114 118 Q120 132 98 142 V148 M98 164 V166"/>"#, "wartet"),
+                        State::Done => ("#22c55e", r#"<path d="M70 134 L90 154 L128 114"/>"#, "fertig"),
+                    };
+                    (c, symbol, format!("{}\n{word}", short(&s.name, 10)), None)
+                }
+                None => (GREY, r#"<path d="M78 134 H118"/>"#, String::new(), None),
+            }
+        }
+        "allow" | "deny" => {
+            let allow = kind == "allow";
+            let symbol = if allow { r#"<path d="M68 134 L90 156 L130 112"/>"# } else { r#"<path d="M76 114 L120 158 M120 114 L76 158"/>"# };
+            match &v.request {
+                Some(r) => {
+                    let more = if r.waiting > 1 { format!(" +{}", r.waiting - 1) } else { String::new() };
+                    let colour = if allow { "#22c55e" } else { "#ef4444" };
+                    (colour, symbol, format!("{}{more}\n{}", short(&r.tool, 9), short(&r.detail, 12)), None)
+                }
+                None => (GREY, symbol, if allow { "Erlauben" } else { "Ablehnen" }.to_string(), None),
+            }
+        }
+        _ => {
+            let week = def.param["window"] == "seven_day";
+            let (usage, name) = if week { (v.seven_day, "Woche") } else { (v.five_hour, "5 h") };
+            match usage {
+                Some(u) => {
+                    let m = u.minutes_left;
+                    let left = match m {
+                        0..60 => format!("{m} min"),
+                        60..2880 => format!("{} h {} m", m / 60, m % 60),
+                        _ => format!("{} Tage", m / 1440),
+                    };
+                    let colour = if u.percent >= 90 { "#ef4444" } else if u.percent >= 70 { "#f59e0b" } else { CLAY };
+                    (colour, "", format!("{name} {} %\n{left}", u.percent), Some(u.percent))
+                }
+                None => (GREY, "", format!("{name}\n–"), Some(0)),
+            }
+        }
+    };
+    let bar = bar.map(|p| format!(
+        r##"<rect x="34" y="122" width="128" height="22" rx="11" fill="#27272a"/><rect x="34" y="122" width="{}" height="22" rx="11" fill="{colour}"/>"##,
+        u32::from(p) * 128 / 100
+    )).unwrap_or_default();
+    let ink = if colour == GREY { GREY } else { "#ffffff" };
+    let opacity = if colour == GREY { "0.08" } else { "0.3" };
+    let svg = format!(
+        r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="196" height="196" fill="#0d0d11"/>
+<rect x="6" y="6" width="184" height="184" rx="18" fill="{colour}" fill-opacity="{opacity}" stroke="{colour}" stroke-width="6"/>
+<g stroke="{ink}" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round">{symbol}</g>
+{bar}
+</svg>"##
+    );
+    KeyView { text, font: def.font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
+}
+
 /// A voice changer key: its symbol, framed in colour while it is on, all grey while there is no voice changer.
 pub fn voice_view(kind: &str, s: &crate::voice::State, font: &serde_json::Value) -> KeyView {
     use crate::voice::{Mod, SWITCHES};

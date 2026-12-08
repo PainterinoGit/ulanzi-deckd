@@ -1,0 +1,1552 @@
+{
+  "version": 1,
+  "name": "deckd",
+  "source": "deckd default profile",
+  "start_page": "main",
+  "brightness": 80,
+  "clock_folder": "Dashboard",
+  "font": {
+    "Align": "top",
+    "Color": 16777215,
+    "FontName": "Source Han Sans SC",
+    "ShowTitle": true,
+    "Size": 10,
+    "Weight": 80
+  },
+  "pages": {
+    "main": {
+      "name": "Main",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.folder",
+          "param": {
+            "ProfileUUID": "apps"
+          },
+          "title": "Apps",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/folder-apps.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.ulanzi.ulanzideck.page.folder",
+          "param": {
+            "ProfileUUID": "stream"
+          },
+          "title": "Stream",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/folder-stream.svg"
+          ]
+        },
+        "2_0": {
+          "action": "com.ulanzi.ulanzideck.page.folder",
+          "param": {
+            "ProfileUUID": "sounds"
+          },
+          "title": "Sounds",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/folder-sounds.svg"
+          ]
+        },
+        "3_0": {
+          "action": "com.ulanzi.ulanzideck.page.folder",
+          "param": {
+            "ProfileUUID": "discord"
+          },
+          "title": "Discord",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/folder-discord.svg"
+          ]
+        },
+        "4_0": {
+          "action": "com.ulanzi.ulanzideck.page.folder",
+          "param": {
+            "ProfileUUID": "system"
+          },
+          "title": "System",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/folder-system.svg"
+          ]
+        },
+        "0_1": {
+          "action": "com.ulanzi.ulanzideck.page.folder",
+          "param": {
+            "ProfileUUID": "voice"
+          },
+          "title": "Voicechanger",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/folder-voice.svg"
+          ]
+        },
+        "1_1": {
+          "action": "com.ulanzi.ulanzideck.page.folder",
+          "param": {
+            "ProfileUUID": "ai"
+          },
+          "title": "AI",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/folder-ai.svg"
+          ]
+        },
+        "2_1": {
+          "action": "com.ulanzi.ulanzideck.system.hotkey",
+          "param": {
+            "Hotkey": "Win+Shift+S"
+          },
+          "title": "Screenshot",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-screenshot.svg"
+          ]
+        },
+        "3_1": {
+          "action": "com.ulanzi.ulanzideck.system.hotkey",
+          "param": {
+            "Hotkey": "Win+L"
+          },
+          "title": "Sperren",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-lock.svg"
+          ]
+        },
+        "4_1": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.mute",
+          "param": {},
+          "title": "Ton",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "0_2": {
+          "action": "com.ulanzi.ulanzideck.system.multimedia",
+          "param": {
+            "Hotkey": "Volumn_Down"
+          },
+          "title": "Leiser",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-volume-down.svg"
+          ]
+        },
+        "1_2": {
+          "action": "com.ulanzi.ulanzideck.system.multimedia",
+          "param": {
+            "Hotkey": "Play_Pause"
+          },
+          "title": "Play/Pause",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-play.svg"
+          ]
+        },
+        "2_2": {
+          "action": "com.ulanzi.ulanzideck.system.multimedia",
+          "param": {
+            "Hotkey": "Volumn_Up"
+          },
+          "title": "Lauter",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-volume-up.svg"
+          ]
+        }
+      }
+    },
+    "apps": {
+      "name": "Apps",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.ulanzi.ulanzideck.system.open",
+          "param": {
+            "Path": "explorer"
+          },
+          "title": "Explorer",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/apps-explorer.svg"
+          ]
+        },
+        "2_0": {
+          "action": "com.ulanzi.ulanzideck.system.open",
+          "param": {
+            "Path": "calc"
+          },
+          "title": "Rechner",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/apps-calculator.svg"
+          ]
+        },
+        "3_0": {
+          "action": "com.ulanzi.ulanzideck.system.open",
+          "param": {
+            "Path": "notepad"
+          },
+          "title": "Editor",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/apps-notepad.svg"
+          ]
+        },
+        "4_0": {
+          "action": "com.ulanzi.ulanzideck.system.open",
+          "param": {
+            "Path": "mspaint"
+          },
+          "title": "Paint",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/apps-paint.svg"
+          ]
+        },
+        "0_1": {
+          "action": "com.ulanzi.ulanzideck.system.open",
+          "param": {
+            "Path": "taskmgr"
+          },
+          "title": "Task-Mgr",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/apps-tasks.svg"
+          ]
+        },
+        "1_1": {
+          "action": "com.ulanzi.ulanzideck.system.website",
+          "param": {
+            "Url": "https://www.google.com"
+          },
+          "title": "Browser",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/apps-browser.svg"
+          ]
+        },
+        "2_1": {
+          "action": "com.ulanzi.ulanzideck.system.open",
+          "param": {
+            "Path": "ms-settings:"
+          },
+          "title": "Einstellungen",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/apps-settings.svg"
+          ]
+        }
+      }
+    },
+    "system": {
+      "name": "System",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.ulanzi.ulanzideck.system.multimedia",
+          "param": {
+            "Hotkey": "Play_Pause"
+          },
+          "title": "Play/Pause",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-play.svg"
+          ]
+        },
+        "2_0": {
+          "action": "com.ulanzi.ulanzideck.system.multimedia",
+          "param": {
+            "Hotkey": "Volumn_Down"
+          },
+          "title": "Leiser",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-volume-down.svg"
+          ]
+        },
+        "3_0": {
+          "action": "com.ulanzi.ulanzideck.system.multimedia",
+          "param": {
+            "Hotkey": "Volumn_Up"
+          },
+          "title": "Lauter",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-volume-up.svg"
+          ]
+        },
+        "4_0": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.mute",
+          "param": {},
+          "title": "Ton",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "0_1": {
+          "action": "com.ulanzi.ulanzideck.system.hotkey",
+          "param": {
+            "Hotkey": "Win+D"
+          },
+          "title": "Desktop",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-desktop.svg"
+          ]
+        },
+        "1_1": {
+          "action": "com.ulanzi.ulanzideck.system.hotkey",
+          "param": {
+            "Hotkey": "Win+V"
+          },
+          "title": "Clipboard",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-clipboard.svg"
+          ]
+        },
+        "2_1": {
+          "action": "com.ulanzi.ulanzideck.system.hotkey",
+          "param": {
+            "Hotkey": "Win+E"
+          },
+          "title": "Explorer",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-explorer.svg"
+          ]
+        },
+        "3_1": {
+          "action": "com.ulanzi.ulanzideck.system.hotkey",
+          "param": {
+            "Hotkey": "Win+I"
+          },
+          "title": "Settings",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-settings.svg"
+          ]
+        },
+        "4_1": {
+          "action": "com.ulanzi.ulanzideck.system.hotkey",
+          "param": {
+            "Hotkey": "Win+L"
+          },
+          "title": "Sperren",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/system-lock.svg"
+          ]
+        }
+      }
+    },
+    "stream": {
+      "name": "Stream",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.ulanzi.ulanzideck.system.open",
+          "param": {
+            "Path": "C:/Program Files/obs-studio/bin/64bit/obs64.exe"
+          },
+          "title": "OBS",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/obs-open.svg"
+          ]
+        },
+        "2_0": {
+          "action": "com.ulanzi.ulanzideck.obsstudio.stream",
+          "param": {},
+          "title": "Live",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/obs-stream-off.svg",
+            "icons/obs-stream-on.svg"
+          ]
+        },
+        "3_0": {
+          "action": "com.ulanzi.ulanzideck.obsstudio.record",
+          "param": {},
+          "title": "Aufnahme",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/obs-record-off.svg",
+            "icons/obs-record-on.svg"
+          ]
+        },
+        "4_0": {
+          "action": "com.ulanzi.ulanzideck.obsstudio.recordpause",
+          "param": {},
+          "title": "Pause",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/obs-pause-off.svg",
+            "icons/obs-pause-on.svg"
+          ]
+        },
+        "0_1": {
+          "action": "com.ulanzi.ulanzideck.obsstudio.replaybuffersave",
+          "param": {},
+          "title": "Clip",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/obs-clip-off.svg",
+            "icons/obs-clip-on.svg"
+          ]
+        },
+        "1_1": {
+          "action": "com.ulanzi.ulanzideck.obsstudio.addchapter",
+          "param": {},
+          "title": "Kapitel",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/obs-chapter.svg"
+          ]
+        }
+      }
+    },
+    "discord": {
+      "name": "Discord",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.ulanzi.ulanzideck.system.website",
+          "param": {
+            "Url": "discord://"
+          },
+          "title": "Öffnen",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/discord-open.svg"
+          ]
+        },
+        "2_0": {
+          "action": "com.buzs.ulanzideck.discord.mute",
+          "param": {},
+          "title": "Mute",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/discord-mute-off.svg",
+            "icons/discord-mute-on.svg"
+          ]
+        },
+        "3_0": {
+          "action": "com.buzs.ulanzideck.discord.deafen",
+          "param": {},
+          "title": "Taub",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/discord-deafen-off.svg",
+            "icons/discord-deafen-on.svg"
+          ]
+        },
+        "4_0": {
+          "action": "com.buzs.ulanzideck.discord.togglevideo",
+          "param": {},
+          "title": "Kamera",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/discord-camera-off.svg",
+            "icons/discord-camera-on.svg"
+          ]
+        },
+        "0_1": {
+          "action": "com.buzs.ulanzideck.discord.togglescreenshare",
+          "param": {},
+          "title": "Screen",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/discord-screen-off.svg",
+            "icons/discord-screen-on.svg"
+          ]
+        },
+        "1_1": {
+          "action": "com.buzs.ulanzideck.discord.pushtotalk",
+          "param": {},
+          "title": "PTT",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/discord-ptt-off.svg",
+            "icons/discord-ptt-on.svg"
+          ]
+        },
+        "2_1": {
+          "action": "com.buzs.ulanzideck.discord.togglepushtotalk",
+          "param": {},
+          "title": "PTT/Voice",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/discord-mode-off.svg",
+            "icons/discord-mode-on.svg"
+          ]
+        }
+      }
+    },
+    "ai": {
+      "name": "AI",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.deckd.claude.session",
+          "param": {
+            "slot": "1"
+          },
+          "title": "",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_0": {
+          "action": "com.deckd.claude.session",
+          "param": {
+            "slot": "2"
+          },
+          "title": "",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "3_0": {
+          "action": "com.deckd.claude.session",
+          "param": {
+            "slot": "3"
+          },
+          "title": "",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "4_0": {
+          "action": "com.deckd.claude.session",
+          "param": {
+            "slot": "4"
+          },
+          "title": "",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "0_1": {
+          "action": "com.deckd.claude.allow",
+          "param": {},
+          "title": "",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "1_1": {
+          "action": "com.deckd.claude.deny",
+          "param": {},
+          "title": "",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_1": {
+          "action": "com.deckd.claude.usage",
+          "param": {
+            "window": "five_hour"
+          },
+          "title": "",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "3_1": {
+          "action": "com.deckd.claude.usage",
+          "param": {
+            "window": "seven_day"
+          },
+          "title": "",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        }
+      }
+    },
+    "sounds": {
+      "name": "Sounds",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.deckd.voice.chat",
+          "param": {},
+          "title": "Sounds in Voicechat",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_0": {
+          "action": "com.ulanzi.ulanzideck.sound.stop",
+          "param": {},
+          "title": "Stop",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-stop.svg"
+          ]
+        },
+        "3_0": {
+          "action": "com.ulanzi.ulanzideck.sound.play",
+          "param": {
+            "Path": "{sounds}/tusch.ogg",
+            "Repeat": "again"
+          },
+          "title": "Tusch",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-tusch.svg"
+          ]
+        },
+        "4_0": {
+          "action": "com.ulanzi.ulanzideck.sound.play",
+          "param": {
+            "Path": "{sounds}/saxofon.ogg",
+            "Repeat": "again"
+          },
+          "title": "Saxofon",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-saxofon.svg"
+          ]
+        },
+        "0_1": {
+          "action": "com.ulanzi.ulanzideck.sound.play",
+          "param": {
+            "Path": "{sounds}/pizzicato.ogg",
+            "Repeat": "again"
+          },
+          "title": "Pizzicato",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-pizzicato.svg"
+          ]
+        },
+        "1_1": {
+          "action": "com.ulanzi.ulanzideck.sound.play",
+          "param": {
+            "Path": "{sounds}/8bit.ogg",
+            "Repeat": "again"
+          },
+          "title": "8-Bit",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-8bit.svg"
+          ]
+        },
+        "2_1": {
+          "action": "com.ulanzi.ulanzideck.sound.play",
+          "param": {
+            "Path": "{sounds}/treffer.ogg",
+            "Repeat": "again"
+          },
+          "title": "Treffer",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-treffer.svg"
+          ]
+        },
+        "3_1": {
+          "action": "com.ulanzi.ulanzideck.sound.play",
+          "param": {
+            "Path": "{sounds}/erfolg.ogg",
+            "Repeat": "again"
+          },
+          "title": "Erfolg",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-erfolg.svg"
+          ]
+        },
+        "4_1": {
+          "action": "com.ulanzi.ulanzideck.sound.play",
+          "param": {
+            "Path": "{sounds}/fehler.ogg",
+            "Repeat": "again"
+          },
+          "title": "Fehler",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-fehler.svg"
+          ]
+        },
+        "0_2": {
+          "action": "com.ulanzi.ulanzideck.sound.play",
+          "param": {
+            "Path": "{sounds}/plopp.ogg",
+            "Repeat": "again"
+          },
+          "title": "Plopp",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/sound-plopp.svg"
+          ]
+        }
+      }
+    },
+    "voice": {
+      "name": "Voicechanger",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.deckd.voice.normal",
+          "param": {},
+          "title": "Normal",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_0": {
+          "action": "com.deckd.voice.mute",
+          "param": {},
+          "title": "Mikro stumm",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "3_0": {
+          "action": "com.deckd.voice.monitor",
+          "param": {},
+          "title": "Mich hören",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "4_0": {
+          "action": "com.ulanzi.ulanzideck.page.folder",
+          "param": {
+            "ProfileUUID": "more-voices"
+          },
+          "title": "Mehr Mods",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/folder-more-voices.svg"
+          ]
+        },
+        "0_1": {
+          "action": "com.deckd.voice.demon",
+          "param": {},
+          "title": "Dämon",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "1_1": {
+          "action": "com.deckd.voice.chipmunk",
+          "param": {},
+          "title": "Chipmunk",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_1": {
+          "action": "com.deckd.voice.high",
+          "param": {},
+          "title": "Hohe Stimme",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "3_1": {
+          "action": "com.deckd.voice.robot",
+          "param": {},
+          "title": "Roboter",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "4_1": {
+          "action": "com.deckd.voice.vocoder",
+          "param": {},
+          "title": "Vocoder",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "0_2": {
+          "action": "com.deckd.voice.alien",
+          "param": {},
+          "title": "Alien",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "1_2": {
+          "action": "com.deckd.voice.megaphone",
+          "param": {},
+          "title": "Megafon",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_2": {
+          "action": "com.deckd.voice.underwater",
+          "param": {},
+          "title": "Unterwasser",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        }
+      }
+    },
+    "more-voices": {
+      "name": "Mehr Mods",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.deckd.voice.stadium",
+          "param": {},
+          "title": "Stadion",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_0": {
+          "action": "com.deckd.voice.echo",
+          "param": {},
+          "title": "Echo",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        }
+      }
+    },
+    "dashboard": {
+      "name": "Dashboard",
+      "keys": {
+        "0_0": {
+          "action": "com.ulanzi.ulanzideck.page.back",
+          "param": {},
+          "title": "Zurück",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": [
+            "icons/nav-back.svg"
+          ]
+        },
+        "1_0": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.cpu",
+          "param": {},
+          "title": "CPU",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_0": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.ram",
+          "param": {},
+          "title": "RAM",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "3_0": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.gpu",
+          "param": {},
+          "title": "GPU",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "4_0": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.gputemp",
+          "param": {},
+          "title": "GPU °C",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "0_1": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.vram",
+          "param": {},
+          "title": "VRAM",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "1_1": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.netdown",
+          "param": {},
+          "title": "Download",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        },
+        "2_1": {
+          "action": "com.ulanzi.ulanzistudio.sysmon.netup",
+          "param": {},
+          "title": "Upload",
+          "font": {
+            "Align": "top",
+            "Color": 16777215,
+            "FontName": "Source Han Sans SC",
+            "ShowTitle": true,
+            "Size": 10,
+            "Weight": 80
+          },
+          "icons": []
+        }
+      }
+    }
+  }
+}

@@ -1,6 +1,8 @@
 // The profile document and every change the editor makes to it. Each function returns a new document and leaves
 // the old one alone (undo keeps the old ones); fields the editor does not know travel along untouched.
 
+import { word } from "./i18n";
+
 export type Key = {
   action: string;
   title: string;
@@ -80,7 +82,7 @@ export function addKey(doc: Doc, page: string, slot: string, action: Action): Do
 }
 
 /** A folder key and the page it opens, with a Back key on the first place. */
-export function addFolder(doc: Doc, page: string, slot: string, name: string, back = "Zurück"): { doc: Doc; page: string } {
+export function addFolder(doc: Doc, page: string, slot: string, name: string, back = word("Zurück")): { doc: Doc; page: string } {
   const id = crypto.randomUUID();
   const next = edit(doc, (d) => {
     d.pages[id] = { name, keys: { "0_0": newKey(doc, BACK, back, {}) } };
@@ -98,10 +100,10 @@ export function addVoicePages(doc: Doc): Doc | null {
   if (!slot || Object.values(doc.pages).some((p) => p.name === "Voicechanger")) return null;
   const main = addFolder(doc, doc.start_page, slot, "Voicechanger");
   const fill = (d: Doc, page: string, keys: [string, string][]) =>
-    keys.reduce((d, [kind, title], i) => pasteKey(d, page, SLOTS[i + 1], newKey(doc, VOICE + kind, title, {})), d);
+    keys.reduce((d, [kind, title], i) => pasteKey(d, page, SLOTS[i + 1], newKey(doc, VOICE + kind, word(title), {})), d);
   const first = fill(main.doc, main.page, [["normal", "Normal"], ["mute", "Mikro stumm"], ["monitor", "Mich hören"], ["chat", "Sounds in Voicechat"],
     ["demon", "Dämon"], ["chipmunk", "Chipmunk"], ["high", "Hohe Stimme"], ["robot", "Roboter"], ["vocoder", "Vocoder"], ["alien", "Alien"], ["megaphone", "Megafon"]]);
-  const more = addFolder(first, main.page, SLOTS[12], "Mehr Mods");
+  const more = addFolder(first, main.page, SLOTS[12], word("Mehr Mods"));
   return fill(more.doc, more.page, [["underwater", "Unterwasser"], ["stadium", "Stadion"], ["echo", "Echo"]]);
 }
 

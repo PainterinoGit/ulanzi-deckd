@@ -15,7 +15,11 @@ let failures = 0;
 
 export const session = $state({ expired: false });
 
+/** Open dialogs, kept across the redraw a change of language brings. */
+export const ui = $state({ settings: false });
+
 export function resetSession() {
+  ui.settings = false;
   token = undefined;
   failures = 0;
   session.expired = false;

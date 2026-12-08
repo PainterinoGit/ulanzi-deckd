@@ -1,5 +1,7 @@
 //! The deck profile in memory, and where it comes from.
+pub mod library;
 pub mod own;
+pub mod starter;
 pub mod ulanzi;
 
 use crate::key::KeyId;

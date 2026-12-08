@@ -8,8 +8,8 @@ pub trait Os {
     fn shell_open(&mut self, target: &str) -> anyhow::Result<()>;
     /// Press all keys in order, release in reverse.
     fn send_combo(&mut self, keys: &[u16]) -> anyhow::Result<()>;
-    /// Plays this file, or stops it if it is still playing.
-    fn sound_toggle(&mut self, _path: &str) -> anyhow::Result<()> {
+    /// Plays this file, or stops it if it is still playing; with `again` it plays once more on top.
+    fn sound_toggle(&mut self, _path: &str, _again: bool) -> anyhow::Result<()> {
         anyhow::bail!("sound not supported")
     }
     fn sound_stop_all(&mut self) {}
@@ -31,6 +31,15 @@ pub trait Os {
     fn voice_state(&mut self) -> crate::voice::State {
         Default::default()
     }
+    /// Allow or Deny for the request on the Claude keys; false if there was nothing to answer.
+    fn claude(&mut self, _allow: bool) -> bool {
+        false
+    }
+    fn claude_state(&mut self) -> crate::claude::View {
+        Default::default()
+    }
+    /// The page changed: the request counts as not seen yet.
+    fn claude_hidden(&mut self) {}
     /// obs-websocket request (answer and state come back as events).
     fn obs(&mut self, _kind: &str, _data: serde_json::Value) -> anyhow::Result<()> {
         anyhow::bail!("OBS not supported")
@@ -111,6 +120,7 @@ pub struct WinOs {
     plugin_saves: Vec<crate::plugins::host::Save>,
     /// None while the voice changer is switched off.
     pub voice: Option<crate::voice::Voice>,
+    pub claude: Option<std::sync::Arc<crate::claude::Hub>>,
 }
 
 /// False when Windows does not say: better a lit deck than a dead one.
@@ -218,9 +228,21 @@ impl Os for WinOs {
     fn voice_state(&mut self) -> crate::voice::State {
         self.voice.as_ref().map(|v| v.state()).unwrap_or_default()
     }
-    fn sound_toggle(&mut self, path: &str) -> anyhow::Result<()> {
+    fn claude(&mut self, allow: bool) -> bool {
+        self.claude.as_ref().is_some_and(|c| c.decide(allow, std::time::Instant::now()))
+    }
+    fn claude_hidden(&mut self) {
+        if let Some(c) = &self.claude {
+            c.hidden();
+        }
+    }
+    fn claude_state(&mut self) -> crate::claude::View {
+        let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.claude.as_ref().map(|c| c.view(std::time::Instant::now(), unix)).unwrap_or_default()
+    }
+    fn sound_toggle(&mut self, path: &str, again: bool) -> anyhow::Result<()> {
         self.sound.set_chat(self.voice.as_ref().and_then(|v| v.chat_device()));
-        self.sound.toggle(path)
+        self.sound.toggle(path, again)
     }
     fn sound_stop_all(&mut self) {
         self.sound.stop_all()
@@ -253,6 +275,11 @@ impl Os for WinOs {
 
     fn send_combo(&mut self, keys: &[u16]) -> anyhow::Result<()> {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+        // Windows ignores a simulated Win+L, so the lock is asked for directly.
+        if keys == [VK_LWIN, u16::from(b'L')] {
+            anyhow::ensure!(unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() } != 0, "LockWorkStation failed");
+            return Ok(());
+        }
         let input = |vk: u16, up: bool| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } },

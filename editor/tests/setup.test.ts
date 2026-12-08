@@ -79,7 +79,7 @@ describe("setup", () => {
     expect($<HTMLButtonElement>("#done").disabled).toBe(true);
   });
 
-  it("asks before replacing its own profile", async () => {
+  it("takes the Ulanzi profile over as a new one", async () => {
     const s = service({
       "GET /api/status": status({ status: { profile_source: "own" } }),
       "POST /api/profile/import": { pages: 7, keys: 40, icons: 12, missing: [], backup: true },
@@ -88,10 +88,7 @@ describe("setup", () => {
     expect($("#import-go").textContent).toContain("Erneut übernehmen");
     await fireEvent.click($("#import-go"));
     await settle();
-    expect(s.posts("/api/profile/import")).toHaveLength(0);
-    await fireEvent.click($("#import-yes"));
-    await settle();
-    expect(s.posts("/api/profile/import")[0].body).toEqual({ replace: true });
+    expect(s.posts("/api/profile/import")).toHaveLength(1);
     expect($("#import-st").textContent).toContain("Übernommen: 7 Seiten, 40 Tasten, 12 Icons.");
   });
 

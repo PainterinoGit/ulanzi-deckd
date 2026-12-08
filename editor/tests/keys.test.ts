@@ -160,7 +160,7 @@ describe("keys view", () => {
     expect(document.querySelectorAll("[data-slot]")).toHaveLength(0);
     await fireEvent.click($("#take-over"));
     await settle();
-    expect(s.posts("/api/profile/import")[0].body).toEqual({ replace: false });
+    expect(s.posts("/api/profile/import")[0].body).toEqual({});
   });
 });
 

@@ -95,6 +95,17 @@ fn drawn(id: &str) -> Option<Drawn> {
         crate::live::mute_view(false, &font)
     } else if let Some(kind) = id.strip_prefix(crate::voice::ACTION) {
         crate::live::voice_view(kind, &crate::voice::State { enabled: true, available: true, ..Default::default() }, &font)
+    } else if id.starts_with(crate::claude::ACTION) {
+        use crate::claude::{Request, Session, State, Usage, View};
+        let usage = Some(Usage { percent: 42, minutes_left: 150 });
+        let view = View {
+            sessions: vec![Session { name: "deckd".into(), state: State::Working }],
+            request: Some(Request { tool: "Bash".into(), detail: "npm test".into(), waiting: 1 }),
+            five_hour: usage,
+            seven_day: usage,
+        };
+        let def = crate::profile::KeyDef { action: id.into(), param: json!({}), title: String::new(), font: Value::Null, icons: vec![] };
+        crate::live::claude_view(&def, &view)
     } else if id.ends_with("obsstudio.audiomixer") {
         crate::live::mic_view(false, &font)
     } else {
@@ -130,7 +141,14 @@ fn build() -> Vec<Action> {
             json!({"Hotkey": "Play_Pause"}),
             json!({"Hotkey": "Play_Pause"}),
         ),
-        with(action("com.ulanzi.ulanzideck.sound.play", "sound", "Sound abspielen"), path("sound", "Sounddatei", "x.mp3")),
+        action("com.ulanzi.ulanzideck.sound.play", "sound", "Sound abspielen").with(
+            vec![
+                field("Path", "Sounddatei", "sound"),
+                choice("Repeat", "Erneut drücken", &[("", "Stoppt den Sound"), ("again", "Spielt ihn zusätzlich")]),
+            ],
+            json!({"Path": ""}),
+            json!({"Path": "x.mp3", "Repeat": ""}),
+        ),
         action("com.ulanzi.ulanzideck.sound.stop", "sound", "Sounds stoppen"),
         action("com.ulanzi.ulanzistudio.audioswitcher.switchaudio", "audio", "Audioausgang wechseln").with(
             vec![list("primaryDeviceId", "Ausgang", "audio.outputs", json!({"primaryDeviceName": "label"}))],
@@ -223,6 +241,15 @@ fn build() -> Vec<Action> {
     ] {
         v.push(action(id, "voice", name).states(2));
     }
+    let claude = |id, name| action(id, "claude", name);
+    v.push(Action { display: true, ..claude("com.deckd.claude.session", "Claude-Sitzung").with(
+        vec![choice("slot", "Sitzung", &[("1", "1"), ("2", "2"), ("3", "3"), ("4", "4")])], json!({"slot": "1"}), json!({"slot": "1"}),
+    ) });
+    v.push(claude("com.deckd.claude.allow", "Erlauben"));
+    v.push(claude("com.deckd.claude.deny", "Ablehnen"));
+    v.push(Action { display: true, ..claude("com.deckd.claude.usage", "Claude-Verbrauch").with(
+        vec![choice("window", "Zeitraum", &[("five_hour", "5 Stunden"), ("seven_day", "Woche")])], json!({"window": "five_hour"}), json!({"window": "five_hour"}),
+    ) });
     for a in &mut v {
         a.drawn = drawn(a.id);
     }
@@ -239,9 +266,10 @@ mod tests {
     impl Os for Yes {
         fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
-        fn sound_toggle(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn sound_toggle(&mut self, _: &str, _: bool) -> anyhow::Result<()> { Ok(()) }
         fn set_default_render(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn toggle_mute(&mut self) -> anyhow::Result<bool> { Ok(true) }
+        fn claude(&mut self, _: bool) -> bool { true }
         fn is_muted(&mut self) -> anyhow::Result<bool> { Ok(true) }
         fn voice(&mut self, _: crate::voice::Cmd) -> anyhow::Result<()> { Ok(()) }
         fn obs(&mut self, _: &str, _: serde_json::Value) -> anyhow::Result<()> { Ok(()) }
@@ -279,7 +307,7 @@ mod tests {
 
     #[test]
     fn display_entries_are_the_metrics() {
-        let shown: Vec<&str> = catalog().iter().filter(|a| a.display).map(|a| a.id.rsplit('.').next().unwrap()).collect();
+        let shown: Vec<&str> = catalog().iter().filter(|a| a.display && a.group != "claude").map(|a| a.id.rsplit('.').next().unwrap()).collect();
         assert_eq!(shown, ["cpu", "ram", "gpu", "gputemp", "vram", "netdown", "netup"]);
         for m in shown {
             assert!(crate::sysmon::view::metric_info(m).is_some(), "{m}");
@@ -289,7 +317,7 @@ mod tests {
     #[test]
     fn keys_deckd_draws_itself_have_a_preview() {
         for a in catalog() {
-            let drawn = a.display || a.id.ends_with("sysmon.mute") || a.id.ends_with("obsstudio.audiomixer") || a.id.starts_with("com.deckd.voice.");
+            let drawn = a.display || a.id.ends_with("sysmon.mute") || a.id.ends_with("obsstudio.audiomixer") || a.id.starts_with("com.deckd.voice.") || a.id.starts_with("com.deckd.claude.");
             assert_eq!(a.drawn.is_some(), drawn, "{}", a.id);
         }
         let mute = catalog().iter().find(|a| a.id.ends_with("sysmon.mute")).unwrap().drawn.as_ref().unwrap();
@@ -312,5 +340,20 @@ mod tests {
         let json = serde_json::to_value(catalog()).unwrap();
         let scene = json.as_array().unwrap().iter().find(|a| a["id"] == "com.ulanzi.ulanzideck.obsstudio.scene").unwrap();
         assert_eq!((&scene["fields"][0]["type"], &scene["fields"][0]["list"]), (&serde_json::json!("list"), &serde_json::json!("obs.scenes")));
+    }
+}
+
+#[cfg(test)]
+mod english {
+    /// The window translates these names itself: a new one must get its English text there.
+    #[test]
+    fn every_german_name_has_an_english_one() {
+        let words = include_str!("../editor/src/lib/i18n.en.ts");
+        for a in super::catalog() {
+            let labels = a.fields.iter().flat_map(|f| std::iter::once(f.label).chain(f.options.iter().map(|o| o.label)));
+            for text in std::iter::once(a.name).chain(labels).filter(|t| t.parse::<u32>().is_err()) {
+                assert!(words.contains(&format!("\"{text}\": ")), "no English for {text:?} in i18n.en.ts");
+            }
+        }
     }
 }

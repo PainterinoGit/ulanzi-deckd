@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ui } from "../lib/api.svelte";
   import { addFolder, deletePage, pageTree, renamePage, SLOTS } from "../lib/doc";
   import { t } from "../lib/i18n";
   import Icon from "../lib/Icon.svelte";
@@ -52,5 +53,6 @@
         <button type="button" class="secondary wide" id="page-delete" onclick={() => (asking = true)}><Icon name="trash" />{t("deletePage")}</button>
       {/if}
     {/if}
+    <button type="button" class="secondary wide" id="app-settings" onclick={() => (ui.settings = true)}>{t("settings")}</button>
   </div>
 </nav>

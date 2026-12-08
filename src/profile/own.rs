@@ -217,18 +217,27 @@ pub(crate) fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
 
 type Rename<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
 
+fn backup_place(deckd_dir: &Path) -> PathBuf {
+    let stamp = format!("{BACKUP}{}", crate::report::stamp());
+    // Same second again: one number above the highest, so the order by name stays the order in time.
+    let taken = backup_dirs(deckd_dir).into_iter().filter(|(k, _)| format!("{BACKUP}{}", k.0) == stamp).map(|(k, _)| k.1).max();
+    deckd_dir.join(match taken {
+        Some(n) => format!("{stamp}-{}", n + 1),
+        None => stamp,
+    })
+}
+
+/// Moves a profile folder to the backups; only the newest ones are kept.
+pub(crate) fn to_backup(deckd_dir: &Path, dir: &Path) -> anyhow::Result<()> {
+    rename_patiently(dir, &backup_place(deckd_dir))?;
+    prune_backups(deckd_dir);
+    Ok(())
+}
+
 /// Moves the old profile to a backup and `tmp` into its place.
 fn swap(tmp: &Path, deckd_dir: &Path, rename: Rename) -> anyhow::Result<Option<PathBuf>> {
     let target = deckd_dir.join(DIR);
-    let backup = target.exists().then(|| {
-        let stamp = format!("{BACKUP}{}", crate::report::stamp());
-        // Same second again: one number above the highest, so the order by name stays the order in time.
-        let taken = backup_dirs(deckd_dir).into_iter().filter(|(k, _)| format!("{BACKUP}{}", k.0) == stamp).map(|(k, _)| k.1).max();
-        deckd_dir.join(match taken {
-            Some(n) => format!("{stamp}-{}", n + 1),
-            None => stamp,
-        })
-    });
+    let backup = target.exists().then(|| backup_place(deckd_dir));
     if let Some(b) = &backup {
         rename(&target, b).map_err(|e| anyhow::anyhow!("old profile not moved away ({e}); close programs that show {}", target.display()))?;
     }

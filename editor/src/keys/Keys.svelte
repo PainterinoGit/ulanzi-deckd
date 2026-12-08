@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, session } from "../lib/api.svelte";
+  import { api, session, ui } from "../lib/api.svelte";
   import { addFolder, addKey, deleteKey, FOLDER, pasteKey, SCREEN, type Action, type Key } from "../lib/doc";
-  import { t } from "../lib/i18n";
+  import { localCatalog, t } from "../lib/i18n";
   import Icon from "../lib/Icon.svelte";
   import Status from "../lib/Status.svelte";
   import type { Store } from "../lib/store.svelte";
@@ -12,6 +12,7 @@
   import Grid from "./Grid.svelte";
   import Pages from "./Pages.svelte";
   import Settings from "./Settings.svelte";
+  import Claude from "../setup/Claude.svelte";
 
   // Owned by App: undo lasts as long as the window, across views.
   let { store }: { store: Store } = $props();
@@ -22,7 +23,7 @@
 
   onMount(() => {
     const quiet = (p: Promise<unknown>) => p.catch(() => {});
-    quiet(api("GET", "/api/editor/catalog").then((r) => (catalog = Array.isArray(r.data) ? r.data : [])));
+    quiet(api("GET", "/api/editor/catalog").then((r) => (catalog = Array.isArray(r.data) ? localCatalog(r.data) : [])));
     quiet(store.source === undefined ? store.load() : store.check());
     const timer = setInterval(() => !session.expired && quiet(store.check()), 2000);
     return () => clearInterval(timer);
@@ -32,12 +33,14 @@
     takingOver = true;
     takeError = "";
     try {
-      const r = await api("POST", "/api/profile/import", { replace: false });
+      const r = await api("POST", "/api/profile/import", {});
       if (r.status !== 200) takeError = t("problem", r.data.error || r.status);
       await store.load();
     } catch { /* banner shown */ }
     takingOver = false;
   }
+
+  const hasClaude = $derived(Object.values(store.doc?.pages[store.page]?.keys ?? {}).some((k) => k.action.startsWith("com.deckd.claude.")));
 
   // The place a used key refused an action; the note goes with the next place or page.
   let refused = $state("");
@@ -84,6 +87,7 @@
       <p>{t("importHint")}</p>
       <button type="button" id="take-over" disabled={takingOver} onclick={takeOver}>{t("importGo")}</button>
       <Status cls="bad" text={takeError} />
+      <button type="button" class="secondary" id="app-settings" onclick={() => (ui.settings = true)}>{t("settings")}</button>
     </div>
   {:else if store.doc}
     {#if store.external}
@@ -98,13 +102,14 @@
       <div class="deck">
         <div class="toolbar">
           <h2>{store.doc.pages[store.page]?.name}</h2>
-          <button type="button" class="secondary icon" id="undo" disabled={!store.canUndo} aria-label={t("undo")} title="{t('undo')} (Strg+Z)" onclick={() => store.undo()}><Icon name="undo" /></button>
-          <button type="button" class="secondary icon" id="redo" disabled={!store.canRedo} aria-label={t("redo")} title="{t('redo')} (Strg+Y)" onclick={() => store.redo()}><Icon name="redo" /></button>
+          <button type="button" class="secondary icon" id="undo" disabled={!store.canUndo} aria-label={t("undo")} title="{t('undo')} ({t('ctrl')}+Z)" onclick={() => store.undo()}><Icon name="undo" /></button>
+          <button type="button" class="secondary icon" id="redo" disabled={!store.canRedo} aria-label={t("redo")} title="{t('redo')} ({t('ctrl')}+Y)" onclick={() => store.redo()}><Icon name="redo" /></button>
         </div>
         <Grid {store} {catalog} bind:selected onadd={add} />
         <p class="hint refused" role="status">{note}</p>
         <p class="hint">{t("gridHint")}</p>
         <DeviceBar {store} />
+        {#if hasClaude}<Claude />{/if}
       </div>
       <aside class="inspector">
         {#if selected === SCREEN}
@@ -117,6 +122,9 @@
       </aside>
     </div>
   {:else if store.source !== undefined}
-    <p class="offer">{store.error ? t("ownBroken") + " " + store.error : t("profileNone")}</p>
+    <div class="offer">
+      <p>{store.error ? t("ownBroken") + " " + store.error : t("profileNone")}</p>
+      <button type="button" class="secondary" id="app-settings" onclick={() => (ui.settings = true)}>{t("settings")}</button>
+    </div>
   {/if}
 </fieldset>

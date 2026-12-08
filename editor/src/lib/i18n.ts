@@ -1,5 +1,19 @@
-// Texts of the window (German).
-const T: Record<string, string> = {
+// Texts of the window: German here, English in i18n.en.ts.
+import type { Action } from "./doc";
+import { EN, WORDS } from "./i18n.en";
+
+export type Language = "de" | "en";
+let lang: Language = "de";
+let changed: (l: Language) => void = () => {};
+export const language = () => lang;
+export const onLanguage = (f: (l: Language) => void) => void (changed = f);
+export function setLanguage(l: Language) {
+  if (l === lang) return;
+  lang = l;
+  changed(l);
+}
+
+export const T: Record<string, string> = {
     pageFull: "Auf dieser Seite ist keine Taste frei.", save: "Speichern", discard: "Verwerfen", unsaved: "Ungespeicherte Änderungen",
     reload: "Neu laden (meine Änderungen verwerfen)", overwrite: "Meine speichern (überschreiben)",
     externalEdit: "profile.json wurde anderswo geändert, während du ungespeicherte Änderungen hast.",
@@ -13,23 +27,23 @@ const T: Record<string, string> = {
     icon: "Icon", iconState: "Zustand {0}", edit: "Bearbeiten", add: "Hinzufügen", addFile: "Datei (Bild, ZIP, Pack) …", addFolder: "Ordner …", remove: "Entfernen", openFolder: "Ordner öffnen", targetPage: "Öffnet Seite",
     browse: "Durchsuchen …", record: "Aufnehmen", recording: "Tasten drücken …", recordHint: "Manche Kombinationen behält Windows für sich: diese eintippen.", notSet: "(nicht gesetzt)",
     listError_obs: "OBS ist nicht erreichbar: Wert eintippen oder OBS starten.", listError_discord: "Discord ist nicht verbunden: ID eintippen oder Discord starten.", listError_audio: "Die Audiogeräte lassen sich nicht lesen.",
-    group_pages: "Seiten", group_system: "System", group_sound: "Sound", group_audio: "Audio", group_obs: "OBS", group_discord: "Discord", group_monitor: "Anzeigen", group_voice: "Voicechanger",
+    group_pages: "Seiten", group_system: "System", group_sound: "Sound", group_audio: "Audio", group_obs: "OBS", group_discord: "Discord", group_monitor: "Anzeigen", group_voice: "Voicechanger", group_claude: "Claude Code",
     keyUsed: "Nur auf eine leere Taste – diese zuerst löschen (Entf).", testKey: "Test: Taste drücken", library: "Bibliothek", kind_ulanzi: "Ulanzi", kind_folder: "Ordner", morePacks: "Weitere Icon-Packs", repoLabel: "GitHub-Adresse", repoGo: "Von GitHub laden", repoLoading: "Wird geladen: {0} MB", imported: "Hinzugefügt – in der Bibliothek ausgewählt.", stores: "Packs finden (öffnet den Browser):", licenceHint: "Beachte die Lizenz des jeweiligen Pakets.", hidePack: "Ausblenden", showPack: "Einblenden", hiddenPack: "Ausgeblendet: {0}", unlinkFolder: "Ordner entfernen", reallyUnlink: "Verknüpfung entfernen? Die Dateien bleiben.", dragHint: "Anklicken oder auf einen Zustand oben ziehen.", download: "Download", source: "Quelle", allSources: "Alle", loaded: "geladen", onlineMark: "online", symbolColour: "Symbolfarbe", background: "Hintergrund", unreachable: "Nicht erreichbar: {0}", noPreviews: "Vorschau nicht ladbar. Quelle neu wählen zum Wiederholen.", typeToSearch: "Mindestens 2 Zeichen tippen, um alle Quellen zu durchsuchen.", nothingFound: "Keine Icons gefunden.", downloadGo: "Herunterladen", preparing: "Liste wird geholt …", deleteSet: "Paket löschen", reallyDelete: "Wirklich löschen?", downloadFailed: "Download fehlgeschlagen: {0}", downloadHint: "Heruntergeladene Pakete funktionieren ohne Internet. Der Download läuft, solange dieses Fenster offen ist. Marken-Logos (Simple Icons) bleiben Marken ihrer Inhaber.", search: "Suchen", close: "Schließen",
     tabKeys: "Tasten", pages: "Seiten", addPage: "+ Seite", newPage: "Neue Seite", backKey: "Zurück", pageName: "Seitenname",
     deletePage: "Seite löschen …", deletePageAsk: "Diese Seite und die Ordnertasten, die sie öffnen, löschen?", delete: "Löschen",
     undo: "Rückgängig", redo: "Wiederholen", saving: "Speichert …", saved: "Gespeichert ✓", emptyKey: "Leere Taste",
     changedElsewhere: "profile.json wurde anderswo geändert – der neue Inhalt wird angezeigt.",
-    gridHint: "Ziehen verschiebt (Strg: kopiert) · Doppelklick öffnet Ordner · Entf löscht · Strg+C, V, Z, S",
+    gridHint: "Ziehen verschiebt (Strg: kopiert) · Doppelklick öffnet Ordner · Entf löscht · Strg+C, V, Z, S", ctrl: "Strg",
     title: "Einrichtung", intro: "Alles, was deckd braucht, von oben nach unten. OBS, Discord und Twitch erscheinen nur, wenn dein Ulanzi-Profil solche Tasten hat.",
     progress: "Bereit", progressOf: "{0} von {1}", again: "Erneut anmelden", recommended: "empfohlen", optional: "optional", copy: "Kopieren", copied: "Kopiert",
     ulanzi: "Ulanzi Studio", ulanziHelp: "Ulanzi Studio installieren, Tasten dort einrichten, dann beenden (auch im Infobereich).",
     profileOk: "Profil „{0}“ gefunden ({1} Seiten).", profileNone: "Noch kein Ulanzi-Studio-Profil gefunden.",
     ulanziRunning: "Ulanzi Studio läuft – deckd wartet, bis es beendet ist.", quitUlanzi: "Ulanzi Studio beenden",
-    ownOk: "deckd nutzt sein eigenes Profil „{0}“ ({1} Seiten).", ownBroken: "profile.json enthält einen Fehler – siehe Log (Symbol im Infobereich → Open log).", profileGone: "Die Profildatei fehlt. Das Deck behält „{0}“, bis deckd neu startet.",
-    importGo: "Profil übernehmen", importAgain: "Erneut übernehmen …",
+    ownOk: "deckd nutzt sein eigenes Profil „{0}“ ({1} Seiten).", ownBroken: "profile.json enthält einen Fehler – siehe Log (Tasten → Einstellungen → Log öffnen).", profileGone: "Die Profildatei fehlt. Das Deck behält „{0}“, bis deckd neu startet.",
+    importGo: "Profil übernehmen", importAgain: "Erneut übernehmen",
     importHint: "Kopiert das aktive Ulanzi-Profil samt Icons zu deckd. Danach braucht deckd für deine Tasten kein Ulanzi Studio mehr.",
-    importAgainHint: "Spätere Änderungen in Ulanzi Studio kommen erst an, wenn du das Profil erneut übernimmst.",
-    importConfirm: "Das deckd-Profil ersetzen? Das aktuelle wird vorher gesichert.", importYes: "Ersetzen", importNo: "Abbrechen",
+    importAgainHint: "Spätere Änderungen in Ulanzi Studio kommen erst an, wenn du das Profil erneut übernimmst. Es wird ein neues Profil; das jetzige bleibt.",
+    importNo: "Abbrechen",
     importRun: "Wird übernommen …", importOk: "Übernommen: {0} Seiten, {1} Tasten, {2} Icons.", importMissing: "Ohne einige Icons: {0}",
     deck: "Deck", deckOk: "D200 verbunden.", deckOff: "Kein D200 gefunden – bitte einstecken.", deckWait: "Wartet, bis Ulanzi Studio beendet ist.",
     autostart: "Mit Windows starten", autostartBox: "deckd mit Windows starten", autostartHint: "Ersetzt den Autostart von Ulanzi Studio; Ausschalten stellt ihn wieder her.",
@@ -49,6 +63,7 @@ const T: Record<string, string> = {
     help: "Probleme?", detailed: "Ausführliches Log (bis zum Neustart)", detailedHint: "Schreibt mehr ins Log, während du ein Problem nachstellst. Dauerhaft: [log] level = \"debug\" in deckd.toml.",
     done: "Fertig", doneHint: "Speichert alles und startet deckd neu.", doneOk: "Gespeichert. deckd startet neu.",
     expired: "Diese Seite ist abgelaufen – über „Einrichten …“ am deckd-Symbol im Infobereich neu öffnen.",
+    claude: "Claude Code", claudeWhat: "Tasten für Claude Code: Status jeder Sitzung, Erlauben und Ablehnen von Rückfragen, Verbrauch des 5-Stunden- und des Wochenlimits.", claudeConnect: "Verbinden", claudeDisconnect: "Trennen", claudeOn: "Verbunden. Neue Sitzungen melden sich bei deckd.", claudeNone: "Claude Code wurde nicht gefunden.", claudeChanges: "Verbinden trägt deckd in die settings.json von Claude Code ein. Vorhandene Hooks und die Statuszeile bleiben, vorher wird eine Sicherung angelegt (settings.json.deckd-backup).",
     voice: "Voicechanger", voiceCableWhat: "Der Voicechanger braucht VB-CABLE, ein virtuelles Audiokabel: deckd gibt dein Mikrofon mit Effekt hinein, andere Programme hören das Ergebnis.",
     voiceCablePaid: "Berufliche Nutzung braucht eine Lizenz von VB-Audio.", voiceCableOk: "VB-CABLE ist installiert.",
     voiceStep1: "Auf der Seite oben VB-CABLE für Windows herunterladen und die ZIP-Datei vollständig entpacken.",
@@ -77,12 +92,20 @@ const T: Record<string, string> = {
     pluginNoNode: "Plugins brauchen Node.js, auf diesem PC wurde keines gefunden.", pluginGetNode: "Node.js herunterladen (ca. 38 MB)",
     pluginSources: "Plugins aus dem Ulanzi-Marktplatz und dem inoffiziellen Community Store. deckd prüft sie nicht, und nicht jedes funktioniert.",
     pluginSourceDown: "{0} antwortet nicht.", source_ulanzi: "Ulanzi", source_community: "Community Store",
+    settings: "Einstellungen", language: "Sprache", profiles: "Profile", profileNew: "Neues Profil (Kopie des jetzigen)", profileName: "Name", profileCreate: "Anlegen", profileRename: "Umbenennen", profileDeleteAsk: "„{0}“ löschen?", profileDirty: "Erst die Änderungen speichern oder verwerfen.", profilesNone: "Noch kein deckd-Profil: zuerst das Ulanzi-Profil übernehmen.", logOpen: "Log öffnen",
 };
 
 /** The text for `key`, with {0}, {1} ... replaced. */
 export function t(key: string, ...args: unknown[]): string {
-  return (T[key] || key).replace(/\{(\d)\}/g, (_, i) => String(args[+i]));
+  return ((lang === "en" ? EN : T)[key] || key).replace(/\{(\d)\}/g, (_, i) => String(args[+i]));
 }
+
+/** A German name from deckd's action list in the window's language. */
+export const word = (text: string) => (lang === "en" && WORDS[text]) || text;
+
+export const localCatalog = (actions: Action[]): Action[] =>
+  lang === "de" ? actions : actions.map((a) => ({ ...a, name: word(a.name),
+    fields: a.fields.map((f) => ({ ...f, label: word(f.label), options: f.options?.map((o) => ({ ...o, label: word(o.label) })) })) }));
 
 /** The heading of an action group; a plugin's group is called what the plugin is called. */
 export const groupName = (group: string) => (group.startsWith("plugin:") ? group.slice(7) : t("group_" + group));

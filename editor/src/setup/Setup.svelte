@@ -23,7 +23,7 @@
   let opened = $state({ discord: false, twitch: false });
   let busy = $state({ discord: false, twitch: false, quit: false, report: false, import: false, done: false });
   let discordLogin = $state<Line>(none), twitchLogin = $state<Line>(none);
-  let importSt = $state<Line>(none), asking = $state(false);
+  let importSt = $state<Line>(none);
   let reportText = $state(""), doneSt = $state<Line>(none), finished = $state(false);
   let copied = $state(false);
 
@@ -125,15 +125,13 @@
     busy.quit = false;
     refresh();
   }
-  async function takeOver(replace: boolean) {
-    asking = false;
+  async function takeOver() {
     busy.import = true;
     importSt = line("wait", t("importRun"));
     try {
-      const r = await api("POST", "/api/profile/import", { replace });
+      const r = await api("POST", "/api/profile/import", {});
       const d = r.data;
-      if (r.status === 409) { importSt = none; asking = true; }
-      else if (r.status !== 200) importSt = line("bad", t("problem", d.error || r.status));
+      if (r.status !== 200) importSt = line("bad", t("problem", d.error || r.status));
       else importSt = line("ok", t("importOk", d.pages, d.keys, d.icons) + (d.missing.length ? " " + t("importMissing", d.missing.join(", ")) : ""));
     } catch (err: any) {
       importSt = line("bad", t("problem", err.message || err));
@@ -223,13 +221,7 @@
     {#if st?.profile_source}
       <div id="import">
         <p class="hint">{t(own ? "importAgainHint" : "importHint")}</p>
-        <div class="row"><button class="secondary" id="import-go" disabled={busy.import} onclick={() => (own ? (asking = true) : takeOver(false))}>{t(own ? "importAgain" : "importGo")}</button></div>
-        {#if asking}
-          <div id="import-confirm">
-            <p class="hint">{t("importConfirm")}</p>
-            <div class="row"><button id="import-yes" onclick={() => takeOver(true)}>{t("importYes")}</button><button class="secondary" id="import-no" onclick={() => (asking = false)}>{t("importNo")}</button></div>
-          </div>
-        {/if}
+        <div class="row"><button class="secondary" id="import-go" disabled={busy.import} onclick={takeOver}>{t(own ? "importAgain" : "importGo")}</button></div>
         <Status id="import-st" {...importSt} />
       </div>
     {/if}

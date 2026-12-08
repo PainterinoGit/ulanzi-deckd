@@ -7,11 +7,11 @@ pub struct SoundBoard {
     sink: Option<rodio::MixerDeviceSink>,
     /// Device the output was opened on; the Kopfhörer/Boxen keys change the Windows default.
     sink_id: Option<String>,
-    playing: HashMap<String, rodio::Player>,
+    playing: HashMap<String, Vec<rodio::Player>>,
     /// While sounds also go into the voice chat: the cable's playback device and its copies.
     chat_id: Option<String>,
     chat_sink: Option<rodio::MixerDeviceSink>,
-    chat_playing: HashMap<String, rodio::Player>,
+    chat_playing: HashMap<String, Vec<rodio::Player>>,
     chat_failed: bool,
 }
 
@@ -39,7 +39,7 @@ impl SoundBoard {
     /// The cable's playback device while sounds shall also reach the voice chat, else None.
     pub fn set_chat(&mut self, device: Option<String>) {
         if self.chat_id != device {
-            self.chat_playing.drain().for_each(|(_, p)| p.stop());
+            self.chat_playing.drain().flat_map(|(_, v)| v).for_each(|p| p.stop());
             self.chat_sink = None;
             self.chat_failed = false;
             self.chat_id = device;
@@ -57,7 +57,7 @@ impl SoundBoard {
         })();
         match played {
             Ok(p) => {
-                self.chat_playing.insert(path.to_string(), p);
+                self.chat_playing.entry(path.to_string()).or_default().push(p);
                 self.chat_failed = false;
             }
             Err(e) => {
@@ -69,19 +69,22 @@ impl SoundBoard {
         }
     }
 
-    pub fn toggle(&mut self, path: &str) -> anyhow::Result<()> {
-        self.playing.retain(|_, p| !p.empty()); // forget finished sounds
-        self.chat_playing.retain(|_, p| !p.empty());
-        let in_chat = self.chat_playing.remove(path);
-        if let Some(p) = &in_chat {
-            p.stop();
+    /// Plays the file. A file that still plays is stopped instead, or with `again` played once more on top.
+    pub fn toggle(&mut self, path: &str, again: bool) -> anyhow::Result<()> {
+        // forget finished sounds
+        for map in [&mut self.playing, &mut self.chat_playing] {
+            map.retain(|_, v| {
+                v.retain(|p| !p.empty());
+                !v.is_empty()
+            });
         }
-        if let Some(p) = self.playing.remove(path) {
-            p.stop();
-            return Ok(());
-        }
-        if in_chat.is_some() {
-            return Ok(());
+        if !again {
+            let own = self.playing.remove(path).into_iter().chain(self.chat_playing.remove(path));
+            let running: Vec<_> = own.flatten().collect();
+            if !running.is_empty() {
+                running.iter().for_each(|p| p.stop());
+                return Ok(());
+            }
         }
         let file = open_file(path)?;
         let default_id = super::audio::default_render_id().unwrap_or_default();
@@ -94,13 +97,13 @@ impl SoundBoard {
             self.sink_id = Some(default_id);
         }
         let player = rodio::play(self.sink.as_ref().expect("opened").mixer(), file).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
-        self.playing.insert(path.to_string(), player);
+        self.playing.entry(path.to_string()).or_default().push(player);
         self.play_in_chat(path);
         Ok(())
     }
 
     pub fn stop_all(&mut self) {
-        for (_, p) in self.playing.drain().chain(self.chat_playing.drain()) {
+        for p in self.playing.drain().chain(self.chat_playing.drain()).flat_map(|(_, v)| v) {
             p.stop();
         }
     }
@@ -129,15 +132,26 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "plays a sound: needs an audio device"]
+    fn again_overlaps_and_plain_press_stops() {
+        let (mut s, path) = (SoundBoard::default(), "C:/Windows/Media/Alarm01.wav");
+        s.toggle(path, true).unwrap();
+        s.toggle(path, true).unwrap();
+        assert_eq!(s.playing[path].len(), 2);
+        s.toggle(path, false).unwrap();
+        assert!(s.playing.is_empty());
+    }
+
+    #[test]
     fn missing_file_is_an_error() {
         let mut s = SoundBoard::default();
-        assert!(s.toggle("C:/does/not/exist.mp3").is_err());
+        assert!(s.toggle("C:/does/not/exist.mp3", false).is_err());
         s.stop_all();
     }
 
     #[test]
     fn non_audio_file_is_an_error() {
         let mut s = SoundBoard::default();
-        assert!(s.toggle("Cargo.toml").is_err());
+        assert!(s.toggle("Cargo.toml", false).is_err());
     }
 }

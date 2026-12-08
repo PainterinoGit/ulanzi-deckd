@@ -1,4 +1,5 @@
 //! JSON API behind the setup page: status, autostart, quitting Ulanzi Studio, saving the settings.
+use anyhow::Context;
 use crate::status::Shared;
 use super::login::{Login, LoginState, Outputs};
 use serde::Serialize;
@@ -69,7 +70,13 @@ impl Default for Logins {
     }
 }
 
+/// The window's language: its own file, as "Done" writes deckd.toml anew.
+const LANGUAGE_FILE: &str = "language.txt";
+const LANGUAGES: [&str; 2] = ["de", "en"];
+
 pub struct Api {
+    /// Shows deckd.log.
+    pub open_log: Box<dyn FnMut() -> anyhow::Result<()> + Send>,
     pub status: Shared,
     pub paths: Paths,
     /// Reads the profile again on every status request (the user may set it up while the page is open).
@@ -79,8 +86,8 @@ pub struct Api {
     pub on_copied: Box<dyn FnMut(PathBuf) + Send>,
     /// Builds the bug report zip and shows it; returns its path.
     pub make_report: Box<dyn FnMut() -> anyhow::Result<PathBuf> + Send>,
-    /// Takes the Ulanzi profile over; the flag allows replacing an own profile.
-    pub import: Box<dyn FnMut(bool) -> anyhow::Result<crate::profile::own::ImportReport> + Send>,
+    /// Takes the Ulanzi profile over as a new one.
+    pub import: Box<dyn FnMut() -> anyhow::Result<crate::profile::own::ImportReport> + Send>,
     pub editor: super::editor::Editor,
     pub online: super::online::Online,
     pub lists: super::lists::Lists,
@@ -94,6 +101,8 @@ pub struct Api {
     pub logins: Logins,
     pub update: crate::update::Updater,
     pub voice: super::voice::VoicePanel,
+    /// Claude Code's settings.json.
+    pub claude: PathBuf,
 }
 
 impl Api {
@@ -104,6 +113,11 @@ impl Api {
         }
         (self.on_copied)(self.paths.current_exe.clone());
         (299, json!({"ok": true}).to_string())
+    }
+
+    fn claude_json(&self) -> serde_json::Value {
+        let found = self.claude.parent().is_some_and(|d| d.is_dir());
+        json!({"found": found, "connected": crate::claude::settings::connected(&self.claude)})
     }
 
     /// `enable {id, on}`, `remove {id}`, `copy {id}` (from Ulanzi Studio), `install {source, id}`, `file`, `node`.
@@ -135,6 +149,20 @@ impl Api {
             .ok().filter(|v| v.is_object());
         let r = match (method, path) {
             ("GET", "/api/status") => Ok(self.status_json()),
+            ("GET", "/api/claude") => Ok(self.claude_json()),
+            ("POST", "/api/claude") => match parsed().and_then(|v| v["on"].as_bool()) {
+                Some(on) => {
+                    // Claude Code gets the installed copy: a downloaded exe may be moved or deleted, and the
+                    // user's status line would break with it.
+                    let done = if on {
+                        self.copy_to_installed().and_then(|_| crate::claude::settings::connect(&self.claude, &self.paths.installed_exe))
+                    } else {
+                        crate::claude::settings::disconnect(&self.claude)
+                    };
+                    done.map(|()| self.claude_json())
+                }
+                None => return bad_json(),
+            },
             ("GET", "/api/voice") => Ok(self.voice.view(&self.config_path())),
             ("POST", "/api/voice") => match parsed() {
                 Some(v) => match self.voice.change(&self.config_path(), &v) {
@@ -238,16 +266,32 @@ impl Api {
                 return self.editor.get(ulanzi);
             }
             ("PUT", "/api/editor/profile") => return self.editor.put(body),
-            ("POST", "/api/profile/import") => match parsed() {
-                Some(v) => {
-                    let replace = v["replace"].as_bool().unwrap_or(false);
-                    if !replace && crate::profile::own_file(&self.paths.deckd_dir).is_file() {
-                        return (409, json!({"exists": true}).to_string());
-                    }
-                    (self.import)(replace).map(|r| json!({"pages": r.pages, "keys": r.keys, "icons": r.icons,
-                        "missing": r.missing, "backup": r.backup.is_some()}))
+            ("POST", "/api/profile/import") => (self.import)().map(|r| json!({"pages": r.pages, "keys": r.keys, "icons": r.icons,
+                "missing": r.missing, "backup": r.backup.is_some()})),
+            ("GET", "/api/profiles") => Ok(json!({"profiles": crate::profile::library::list(&self.paths.deckd_dir)})),
+            // `switch {id}`, `add {name}`, `rename {id, name}`, `delete {id}`.
+            ("POST", p) if p.starts_with("/api/profiles/") => {
+                use crate::profile::library;
+                let Some(v) = parsed() else { return bad_json() };
+                let (dir, text) = (&self.paths.deckd_dir, |k: &str| v[k].as_str().unwrap_or_default());
+                let done = match &p["/api/profiles/".len()..] {
+                    "switch" => library::switch(dir, text("id")),
+                    "add" => library::add(dir, text("name")),
+                    "rename" => library::rename(dir, text("id"), text("name")),
+                    "delete" => library::delete(dir, text("id")),
+                    _ => return (404, json!({"error": "no such page"}).to_string()),
+                };
+                match done {
+                    Ok(()) => Ok(json!({"profiles": library::list(dir)})),
+                    Err(e) => return (400, json!({"error": format!("{e:#}")}).to_string()),
                 }
-                None => return bad_json(),
+            }
+            ("POST", "/api/log/open") => (self.open_log)().map(|()| json!({"ok": true})),
+            ("POST", "/api/language") => match parsed().as_ref().and_then(|v| v["language"].as_str()).filter(|l| LANGUAGES.contains(l)) {
+                Some(l) => std::fs::create_dir_all(&self.paths.deckd_dir)
+                    .and_then(|()| std::fs::write(self.paths.deckd_dir.join(LANGUAGE_FILE), l))
+                    .map(|()| json!({"language": l})).map_err(Into::into),
+                None => return (400, json!({"error": "unknown language"}).to_string()),
             },
             ("POST", "/api/ulanzi/quit") => Ok(json!({"quit": (self.quit_ulanzi)()})),
             ("POST", "/api/discord/login") => match parsed() {
@@ -358,6 +402,8 @@ impl Api {
             "profile": (self.profile)(),
             "autostart": crate::install::is_installed(&self.paths.run_key),
             "detailed_log": crate::log::detailed(),
+            "language": std::fs::read_to_string(self.paths.deckd_dir.join(LANGUAGE_FILE)).ok()
+                .map(|l| l.trim().to_string()).filter(|l| LANGUAGES.contains(&l.as_str())).unwrap_or_else(|| "de".into()),
             "config": {
                 "clock_folder": c.clock.folder,
                 "discord_output_devices": c.discord.output_devices,
@@ -366,24 +412,41 @@ impl Api {
         })
     }
 
+    /// Puts the running exe in the installed place; false if it already runs from there.
+    fn copy_to_installed(&self) -> anyhow::Result<bool> {
+        let p = &self.paths;
+        let norm = |x: &std::path::Path| x.display().to_string().trim_start_matches(r"\\?\").to_lowercase();
+        if norm(&p.current_exe) == norm(&p.installed_exe) {
+            return Ok(false);
+        }
+        let dir = p.installed_exe.parent().context("no folder for the installed exe")?;
+        std::fs::create_dir_all(dir)?;
+        // Claude Code may be running the old copy: it cannot be overwritten, only renamed. Earlier ones go
+        // as soon as nothing runs them.
+        for old in std::fs::read_dir(dir)?.flatten() {
+            if old.file_name().to_string_lossy().contains(".replaced-") {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let aside = p.installed_exe.with_extension(format!("replaced-{stamp}.exe"));
+        let renamed = p.installed_exe.exists() && std::fs::rename(&p.installed_exe, &aside).is_ok();
+        std::fs::copy(&p.current_exe, &p.installed_exe).inspect_err(|_| {
+            if renamed {
+                let _ = std::fs::rename(&aside, &p.installed_exe);
+            }
+        })?;
+        Ok(true)
+    }
+
     fn autostart(&mut self, on: bool) -> anyhow::Result<serde_json::Value> {
         let backup = self.paths.deckd_dir.join("ulanzi-run.txt");
         if !on {
             crate::install::uninstall(&self.paths.run_key, &backup)?;
             return Ok(json!({"autostart": false}));
         }
+        let moved = self.copy_to_installed()?;
         let p = &self.paths;
-        let same = |a: &std::path::Path, b: &std::path::Path| {
-            let norm = |x: &std::path::Path| x.display().to_string().trim_start_matches(r"\\?\").to_lowercase();
-            norm(a) == norm(b)
-        };
-        let moved = !same(&p.current_exe, &p.installed_exe);
-        if moved {
-            if let Some(dir) = p.installed_exe.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            std::fs::copy(&p.current_exe, &p.installed_exe)?;
-        }
         crate::install::install(&p.run_key, &p.installed_exe, &backup)?;
         // Running from Downloads etc.: deckd restarts from the installed copy after "Done".
         if moved {
@@ -545,7 +608,8 @@ mod tests {
                 quit_ulanzi: Box::new(|| true),
                 on_copied: Box::new(|_| {}),
                 make_report: Box::new(|| anyhow::bail!("no report in tests")),
-                import: Box::new(|_| anyhow::bail!("no import in tests")),
+                import: Box::new(|| anyhow::bail!("no import in tests")),
+                open_log: Box::new(|| Ok(())),
                 editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile"), self.dir.join("packs")),
                 lists: crate::setup::lists::Lists { obs: Box::new(|| None), audio: Box::new(|| Ok(vec![])), discord: Default::default() },
                 pick: Box::new(|_| anyhow::bail!("no dialog in tests")),
@@ -558,6 +622,7 @@ mod tests {
                     crate::plugins::market::Market::with("http://127.0.0.1:9/u".into(), "http://127.0.0.1:9/c".into(), |_| false)),
                 logins: Logins::default(),
                 voice: self.panel(Default::default()),
+                claude: self.dir.join("claude").join("settings.json"),
             }
         }
         fn panel(&self, asked: Asked) -> crate::setup::voice::VoicePanel {
@@ -580,6 +645,46 @@ mod tests {
 
     fn json(r: (u16, String)) -> (u16, Value) {
         (r.0, serde_json::from_str(&r.1).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn claude_connect_uses_the_installed_copy() {
+        let e = Env::new("claude-copy");
+        let mut api = e.api();
+        std::fs::write(&api.paths.current_exe, b"newer").unwrap();
+        assert_eq!(api.handle("POST", "/api/claude", br#"{"on":true}"#).0, 200);
+        assert_eq!(std::fs::read(&api.paths.installed_exe).unwrap(), b"newer");
+        let settings = std::fs::read_to_string(&api.claude).unwrap();
+        assert!(settings.contains("installed/deckd.exe") && !settings.contains("current.exe"), "{settings}");
+    }
+
+    #[test]
+    fn a_running_installed_exe_is_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let e = Env::new("claude-locked");
+        let mut api = e.api();
+        std::fs::create_dir_all(api.paths.installed_exe.parent().unwrap()).unwrap();
+        std::fs::write(&api.paths.installed_exe, b"old").unwrap();
+        std::fs::write(&api.paths.current_exe, b"newer").unwrap();
+        // As a running exe: it can be renamed, but not written (share read and delete only).
+        let _running = std::fs::OpenOptions::new().read(true).share_mode(1 | 4).open(&api.paths.installed_exe).unwrap();
+        let (code, v) = json(api.handle("POST", "/api/autostart", br#"{"on":true}"#));
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(std::fs::read(&api.paths.installed_exe).unwrap(), b"newer");
+    }
+
+    #[test]
+    fn claude_api_connects() {
+        let e = Env::new("claude");
+        let mut api = e.api();
+        std::fs::write(&api.paths.current_exe, b"x").unwrap();
+        let (code, v) = json(api.handle("GET", "/api/claude", b""));
+        assert_eq!((code, v["found"].as_bool(), v["connected"].as_bool()), (200, Some(false), Some(false)));
+        let (code, v) = json(api.handle("POST", "/api/claude", br#"{"on":true}"#));
+        assert_eq!((code, v["found"].as_bool(), v["connected"].as_bool()), (200, Some(true), Some(true)));
+        let (_, v) = json(api.handle("POST", "/api/claude", br#"{"on":false}"#));
+        assert_eq!(v["connected"], false);
+        assert_eq!(api.handle("POST", "/api/claude", b"{}").0, 400);
     }
 
     #[test]
@@ -899,27 +1004,36 @@ mod tests {
     }
 
     #[test]
+    fn profile_language_and_log_routes() {
+        let e = Env::new("prof");
+        let mut api = e.api();
+        let own = crate::profile::own_file(&e.dir.join("cfg"));
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(own, r#"{"name":"Main"}"#).unwrap();
+        let (code, v) = json(api.handle("POST", "/api/profiles/add", br#"{"name":"Two"}"#));
+        assert_eq!((code, &v["profiles"][0]["name"], &v["profiles"][1]["name"]), (200, &json!("Two"), &json!("Main")));
+        assert_eq!(json(api.handle("GET", "/api/profiles", b"")).1, v);
+        assert_eq!(api.handle("POST", "/api/profiles/delete", br#"{"id":""}"#).0, 400, "the one in use stays");
+        assert_eq!(api.handle("POST", "/api/profiles/nothing", b"").0, 404);
+        assert_eq!(json(api.handle("GET", "/api/status", b"")).1["language"], "de");
+        assert_eq!(api.handle("POST", "/api/language", br#"{"language":"xx"}"#).0, 400);
+        assert_eq!(api.handle("POST", "/api/language", br#"{"language":"en"}"#).0, 200);
+        assert_eq!(json(api.handle("GET", "/api/status", b"")).1["language"], "en");
+        assert_eq!(api.handle("POST", "/api/log/open", b"").0, 200);
+    }
+
+    #[test]
     fn import_route() {
         let e = Env::new("imp");
         let mut api = e.api();
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let seen = calls.clone();
-        api.import = Box::new(move |replace| {
-            seen.lock().unwrap().push(replace);
+        api.import = Box::new(|| {
             Ok(crate::profile::own::ImportReport { pages: 7, keys: 40, icons: 2, missing: vec!["Main/0_0".into()], backup: None, missing_ids: vec![] })
         });
-        let (code, v) = json(api.handle("POST", "/api/profile/import", br#"{"replace":false}"#));
+        let (code, v) = json(api.handle("POST", "/api/profile/import", b""));
         assert_eq!(code, 200);
         assert_eq!(v, json!({"pages": 7, "keys": 40, "icons": 2, "missing": ["Main/0_0"], "backup": false}));
-        let own = crate::profile::own_file(&e.dir.join("cfg"));
-        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
-        std::fs::write(own, "{}").unwrap();
-        let (code, v) = json(api.handle("POST", "/api/profile/import", br#"{"replace":false}"#));
-        assert_eq!((code, &v["exists"]), (409, &json!(true)));
-        assert_eq!(api.handle("POST", "/api/profile/import", br#"{"replace":true}"#).0, 200);
-        assert_eq!(*calls.lock().unwrap(), [false, true], "the refused request must not import");
-        api.import = Box::new(|_| anyhow::bail!("no Ulanzi profile"));
-        let (code, v) = json(api.handle("POST", "/api/profile/import", br#"{"replace":true}"#));
+        api.import = Box::new(|| anyhow::bail!("no Ulanzi profile"));
+        let (code, v) = json(api.handle("POST", "/api/profile/import", b""));
         assert_eq!(code, 500);
         assert!(v["error"].as_str().unwrap().contains("no Ulanzi"));
     }
@@ -1084,6 +1198,10 @@ mod tests {
         assert_eq!(code, 200, "{v}");
         assert!(v["restart_from"].is_null());
         assert_eq!(std::fs::read(&installed).unwrap(), b"running");
+        // The long path form is the same file too.
+        api.paths.current_exe = PathBuf::from(format!(r"\\?\{}", installed.display()));
+        let (code, v) = json(api.handle("POST", "/api/autostart", br#"{"on":true}"#));
+        assert_eq!((code, v["restart_from"].is_null()), (200, true), "{v}");
     }
 
     #[test]

@@ -12,26 +12,18 @@ pub enum TrayCmd {
     EditKeys,
     OpenSetup,
     OpenUlanzi,
-    TakeOverProfile,
-    OpenLog,
-    ToggleDetailedLog,
-    BugReport,
     ToggleAutostart,
     Quit,
 }
 
 /// Menu rows: (command, text, checked). No command = disabled status line; text "-" = separator.
-pub fn menu_items(s: &Status, autostart_on: bool, detailed: bool) -> Vec<(Option<TrayCmd>, String, bool)> {
+pub fn menu_items(s: &Status, autostart_on: bool) -> Vec<(Option<TrayCmd>, String, bool)> {
     vec![
         (None, s.summary(), false),
         (None, "-".into(), false),
-        (Some(TrayCmd::EditKeys), "Edit keys …".into(), false),
+        (Some(TrayCmd::EditKeys), "Open Editor".into(), false),
         (Some(TrayCmd::OpenSetup), "Set up …".into(), false),
-        (Some(TrayCmd::OpenUlanzi), "Open Ulanzi Studio (edit keys)".into(), false),
-        (Some(TrayCmd::TakeOverProfile), "Take over Ulanzi profile …".into(), false),
-        (Some(TrayCmd::OpenLog), "Open log".into(), false),
-        (Some(TrayCmd::ToggleDetailedLog), "Detailed logging (until restart)".into(), detailed),
-        (Some(TrayCmd::BugReport), "Create bug report …".into(), false),
+        (Some(TrayCmd::OpenUlanzi), "Open Ulanzi Studio".into(), false),
         (Some(TrayCmd::ToggleAutostart), "Start with Windows".into(), autostart_on),
         (None, "-".into(), false),
         (Some(TrayCmd::Quit), "Quit".into(), false),
@@ -78,32 +70,11 @@ fn copy_into(dst: &mut [u16], s: &str) {
     dst[w.len()] = 0;
 }
 
-/// 32 px deck glyph: dark rounded square with a 3×2 key grid, keys lit (on) or grey (off).
-fn make_icon(on: bool) -> HICON {
-    use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
-    const N: usize = 32;
-    let key = if on { 0xFF22C55Eu32 } else { 0xFF6B7280 };
-    let mut px = vec![0u32; N * N];
-    for y in 0..N {
-        for x in 0..N {
-            let inside = x >= 2 && x < N - 2 && y >= 6 && y < N - 6 && !((x < 4 || x >= N - 4) && (y < 8 || y >= N - 8));
-            if !inside {
-                continue;
-            }
-            let (kx, ky) = ((x as i32 - 5) % 8, (y as i32 - 9) % 8);
-            let is_key = x >= 5 && x < 29 && y >= 9 && y < 25 && kx < 6 && ky < 6;
-            px[y * N + x] = if is_key { key } else { 0xFF111118 };
-        }
-    }
-    let mask = vec![0u8; N * N / 8];
+/// The tray's picture from the exe: 1 = deckd's logo, 2 = the same without the green (see build.rs).
+fn load_icon(id: u16) -> HICON {
     unsafe {
-        let color = CreateBitmap(N as i32, N as i32, 1, 32, px.as_ptr() as _);
-        let mask_bmp = CreateBitmap(N as i32, N as i32, 1, 1, mask.as_ptr() as _);
-        let info = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: mask_bmp, hbmColor: color };
-        let icon = CreateIconIndirect(&info);
-        DeleteObject(color);
-        DeleteObject(mask_bmp);
-        icon
+        let hinst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+        LoadImageW(hinst, id as usize as _, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0) as HICON
     }
 }
 
@@ -134,7 +105,7 @@ fn show_menu(hwnd: HWND) {
         let c = c.borrow();
         let c = c.as_ref().expect("tray context");
         let s = c.status.lock().expect("status lock").clone();
-        (menu_items(&s, (c.autostart)(), crate::log::detailed()), c.tx.clone())
+        (menu_items(&s, (c.autostart)()), c.tx.clone())
     });
     unsafe {
         let menu = CreatePopupMenu();
@@ -217,7 +188,7 @@ pub fn start(status: Shared, autostart: fn() -> bool) -> Receiver<TrayCmd> {
             tracing::warn!("tray: window failed: {}", std::io::Error::last_os_error());
             return;
         }
-        CTX.with(|c| *c.borrow_mut() = Some(Ctx { status, autostart, tx, icon_on: make_icon(true), icon_off: make_icon(false) }));
+        CTX.with(|c| *c.borrow_mut() = Some(Ctx { status, autostart, tx, icon_on: load_icon(1), icon_off: load_icon(2) }));
         // Icon left behind by a crashed predecessor (same window class and id): remove it first.
         Shell_NotifyIconW(NIM_DELETE, &nid(hwnd));
         refresh(hwnd, true);
@@ -267,26 +238,6 @@ pub fn hwnd() -> HWND {
     HWND_TRAY.load(Ordering::SeqCst)
 }
 
-/// Held while something runs that must not run twice; released on drop.
-pub struct Claim(&'static std::sync::atomic::AtomicBool);
-
-impl Drop for Claim {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
-}
-
-pub fn claim(busy: &'static std::sync::atomic::AtomicBool) -> Option<Claim> {
-    (!busy.swap(true, Ordering::SeqCst)).then(|| Claim(busy))
-}
-
-/// Yes/No question; blocks the calling thread, so not for the deck loop.
-pub fn ask(title: &str, text: &str) -> bool {
-    let (title, text) = (wide(title), wide(text));
-    let flags = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST;
-    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), flags) == IDYES }
-}
-
 /// Removes the icon (before exit or restart); Windows does not do it for us.
 pub fn remove() {
     let hwnd = HWND_TRAY.load(Ordering::SeqCst);
@@ -312,54 +263,22 @@ mod tests {
     #[test]
     fn menu_has_status_line_first() {
         let s = Status::default();
-        let m = menu_items(&s, false, false);
+        let m = menu_items(&s, false);
         assert_eq!(m[0], (None, s.summary(), false));
         assert!(m.iter().any(|(c, _, _)| *c == Some(TrayCmd::Quit)));
         assert!(m.iter().any(|(c, t, _)| c.is_none() && t == "-"));
     }
 
     #[test]
-    fn detailed_log_item_has_checkmark() {
-        let m = menu_items(&Status::default(), false, true);
-        let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::OpenLog)).unwrap();
-        assert_eq!(m[i + 1], (Some(TrayCmd::ToggleDetailedLog), "Detailed logging (until restart)".to_string(), true));
-        assert!(!menu_items(&Status::default(), false, false)[i + 1].2);
-    }
-
-    #[test]
-    fn bug_report_item_follows_detailed_log() {
-        let m = menu_items(&Status::default(), false, false);
-        let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::ToggleDetailedLog)).unwrap();
-        assert_eq!(m[i + 1], (Some(TrayCmd::BugReport), "Create bug report …".to_string(), false));
-    }
-
-    #[test]
-    fn only_one_claim_at_a_time() {
-        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let first = claim(&BUSY).expect("free");
-        assert!(claim(&BUSY).is_none(), "second click while the question is open");
-        drop(first);
-        assert!(claim(&BUSY).is_some());
-    }
-
-    #[test]
-    fn edit_keys_item() {
-        let m = menu_items(&Status::default(), false, false);
-        let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::OpenSetup)).unwrap();
-        assert_eq!(m[i - 1], (Some(TrayCmd::EditKeys), "Edit keys …".to_string(), false));
-    }
-
-    #[test]
-    fn take_over_item() {
-        let m = menu_items(&Status::default(), false, false);
-        let i = m.iter().position(|(c, _, _)| *c == Some(TrayCmd::OpenUlanzi)).unwrap();
-        assert_eq!(m[i + 1], (Some(TrayCmd::TakeOverProfile), "Take over Ulanzi profile …".to_string(), false));
+    fn menu_is_short() {
+        let texts: Vec<String> = menu_items(&Status::default(), false).into_iter().skip(1).map(|(_, t, _)| t).collect();
+        assert_eq!(texts, ["-", "Open Editor", "Set up …", "Open Ulanzi Studio", "Start with Windows", "-", "Quit"]);
     }
 
     #[test]
     fn menu_checks_autostart() {
         let s = Status { deck: Part::Ok, ..Default::default() };
-        let row = |on| menu_items(&s, on, false).into_iter().find(|(c, _, _)| *c == Some(TrayCmd::ToggleAutostart)).unwrap().2;
+        let row = |on| menu_items(&s, on).into_iter().find(|(c, _, _)| *c == Some(TrayCmd::ToggleAutostart)).unwrap().2;
         assert!(row(true));
         assert!(!row(false));
     }

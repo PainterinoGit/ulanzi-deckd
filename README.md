@@ -44,8 +44,9 @@ Open Ulanzi Studio again at any time: `deckd` automatically hands the deck back 
 |---|---|
 | **Folders & Back** | Pages and navigation; the clock display opens a dashboard folder of your choice |
 | **Open, Website, Hotkey, Multimedia** | Programs, `.lnk` shortcuts, files, URLs (`steam://`, `discord://`), hotkeys, and media keys |
-| **Sound play / stop** | Plays the audio file; a second press stops it |
+| **Sound play / stop** | Plays the audio file; a second press stops it, or (key setting) plays it again on top |
 | **Voice changer** *(deckd's own keys)* | Voice effects on your microphone, and sounds into the voice chat, through [VB-CABLE](#voice-changer) |
+| **Claude Code** *(deckd's own keys)* | Session status, Allow / Deny for permission requests, 5-hour and weekly usage; see [Claude Code](#claude-code) |
 | **Audio switcher** | Sets the Windows default audio output device |
 | **Dashboard keys** | Live CPU, GPU, RAM, and network stats |
 | **OBS Studio** | Scene, stream, record, pause, replay buffer, chapter markers, and mixer mute via `obs-websocket` 5 (with live state & stream/record timers) |
@@ -71,14 +72,14 @@ Other models differ in USB ID, key count, layout, icon size, and potentially pro
 
 - **Windows 10 or 11**
 - **Ulanzi D200**
-- **Ulanzi Studio** (for initial profile setup or firmware updates)
+- **Ulanzi Studio** is optional (to take over an existing profile, or for firmware updates)
 - **OBS keys:** OBS Studio with `obs-websocket` enabled (*Tools → WebSocket Server Settings*). `deckd` reads the port and password directly from OBS's own settings — nothing extra to configure.
 
 ---
 
 ## Install
 
-1. Set up your keys in **Ulanzi Studio** (or skip straight to `deckd`'s own editor after taking over your profile).
+1. Already use **Ulanzi Studio**? Set up your keys there first; `deckd` takes them over. Without Ulanzi Studio, `deckd` starts with its own default profile (apps, stream, sounds, Discord, system, voice changer and AI pages) that you change in the editor.
 2. Download `deckd.exe` from [Releases](https://github.com/PainterinoGit/ulanzi-deckd/releases) (or [build from source](#build)) and double-click it.  
    *Windows SmartScreen may warn about an unknown publisher (the binary is not code-signed): click **More info → Run anyway**.*
 3. A `deckd` icon appears in the system tray and the **setup window** opens (falling back to your default browser if the Windows WebView2 runtime is missing):
@@ -90,12 +91,12 @@ Other models differ in USB ID, key count, layout, icon size, and potentially pro
 ### Tray menu
 
 The tray icon indicates whether the deck is connected. Right-click (or left-click) for:
-- **Edit keys …** — opens the built-in key & page editor
+- **Open Editor** — opens the built-in key & page editor
 - **Set up …** — re-opens the setup & update page
 - **Open Ulanzi Studio** — hands the deck back and launches Ulanzi Studio
-- **Take over Ulanzi profile …** — imports your current Ulanzi profile into `%APPDATA%\deckd\profile\`
-- **Open log** / **Detailed logging (until restart)** / **Create bug report …**
 - **Start with Windows** / **Quit**
+
+Everything else is in the editor: **Keys** → **Einstellungen** (bottom left) holds the language (German / English), your profiles (switch, new as a copy, rename, delete, take over from Ulanzi Studio), **Start with Windows**, detailed logging, the log and the bug report. The tray menu stays English.
 
 Logs are stored at `%LOCALAPPDATA%\deckd\deckd.log`.
 
@@ -129,7 +130,7 @@ deckd --import-profile   # copy active Ulanzi profile to %APPDATA%\deckd\profile
 
 ## Edit keys
 
-Tray icon → **Edit keys …** opens the built-in editor (after taking over your profile):
+Tray icon → **Open Editor** opens the built-in editor (after taking over your profile):
 - **13-key grid, pages & folders:** drag keys to move or swap (`Ctrl` to copy), drag or click an action to add it, double-click a folder to open it. Changes save immediately and appear on the deck within a few seconds (`Ctrl+Z` undoes while the window is open).
 - **Live dropdowns:** OBS scenes and sources, Windows audio outputs, and Discord devices are populated automatically while those apps are running.
 - **Device settings:** adjust brightness, clock display, standby (immediate on Windows lock), and display background directly in the editor.
@@ -156,14 +157,29 @@ It needs **VB-CABLE**, a virtual audio cable by VB-Audio ([www.vb-cable.com](htt
 
 ---
 
+## Claude Code
+
+Keys for [Claude Code](https://code.claude.com): one per session (working, waiting, done), **Allow** and **Deny** for its permission requests, and your 5-hour and weekly usage. The default profile has them on the AI page.
+
+Open the editor, go to a page with Claude keys (the AI page) and press **Verbinden** below the grid. deckd adds its own hooks to Claude Code's `settings.json` and puts itself in front of your status line; both keep what was there, and a backup is written first (`settings.json.deckd-backup`). Claude Code is pointed at deckd's installed copy (`%LOCALAPPDATA%\deckd\deckd.exe`), which Connect creates or updates. **Trennen** takes the entries out again. Sessions that were already running pick the change up after a restart.
+
+- Allow means *once*. If you do not press a key, the prompt on screen works as usual; answering there clears the deck.
+- A press within 0.7 s of a new request is ignored. With several requests the keys show the oldest and how many wait.
+- Questions and plan approvals are not offered: answer those on screen.
+- Usage appears after the first answer of a session and needs a Claude plan with limits. It comes from the status line, which was only tried in the terminal.
+- Everything stays on this PC. deckd does not log or store what a request contains and does not read your Claude login.
+
+---
+
 ## Make deckd independent of Ulanzi Studio
 
-Take your profile over once via **Take over profile** on the setup page, tray icon → **Take over Ulanzi profile …**, or `deckd --import-profile`.
+Take your profile over once via **Take over profile** on the setup page, **Einstellungen** → **Profil übernehmen (Ulanzi)** in the editor, or `deckd --import-profile`.
 
 `deckd` copies the active Ulanzi profile and all used icons into `%APPDATA%\deckd\profile\` (`profile.json` + `icons\`). From then on it uses only this folder — Ulanzi Studio can even be uninstalled. Ulanzi's own files are never modified.
 
 - **Edit by hand:** changes to `profile.json` are picked up automatically within seconds. If the JSON has an error, the deck keeps the last valid profile and reports the reason in the tray and log.
-- **Backups:** re-importing moves the previous folder to `%APPDATA%\deckd\profile-backup-<date>-<time>\` (the newest 5 are kept).
+- **Several profiles:** the active one is `profile\`, the others are in `profiles\`. Taking over again adds a new profile and keeps the old one.
+- **Backups:** a deleted profile is moved to `%APPDATA%\deckd\profile-backup-<date>-<time>\` (the newest 5 are kept).
 - **Revert to Ulanzi profile:** rename or delete `%APPDATA%\deckd\profile\profile.json`.
 
 ---
@@ -188,7 +204,7 @@ enabled = false
 microphone = ""
 
 [log]
-# "debug" enables detailed logging on every start (the tray switch lasts until restart).
+# "debug" enables detailed logging on every start (the switch in the settings lasts until restart).
 level = "info"
 ```
 
@@ -226,7 +242,7 @@ The Ulanzi catalogue is read from the undocumented list Ulanzi Studio uses; it m
 
 ## Troubleshooting & Bug Reports
 
-Open the log first (tray icon → **Open log**, or `%LOCALAPPDATA%\deckd\deckd.log`); every key press that does nothing is logged with the reason.
+Open the log first (**Einstellungen** → **Log öffnen**, or `%LOCALAPPDATA%\deckd\deckd.log`); every key press that does nothing is logged with the reason.
 
 <details>
 <summary><strong>Common issues</strong></summary>
@@ -245,8 +261,8 @@ Open the log first (tray icon → **Open log**, or `%LOCALAPPDATA%\deckd\deckd.l
 <details>
 <summary><strong>Reporting a bug</strong></summary>
 
-1. If the issue is intermittent, enable **Detailed logging** first (tray icon → *Detailed logging (until restart)*) and reproduce it.
-2. Tray icon → **Create bug report …** (or use the button on the setup page). `deckd` creates `deckd-bugreport-<date>-<time>.zip` on your Desktop, reveals it in Explorer, and opens the GitHub issue form.
+1. If the issue is intermittent, enable **Detailed logging** first (**Einstellungen** → *Ausführliches Log*) and reproduce it.
+2. **Einstellungen** → **Fehlerbericht erstellen** (or the button on the setup page). `deckd` creates `deckd-bugreport-<date>-<time>.zip` on your Desktop, reveals it in Explorer, and opens the GitHub issue form.
 3. Describe what happened and attach the zip.
 
 Your Windows username, PC name, folders, profile name, tokens, and secrets are automatically redacted/excluded. Nothing is sent automatically — you can inspect the zip before attaching it.
@@ -261,7 +277,7 @@ You can let a coding assistant with terminal access (such as Claude Code) walk y
 ```text
 Set up deckd (https://github.com/PainterinoGit/ulanzi-deckd) for my Ulanzi D200 on this Windows PC.
 Read its README first and follow it. Steps:
-1. Check that Ulanzi Studio is installed and that my keys are set up there.
+1. Ask whether I use Ulanzi Studio. If yes, check that my keys are set up there; if not, deckd creates a default profile.
 2. Download the latest deckd.exe from the GitHub releases (or build it with cargo if I prefer) and start it.
    It shows a tray icon and opens its setup window.
 3. Walk me through the setup page section by section and explain what each step does. For Discord,

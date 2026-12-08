@@ -125,6 +125,15 @@
   .veil { position: fixed; inset: 0; display: grid; place-items: center; background: rgb(2 6 23 / .7); z-index: 20; }
   .dialog { background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: var(--s5); max-width: 560px; }
   .dialog p { margin: 0; font-weight: 600; }
+  .prefs { width: min(560px, 92vw); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; gap: var(--s3); }
+  .prefs h2, .prefs h3 { margin: 0; flex: 1; }
+  .prefs h3 { flex: none; font-size: 14px; border-top: 1px solid var(--line); padding-top: var(--s3); }
+  .prefs p { font-weight: 400; }
+  .prefs ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
+  .prefs li { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+  .prefs li > span:first-child, .prefs li > .switch { flex: 1; }
+  .prefs input[type="text"] { flex: 1; min-width: 160px; }
+  .claude { margin-top: var(--s3); padding: var(--s4); text-align: left; }
 
   /* Key editor: pages | deck | inspector, each scrolling on its own */
   fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }

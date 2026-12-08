@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import AppSettings from "./keys/AppSettings.svelte";
   import Keys from "./keys/Keys.svelte";
   import Plugins from "./plugins/Plugins.svelte";
-  import { session } from "./lib/api.svelte";
-  import { t } from "./lib/i18n";
+  import { api, session, ui } from "./lib/api.svelte";
+  import { language, onLanguage, setLanguage, t } from "./lib/i18n";
   import Icon from "./lib/Icon.svelte";
   import { createStore } from "./lib/store.svelte";
   import type { Drafts } from "./setup/drafts";
@@ -14,7 +16,10 @@
   const read = () => (location.hash === "#keys" ? "keys" : location.hash === "#plugins" ? "plugins" : "setup");
   let view = $state(read());
   let closing = $state(false);
-  document.documentElement.lang = "de";
+  let lang = $state(language());
+  $effect(() => void (document.documentElement.lang = lang));
+  onLanguage((l) => (lang = l));
+  onMount(() => void api("GET", "/api/status").then((r) => setLanguage(r.data?.language === "en" ? "en" : "de")).catch(() => {}));
 
   /** Ends deckd's window; a browser tab can only be closed by hand. */
   function leave() {
@@ -38,6 +43,7 @@
 
 <svelte:window onhashchange={() => (view = read())} onbeforeunload={(e) => { if (store.dirty && !(window as any).ipc) e.preventDefault(); }} />
 
+{#key lang}
 <div class="app">
   <header class="topbar">
     <strong class="brand">deckd</strong>
@@ -64,6 +70,9 @@
   {:else}
     <div class="scroll"><Setup {drafts} unsaved={!!store.doc && store.dirty} /></div>
   {/if}
+  {#if ui.settings}
+    <AppSettings {store} />
+  {/if}
   {#if closing}
     <div class="veil">
       <div class="dialog" id="close-ask" role="alertdialog" aria-labelledby="close-text">
@@ -77,3 +86,4 @@
     </div>
   {/if}
 </div>
+{/key}

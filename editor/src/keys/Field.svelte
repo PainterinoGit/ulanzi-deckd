@@ -42,7 +42,7 @@
   <label for={id}>{field.label}</label>
   {#if field.type === "choice"}
     <select {id} value={String(value)} onchange={(e) => set(e.currentTarget.value)}>
-      {#if value === ""}<option value="">{t("notSet")}</option>{/if}
+      {#if value === "" && !field.options?.some((o) => o.value === "")}<option value="">{t("notSet")}</option>{/if}
       {#if value !== "" && !field.options?.some((o) => o.value === String(value))}<option value={String(value)}>{value}</option>{/if}
       {#each field.options ?? [] as o}<option value={o.value}>{o.label}</option>{/each}
     </select>

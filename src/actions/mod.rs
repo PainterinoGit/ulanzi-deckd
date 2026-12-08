@@ -83,7 +83,7 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
         "com.ulanzi.ulanzideck.system.website" => os.shell_open(p("Url")),
         "com.ulanzi.ulanzideck.system.hotkey" => system::parse_hotkey(p("Hotkey")).and_then(|k| os.send_combo(&k)),
         "com.ulanzi.ulanzideck.system.multimedia" => system::media_vk(p("Hotkey")).and_then(|k| os.send_combo(&[k])),
-        "com.ulanzi.ulanzideck.sound.play" => os.sound_toggle(p("Path")),
+        "com.ulanzi.ulanzideck.sound.play" => os.sound_toggle(p("Path"), p("Repeat") == "again"),
         "com.ulanzi.ulanzideck.sound.stop" => {
             os.sound_stop_all();
             Ok(())
@@ -92,6 +92,17 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
         "com.ulanzi.ulanzistudio.sysmon.mute" => match os.toggle_mute() {
             Ok(_) => return Outcome::StateChanged,
             Err(e) => Err(e),
+        },
+        // Session and usage keys only show; Allow and Deny answer the request on them.
+        a if a.starts_with(crate::claude::ACTION) => match &a[crate::claude::ACTION.len()..] {
+            kind @ ("allow" | "deny") => {
+                return if os.claude(kind == "allow") { Outcome::StateChanged } else { Outcome::Ignored };
+            }
+            "session" | "usage" => return Outcome::Ignored,
+            _ => {
+                tracing::info!("no handler for {a}");
+                return Outcome::Ignored;
+            }
         },
         a if a.starts_with(crate::voice::ACTION) => match crate::voice::Cmd::from_kind(&a[crate::voice::ACTION.len()..]) {
             Some(c) => match os.voice(c) {
@@ -185,12 +196,13 @@ mod tests {
     struct FakeOs {
         opened: Vec<String>,
         combos: Vec<Vec<u16>>,
-        sounds: Vec<String>,
+        sounds: Vec<(String, bool)>,
         stopped_all: usize,
         devices: Vec<String>,
         fail_audio: bool,
         muted: bool,
         voice: Vec<crate::voice::Cmd>,
+        claude: Vec<bool>,
         obs: Vec<(String, Value)>,
     }
     impl Os for FakeOs {
@@ -202,8 +214,8 @@ mod tests {
             self.combos.push(k.to_vec());
             Ok(())
         }
-        fn sound_toggle(&mut self, p: &str) -> anyhow::Result<()> {
-            self.sounds.push(p.into());
+        fn sound_toggle(&mut self, p: &str, again: bool) -> anyhow::Result<()> {
+            self.sounds.push((p.into(), again));
             Ok(())
         }
         fn sound_stop_all(&mut self) {
@@ -217,6 +229,10 @@ mod tests {
         fn voice(&mut self, c: crate::voice::Cmd) -> anyhow::Result<()> {
             self.voice.push(c);
             Ok(())
+        }
+        fn claude(&mut self, allow: bool) -> bool {
+            self.claude.push(allow);
+            true
         }
         fn toggle_mute(&mut self) -> anyhow::Result<bool> {
             self.muted = !self.muted;
@@ -264,7 +280,18 @@ mod tests {
         let (mut nav, mut os) = (Navigator::new("main"), FakeOs::default());
         let k = key("com.ulanzi.ulanzideck.sound.play", json!({"Path": "C:/Users/x/Music/Soundboard/vine-boom.mp3"}));
         assert_eq!(press(&k, &mut nav, &mut os, &|_| true), Outcome::Done);
-        assert_eq!(os.sounds, ["C:/Users/x/Music/Soundboard/vine-boom.mp3"]);
+        let again = key("com.ulanzi.ulanzideck.sound.play", json!({"Path": "a.mp3", "Repeat": "again"}));
+        press(&again, &mut nav, &mut os, &|_| true);
+        assert_eq!(os.sounds, [("C:/Users/x/Music/Soundboard/vine-boom.mp3".to_string(), false), ("a.mp3".to_string(), true)]);
+    }
+
+    #[test]
+    fn claude_keys_send_their_answer() {
+        let (mut nav, mut os) = (Navigator::new("p"), FakeOs::default());
+        for (kind, out) in [("allow", Outcome::StateChanged), ("deny", Outcome::StateChanged), ("session", Outcome::Ignored), ("usage", Outcome::Ignored)] {
+            assert_eq!(press(&key(&format!("com.deckd.claude.{kind}"), json!({})), &mut nav, &mut os, &|_| true), out, "{kind}");
+        }
+        assert_eq!(os.claude, vec![true, false]);
     }
 
     #[test]

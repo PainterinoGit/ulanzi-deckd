@@ -314,12 +314,9 @@ mod tests {
     }
 
     #[test]
-    fn page_is_german_only() {
+    fn page_has_german_texts() {
         for text in ["Anmelden", "Mit Windows starten", "Fertig", "Speichern", "Verwerfen"] {
             assert!(PAGE.contains(text), "missing {text}");
-        }
-        for english in ["Start with Windows", "Take over profile", "Log in again"] {
-            assert!(!PAGE.contains(english), "{english} left over");
         }
     }
 

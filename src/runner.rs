@@ -34,6 +34,8 @@ pub struct Runner {
     last_mute_poll: Option<Instant>,
     /// The voice changer as last drawn.
     voice: crate::voice::State,
+    /// Claude Code as last drawn.
+    claude: crate::claude::View,
     obs: ObsState,
     discord: DiscordState,
     last_timer: Option<Instant>,
@@ -202,7 +204,7 @@ impl Runner {
             let mut s = status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
-        Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), obs: ObsState::default(),
+        Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
                  discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
@@ -319,6 +321,9 @@ impl Runner {
         let obs = |a: &str| def.action.strip_suffix(a).is_some_and(|p| p == "com.ulanzi.ulanzideck.obsstudio.");
         if let Some(kind) = def.action.strip_prefix(crate::voice::ACTION) {
             return crate::live::voice_view(kind, &self.voice, &def.font);
+        }
+        if def.action.starts_with(crate::claude::ACTION) {
+            return crate::live::claude_view(def, &self.claude);
         }
         match def.action.as_str() {
             MUTE_ACTION if self.muted.is_some() => crate::live::mute_view(self.muted.unwrap_or_default(), &def.font),
@@ -529,6 +534,36 @@ impl Runner {
         Ok(())
     }
 
+    fn claude_keys(&self) -> impl Iterator<Item = (KeyId, &crate::profile::KeyDef)> {
+        self.profile.pages.get(self.nav.current()).into_iter().flat_map(|p| p.keys.iter())
+            .filter(|(_, d)| d.action.starts_with(crate::claude::ACTION)).map(|(id, d)| (*id, d))
+    }
+
+    /// A page is drawn anew: the press guard starts again.
+    fn enter_claude(&mut self, os: &mut dyn Os) {
+        os.claude_hidden();
+        self.poll_claude(os);
+    }
+
+    /// Reads Claude Code if the current page shows one of its keys; true when it changed.
+    fn poll_claude(&mut self, os: &mut dyn Os) -> bool {
+        if self.claude_keys().next().is_none() {
+            return false;
+        }
+        let now = os.claude_state();
+        let changed = self.claude != now;
+        self.claude = now;
+        changed
+    }
+
+    fn redraw_claude(&mut self) -> anyhow::Result<()> {
+        let views: Vec<_> = self.claude_keys().map(|(id, d)| (id, self.view(d))).collect();
+        if !views.is_empty() {
+            self.deck.as_mut().expect("connected").update_keys(&views)?;
+        }
+        Ok(())
+    }
+
     /// "Test: press key" in the editor: runs the key's action once, wherever the deck is. Pages stay.
     pub fn test_press(&mut self, page: &str, key: KeyId, os: &mut dyn Os) {
         let Some(def) = self.profile.pages.get(page).and_then(|p| p.keys.get(&key)).cloned() else { return };
@@ -633,6 +668,7 @@ impl Runner {
             self.set_up(d.as_mut())?;
             self.poll_mute(os);
             self.poll_voice(os);
+            self.enter_claude(os);
             self.arrange_plugins(os);
             d.show_page(&self.page_views())?;
             self.deck = Some(d);
@@ -668,6 +704,7 @@ impl Runner {
             set?;
             self.poll_mute(os);
             self.poll_voice(os);
+            self.enter_claude(os);
             self.arrange_plugins(os);
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
@@ -717,6 +754,7 @@ impl Runner {
                     Outcome::PageChanged => {
                         self.poll_mute(os);
                         self.poll_voice(os);
+                        self.enter_claude(os);
                         self.arrange_plugins(os);
                         let views = self.page_views();
                         self.deck.as_mut().expect("connected").show_page(&views)?;
@@ -726,6 +764,9 @@ impl Runner {
                         self.redraw_mute()?;
                         if self.poll_voice(os) {
                             self.redraw_voice()?;
+                        }
+                        if self.poll_claude(os) {
+                            self.redraw_claude()?;
                         }
                     }
                     _ => {}
@@ -738,6 +779,9 @@ impl Runner {
         }
         if self.poll_voice(os) {
             self.redraw_voice()?;
+        }
+        if self.poll_claude(os) {
+            self.redraw_claude()?;
         }
         let (obs, discord) = (os.obs_events(), os.discord_events());
         self.apply_events(obs, discord)?;
@@ -837,6 +881,51 @@ mod tests {
     }
 
     fn icon(v: &KeyView) -> String { String::from_utf8(v.icon.clone().unwrap().1).unwrap() }
+
+    #[derive(Default)]
+    struct ClaudeOs { view: crate::claude::View, hidden: usize }
+    impl Os for ClaudeOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn claude_state(&mut self) -> crate::claude::View { self.view.clone() }
+        fn claude_hidden(&mut self) { self.hidden += 1 }
+    }
+
+    #[test]
+    fn deck_redraws_claude_keys_when_the_state_changes() {
+        let (mut r, mock, _) = setup();
+        let page = r.nav.current().to_string();
+        let def = crate::profile::KeyDef { action: "com.deckd.claude.session".into(), param: json!({"slot": "1"}), title: String::new(), font: json!({}), icons: vec![] };
+        r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        let mut os = ClaudeOs::default();
+        r.step(&mut open, false, &mut os, &|| "12:00:00".into());
+        let n = mock.borrow().updated.len();
+        os.view.sessions.push(crate::claude::Session { name: "deckd".into(), state: crate::claude::State::Working });
+        r.step(&mut open, false, &mut os, &|| "12:00:00".into());
+        assert_eq!(mock.borrow().updated.len(), n + 1);
+        assert!(mock.borrow().updated.last().unwrap()[0].1.text.contains("deckd"));
+    }
+
+    /// A request that was already on screen counts as new again after a page change: a double press on the
+    /// navigation key must not land on Allow.
+    #[test]
+    fn a_page_change_restarts_the_claude_press_guard() {
+        let (mut r, mock, _) = setup();
+        let page = r.nav.current().to_string();
+        let other = r.profile.pages.keys().find(|p| **p != page).unwrap().clone();
+        let def = crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.folder".into(), param: json!({"ProfileUUID": other}), title: String::new(), font: json!({}), icons: vec![] };
+        r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        let mut os = ClaudeOs::default();
+        r.step(&mut open, false, &mut os, &|| "12:00:00".into());
+        let n = os.hidden;
+        mock.borrow_mut().input.push_back(Incoming::Key(DeckEvent::KeyDown(TON)));
+        r.step(&mut open, false, &mut os, &|| "12:00:00".into());
+        assert_eq!((r.nav.current(), os.hidden), (other.as_str(), n + 1));
+    }
 
     #[test]
     fn voice_press_reports_state_change() {
