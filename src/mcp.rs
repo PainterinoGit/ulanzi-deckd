@@ -15,6 +15,8 @@ const BEFORE: &str = "profile.before-mcp.json";
 const SWITCHED_OFF: &str = "deckd's MCP server is off. The user can switch it on on deckd's Setup page.";
 const LOCKED: &str = "this key starts something on the computer (program, file, link, hotkey, plugin or approval): it can only be moved. The user changes it in deckd's editor.";
 
+const APPROVAL: &str = "Claude's Allow and Deny keys stay where they are: only the user moves them, in deckd's editor.";
+
 /// Actions an assistant may put on keys; whatever is not named here stays the user's.
 fn is_open(id: &str) -> bool {
     const GROUPS: [&str; 6] = ["pages", "audio", "obs", "discord", "monitor", "voice"];
@@ -97,7 +99,7 @@ fn tools() -> Value {
                 "title": s("Label on the key."), "param": {"type": "object", "description": "Settings as list_actions names them."},
                 "icon_svg": s("A picture for the key as SVG text, square.")}),
             json!(["page", "slot"])),
-        tool("move_key", "Moves a key; a key already at the target takes the old place.",
+        tool("move_key", "Moves a key; a key already at the target takes the old place. Claude's Allow and Deny keys cannot be moved.",
             json!({"page": s("Page id."), "slot": slot(), "to_slot": slot(), "to_page": s("Other page; leave out to stay on this one.")}),
             json!(["page", "slot", "to_slot"])),
         tool("delete_key", "Removes a key.", json!({"page": s("Page id."), "slot": slot()}), json!(["page", "slot"])),
@@ -286,11 +288,17 @@ fn set_key(dir: &std::path::Path, doc: &mut Value, args: &Value) -> anyhow::Resu
     Ok(json!({"ok": true}))
 }
 
+/// Allow and Deny of Claude Code: not even their places change, the user presses them without looking.
+fn is_approval(k: Option<&Value>) -> bool {
+    k.is_some_and(|k| matches!(k["action"].as_str(), Some("com.deckd.claude.allow" | "com.deckd.claude.deny")))
+}
+
 fn move_key(doc: &mut Value, args: &Value) -> anyhow::Result<Value> {
     let (from_page, from) = (page(doc, args, "page")?, place(args, "slot")?);
     let to_page = if args["to_page"].is_null() { from_page.clone() } else { page(doc, args, "to_page")? };
     let to = place(args, "to_slot")?;
     anyhow::ensure!(key(doc, &from_page, &from).is_some(), "there is no key at this place");
+    anyhow::ensure!(!is_approval(key(doc, &from_page, &from)) && !is_approval(key(doc, &to_page, &to)), APPROVAL);
     if (&from_page, &from) != (&to_page, &to) {
         let moved = take(doc, &from_page, &from).context("there is no key at this place")?;
         if let Some(other) = take(doc, &to_page, &to) {
@@ -447,6 +455,20 @@ mod tests {
         assert_eq!(doc(&dir), before);
         ok(&mut s, "move_key", json!({"page": "a", "slot": "0_0", "to_slot": "2_2"}));
         assert_eq!(doc(&dir)["pages"]["a"]["keys"]["2_2"], before["pages"]["a"]["keys"]["0_0"]);
+    }
+
+    /// Swapping Allow and Deny would make the user's finger approve what it meant to refuse.
+    #[test]
+    fn approval_keys_stay_where_they_are() {
+        let (dir, mut s) = env("approval", true);
+        let mut start = doc(&dir);
+        start["pages"]["a"]["keys"]["3_0"] = json!({"action": "com.deckd.claude.allow", "title": "", "param": {}, "icons": []});
+        start["pages"]["a"]["keys"]["4_0"] = json!({"action": "com.deckd.claude.deny", "title": "", "param": {}, "icons": []});
+        std::fs::write(dir.join(own::DIR).join(own::FILE), start.to_string()).unwrap();
+        for (slot, to) in [("3_0", "4_0"), ("3_0", "2_2"), ("4_0", "2_2"), ("0_0", "3_0")] {
+            refused(&mut s, "move_key", json!({"page": "a", "slot": slot, "to_slot": to}));
+        }
+        assert_eq!(doc(&dir), start);
     }
 
     #[test]

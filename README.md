@@ -216,7 +216,7 @@ Open the editor, go to a page with Claude keys (the AI page) and press **Connect
 An assistant that speaks MCP can set up pages and keys for you ("put my OBS scenes on a new page"). It is off until you switch it on under **Setup → AI assistants**, which also shows the command for Claude Code. The assistant starts `deckd.exe --mcp` itself and talks to it over stdin/stdout: no port, no token.
 
 - It can add pages, label keys, set SVG icons, move keys and use the built-in page, audio, media, OBS, Discord, monitor, voice and Claude status actions.
-- Keys for programs, files, links, hotkeys, sounds, plugins and Claude's Allow / Deny are yours: it can move them, but not create, change or delete them, and it does not see their settings.
+- Keys for programs, files, links, hotkeys, sounds and plugins are yours: it can move them, but not create, change or delete them, and it does not see their settings. Claude's Allow / Deny keys it cannot even move.
 - Before the first change of a session the profile is copied to `profile.before-mcp.json`.
 - This limits the MCP server only. A program that can already write your files can edit the profile without it.
 
