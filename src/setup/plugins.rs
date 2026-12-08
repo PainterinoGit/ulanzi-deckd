@@ -30,7 +30,14 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Store pictures by their address: None while one is loading, "" when it cannot be had.
+type Pictures = std::collections::HashMap<String, Option<String>>;
+/// shortcut: memory only, emptied when full; a disk cache if opening the store ever feels slow.
+const PICTURES_MAX: usize = 32 << 20;
+const PICTURES_AT_ONCE: usize = 24;
+
 pub struct PluginPanel {
+    pictures: Arc<Mutex<Pictures>>,
     root: PathBuf,
     /// Ulanzi Studio's plugin folder: only read.
     ulanzi: PathBuf,
@@ -53,7 +60,7 @@ fn folder(p: &Plugin) -> String {
 
 impl PluginPanel {
     pub fn new(deckd_dir: PathBuf, ulanzi: PathBuf, ask: AskFn, market: market::Market) -> PluginPanel {
-        PluginPanel { root: deckd_dir.join("plugins"), ulanzi, deckd_dir, ask, market, list: Default::default(), job: Default::default(), running: Default::default() }
+        PluginPanel { root: deckd_dir.join("plugins"), ulanzi, deckd_dir, ask, market, list: Default::default(), job: Default::default(), running: Default::default(), pictures: Default::default() }
     }
 
     fn node(&self) -> bool {
@@ -170,6 +177,49 @@ impl PluginPanel {
             });
         }
         json!({"loading": list.loading, "entries": list.entries, "failed": list.failed})
+    }
+
+    /// The pictures asked for as far as they are here, keyed "source id which"; missing ones are fetched in the
+    /// background and left out until then.
+    pub fn pictures(&self, want: &[(String, String, String)]) -> Value {
+        let mut found = serde_json::Map::new();
+        let mut missing = Vec::new();
+        {
+            let list = locked(&self.list);
+            let mut have = locked(&self.pictures);
+            if have.values().flatten().map(String::len).sum::<usize>() > PICTURES_MAX {
+                have.retain(|_, data| data.is_none());
+            }
+            for (source, id, which) in want.iter().take(200) {
+                let key = format!("{source} {id} {which}");
+                let url = list.entries.iter().find(|e| e.source == source && &e.id == id).and_then(|e| e.picture_url(which));
+                match url.map(|url| (url, have.get(url))) {
+                    None => { found.insert(key, "".into()); }
+                    Some((_, Some(Some(data)))) => { found.insert(key, data.as_str().into()); }
+                    Some((_, Some(None))) => {}
+                    Some((url, None)) if missing.len() < PICTURES_AT_ONCE => {
+                        have.insert(url.to_string(), None);
+                        missing.push(url.to_string());
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let (market, into) = (self.market.clone(), self.pictures.clone());
+            std::thread::spawn(move || {
+                std::thread::scope(|s| {
+                    for url in &missing {
+                        let (market, into) = (&market, &into);
+                        s.spawn(move || {
+                            let data = market.picture(url).unwrap_or_default();
+                            locked(into).insert(url.clone(), Some(data));
+                        });
+                    }
+                });
+            });
+        }
+        Value::Object(found)
     }
 
     /// Downloads Node.js in the background, shown like an installation.
@@ -344,11 +394,42 @@ mod tests {
         let (p, _) = panel("panel-install", market::Market::with(format!("{base}/u"), format!("{base}/c"), |u| u.starts_with("http://127.0.0.1:")));
         assert_eq!(p.install("ulanzi", "x"), Err("That is not in the catalog."));
         locked(&p.list).entries = vec![market::Entry { source: "ulanzi", id: "x".into(), folder: None, name: "X".into(), author: String::new(),
+            category: String::new(), downloads: 0, updated: String::new(), long: String::new(), changes: String::new(), link: String::new(), security: String::new(), icon: false, cover: false, shots: 0, pictures: Default::default(),
             description: String::new(), version: String::new(), size: String::new(), url: format!("{base}/x.zip") }];
         p.install("ulanzi", "x").unwrap();
         let job = finished(&p);
         assert!(job["error"].as_str().unwrap().contains("zip"), "{job}");
         assert_eq!(p.view()["installed"], json!([]));
+    }
+
+    #[test]
+    fn pictures_come_in_the_background_by_entry() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0; 2048];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n\x89PNG\r\n\x1a\n");
+            }
+        });
+        let (p, _) = panel("panel-pictures", market::Market::with(format!("{base}/u"), format!("{base}/c"), |u| u.starts_with("http://127.0.0.1:")));
+        let mut entries = market::parse_community(br#"{"plugins":[{"id":"a","name":"a","downloadUrl":"https://github.com/a.zip","icon":"https://github.com/i.png"}]}"#).unwrap();
+        entries[0].set_icon(&format!("{base}/i.png"));
+        locked(&p.list).entries = entries;
+        let want = [("community".to_string(), "a".to_string(), "icon".to_string()), ("community".into(), "a".into(), "cover".into()), ("ulanzi".into(), "nope".into(), "icon".into())];
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let v = p.pictures(&want);
+            // What is not there is answered at once, so the page stops asking.
+            assert_eq!((v["community a cover"].as_str(), v["ulanzi nope icon"].as_str()), (Some(""), Some("")));
+            if let Some(data) = v["community a icon"].as_str() {
+                assert!(data.starts_with("data:image/png;base64,"), "{data}");
+                return;
+            }
+            assert!(std::time::Instant::now() < end, "never came");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]

@@ -50,6 +50,31 @@
   .plugin .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .plugin .hint { margin: 0; }
   .plugin .switch { margin: 0; }
+  main.plugins { max-width: 1100px; }
+  .filters { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s3) 0; }
+  .filters input { flex: 1; min-width: 200px; }
+  .filters select { width: auto; }
+  #found { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--s3); }
+  #found article { display: flex; flex-direction: column; gap: var(--s2); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s3); overflow-wrap: anywhere; }
+  .head { display: flex; gap: var(--s3); align-items: center; }
+  .head .grow, #found .grow { flex: 1; min-width: 0; }
+  .head h2 { margin: 0; }
+  .icon { flex: none; width: 48px; height: 48px; border-radius: 10px; overflow: hidden; background: var(--line); }
+  .icon img { width: 100%; height: 100%; object-fit: cover; }
+  #found .open { background: none; border: 0; padding: 0; min-height: 0; color: var(--text); font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+  #found .hint { margin: 0; }
+  #found .about { flex: 1; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .foot { display: flex; justify-content: space-between; align-items: center; gap: var(--s2); }
+  #detail { width: min(760px, calc(100vw - 32px)); max-width: none; max-height: calc(100vh - 48px); overflow: auto; overflow-wrap: anywhere; }
+  #detail p { font-weight: 400; margin: var(--s3) 0 0; }
+  #detail .prose { white-space: pre-wrap; }
+  #detail img[hidden] { display: none; }
+  #detail .cover { display: block; max-width: 100%; max-height: 320px; margin: var(--s4) auto 0; border-radius: var(--radius); }
+  #detail .shots { display: flex; gap: var(--s3); overflow-x: auto; margin-top: var(--s4); }
+  #detail .shots img { height: 200px; border-radius: var(--radius); }
+  #detail dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--s1) var(--s4); margin: var(--s4) 0 0; }
+  #detail dt { color: var(--text-dim); }
+  #detail dd { margin: 0; }
 
   /* Status line: icon + text, never color alone */
   .st { display: flex; gap: var(--s2); align-items: flex-start; margin: 0 0 var(--s2); color: var(--text-dim); font-size: 15px; }

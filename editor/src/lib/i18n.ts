@@ -94,6 +94,8 @@ export const T: Record<string, string> = {
     pluginNoWebview: "HTML-Plugins brauchen die WebView2-Laufzeit von Microsoft, auf diesem PC wurde keine gefunden.",
     pluginNoNode: "Plugins brauchen Node.js, auf diesem PC wurde keines gefunden.", pluginGetNode: "Node.js herunterladen (ca. 38 MB)",
     pluginSources: "Plugins aus dem Ulanzi-Marktplatz und dem inoffiziellen Community Store. deckd prüft sie nicht, und nicht jedes funktioniert.",
+    pluginAllSources: "Alle Quellen", pluginAllCategories: "Alle Kategorien", pluginSort: "Reihenfolge", sortPopular: "Beliebt", sortNew: "Neueste", sortName: "Name",
+    pluginChanges: "Neu in dieser Version", pluginPage: "Seite des Plugins öffnen", factSource: "Quelle", factAuthor: "Von", factVersion: "Version", factUpdated: "Stand", factDownloads: "Downloads", factSize: "Größe", factCategory: "Kategorie", factSecurity: "Prüfung des Stores", securityClean: "Keine Funde", securityFindings: "Mit Funden",
     pluginSourceDown: "{0} antwortet nicht.", source_ulanzi: "Ulanzi", source_community: "Community Store",
     settings: "Einstellungen", language: "Sprache", profiles: "Profile", profileNew: "Neues Profil (Kopie des jetzigen)", profileName: "Name", profileCreate: "Anlegen", profileRename: "Umbenennen", profileDeleteAsk: "„{0}“ löschen?", profileDirty: "Erst die Änderungen speichern oder verwerfen.", profilesNone: "Noch kein deckd-Profil: zuerst das Ulanzi-Profil übernehmen.", logOpen: "Log öffnen",
 };

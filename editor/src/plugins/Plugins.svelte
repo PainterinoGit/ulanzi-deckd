@@ -3,15 +3,14 @@
   import { untrack } from "svelte";
   import { api } from "../lib/api.svelte";
   import { t } from "../lib/i18n";
+  import Store, { type Entry } from "./Store.svelte";
 
   type Installed = { id: string; folder: string; name: string; version: string; enabled: boolean; state: string | null; memory: number | null; reason?: string | null; problem: string | null; actions: number; html?: boolean };
-  type Entry = { source: string; id: string; folder: string | null; name: string; author: string; description: string; version: string; size: string };
   type View = { installed: Installed[]; ulanzi: { id: string; name: string; version: string }[]; node: boolean; browser?: number | null; webview?: boolean; job: { source: string; id: string; running: boolean; error: string | null } };
-  const SHOWN = 60;
 
   let v = $state.raw<View | null>(null);
   let list = $state.raw<{ loading: boolean; entries: Entry[]; failed: string[] } | null>(null);
-  let search = $state(""), problem = $state(""), busy = $state(false);
+  let problem = $state(""), busy = $state(false);
   let ask = $state<{ text: string; yes: string; run: () => void } | null>(null);
 
   async function look() {
@@ -57,10 +56,17 @@
   const mine = (e: Entry) => v?.installed.find((p) => p.id === e.id || p.folder === e.folder || p.folder === e.id);
   const mb = (bytes: number) => Math.round(bytes / 1048576);
   const total = $derived((v?.installed.reduce((sum, p) => sum + (p.memory ?? 0), 0) ?? 0) + (v?.browser ?? 0));
-  const found = $derived((list?.entries ?? []).filter((e) => `${e.name} ${e.author} ${e.description}`.toLowerCase().includes(search.trim().toLowerCase())));
   const copyable = $derived(v?.ulanzi.filter((u) => !v!.installed.some((p) => p.id === u.id)) ?? []);
   const working = (e: Entry) => v?.job.running && v.job.source === e.source && v.job.id === e.id;
 </script>
+
+{#snippet action(e: Entry)}
+  {@const have = mine(e)}
+  {#if working(e)}<span class="hint">{t("pluginLoading")}</span>
+  {:else if !have}<button type="button" class="get" disabled={busy || v?.job.running} onclick={() => send("install", { source: e.source, id: e.id })}>{t("pluginInstall")}</button>
+  {:else if newer(e.version, have.version)}<button type="button" class="secondary get" disabled={busy || v?.job.running} onclick={() => send("install", { source: e.source, id: e.id })}>{t("pluginUpdate")}</button>
+  {:else}<span class="hint">{t("pluginInstalled")}</span>{/if}
+{/snippet}
 
 <main class="plugins">
   {#if problem}<p class="st bad" role="alert">{problem}</p>{/if}
@@ -113,27 +119,10 @@
   <section class="step plain" id="discover">
     <h2>{t("pluginDiscover")}</h2>
     <p class="hint">{t("pluginSources")}</p>
-    <div class="field"><label class="sr-only" for="plugin-search">{t("pluginSearch")}</label><input type="text" id="plugin-search" placeholder={t("pluginSearch")} bind:value={search} /></div>
     {#if !list || list.loading}<p class="st wait">{t("pluginListLoading")}</p>{/if}
     {#each list?.failed ?? [] as source}<p class="st bad">{t("pluginSourceDown", t("source_" + source))}</p>{/each}
     {#if list?.failed.length}<div class="row"><button type="button" class="secondary" disabled={busy} onclick={() => send("catalogue")}>{t("pluginRetry")}</button></div>{/if}
-    <div id="found">
-      {#each found.slice(0, SHOWN) as e (e.source + e.id)}
-        {@const have = mine(e)}
-        <div class="plugin">
-          <div class="grow">
-            <strong>{e.name}</strong> <span class="tag">{t("source_" + e.source)}</span>
-            <p class="hint">{[e.author, e.version, e.size].filter(Boolean).join(" · ")}</p>
-            {#if e.description}<p class="hint">{e.description}</p>{/if}
-          </div>
-          {#if working(e)}<span class="hint">{t("pluginLoading")}</span>
-          {:else if !have}<button type="button" disabled={busy || v?.job.running} onclick={() => send("install", { source: e.source, id: e.id })}>{t("pluginInstall")}</button>
-          {:else if newer(e.version, have.version)}<button type="button" class="secondary" disabled={busy || v?.job.running} onclick={() => send("install", { source: e.source, id: e.id })}>{t("pluginUpdate")}</button>
-          {:else}<span class="hint">{t("pluginInstalled")}</span>{/if}
-        </div>
-      {/each}
-    </div>
-    {#if found.length > SHOWN}<p class="hint">{t("pluginMore", found.length - SHOWN)}</p>{/if}
+    <Store entries={list?.entries ?? []} {action} />
   </section>
 </main>
 

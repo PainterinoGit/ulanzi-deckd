@@ -241,6 +241,14 @@ impl Api {
             ("GET", "/api/plugins") => Ok(self.plugins.view()),
             ("GET", "/api/plugins/catalogue") => Ok(self.plugins.catalogue(false)),
             ("POST", "/api/plugins/catalogue") => Ok(self.plugins.catalogue(true)),
+            ("POST", "/api/plugins/pictures") => match parsed() {
+                Some(v) => {
+                    let text = |w: &serde_json::Value, k: &str| w[k].as_str().unwrap_or_default().to_string();
+                    let want: Vec<_> = v["want"].as_array().into_iter().flatten().map(|w| (text(w, "source"), text(w, "id"), text(w, "which"))).collect();
+                    Ok(self.plugins.pictures(&want))
+                }
+                None => return bad_json(),
+            },
             ("POST", p) if p.starts_with("/api/plugins/") => return self.plugin_change(&p["/api/plugins/".len()..], parsed()),
             ("POST", "/api/editor/plugin/close") => return self.plugin_pages.close(),
             ("POST", "/api/editor/plugin/open") => {
@@ -977,6 +985,8 @@ mod tests {
         assert_eq!(api.handle("POST", "/api/plugins/remove", br#"{"id":"..\\.."}"#).0, 400);
         assert_eq!(api.handle("POST", "/api/plugins/install", br#"{"source":"ulanzi","id":"https://evil"}"#).0, 400);
         assert_eq!(api.handle("POST", "/api/plugins/nothing", b"{}").0, 404);
+        let (code, v) = json(api.handle("POST", "/api/plugins/pictures", br#"{"want":[{"source":"ulanzi","id":"https://evil","which":"icon"}]}"#));
+        assert_eq!((code, v["ulanzi https://evil icon"].as_str()), (200, Some("")));
         assert_eq!(api.handle("POST", "/api/plugins/enable", b"[").0, 400);
     }
 
