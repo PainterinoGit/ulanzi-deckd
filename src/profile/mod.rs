@@ -134,6 +134,8 @@ pub struct Page {
     pub keys: BTreeMap<KeyId, KeyDef>,
     /// Programs (exe names) in front of which the deck shows this page.
     pub apps: Vec<String>,
+    /// Where the editor's page canvas shows this page; only the editor reads it.
+    pub at: Option<[i32; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -11,7 +11,7 @@ export type Key = {
   icons: string[];
   [other: string]: any;
 };
-export type Page = { name: string; apps?: string[]; keys: Record<string, Key>; [other: string]: any };
+export type Page = { name: string; apps?: string[]; at?: [number, number]; keys: Record<string, Key>; [other: string]: any };
 export type Clock = { view: "clock" | "date" | "stats" | "background" };
 export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number; standby_picture?: string; clock_background?: string; clock_folder?: string; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
 
@@ -73,7 +73,7 @@ export function deleteKey(doc: Doc, page: string, slot: string): Doc {
   return edit(doc, (d) => void delete d.pages[page].keys[slot]);
 }
 
-function newKey(doc: Doc, action: string, title: string, param: Record<string, any>): Key {
+export function newKey(doc: Doc, action: string, title: string, param: Record<string, any>): Key {
   return { action, title, param: structuredClone(param), font: structuredClone(doc.font), icons: [] };
 }
 

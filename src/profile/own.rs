@@ -42,6 +42,8 @@ struct FilePage {
     name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     apps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<[i32; 2]>,
     #[serde(default)]
     keys: BTreeMap<String, FileKey>,
 }
@@ -82,7 +84,7 @@ pub fn save(dir: &Path, p: &Profile, source: &str) -> anyhow::Result<()> {
             let icons = d.icons.iter().map(|i| relative(dir, i)).collect::<anyhow::Result<_>>()?;
             keys.insert(k.to_string(), FileKey { action: d.action.clone(), param: d.param.clone(), title: d.title.clone(), font: d.font.clone(), icons });
         }
-        pages.insert(id.clone(), FilePage { name: page.name.clone(), apps: page.apps.clone(), keys });
+        pages.insert(id.clone(), FilePage { name: page.name.clone(), apps: page.apps.clone(), at: page.at, keys });
     }
     let file = File { version: VERSION, name: p.name.clone(), source: source.into(), start_page: p.start_page.clone(),
         brightness: p.brightness, clock: p.clock, standby_minutes: p.screen.standby_minutes,
@@ -394,7 +396,7 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
             let font = if k.font.is_null() { file.font.clone() } else { k.font };
             keys.insert(key, KeyDef { action: k.action, param: k.param, title: k.title, font, icons });
         }
-        pages.insert(id, Page { name: page.name, keys, apps: page.apps });
+        pages.insert(id, Page { name: page.name, keys, apps: page.apps, at: page.at });
     }
     Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), clock: file.clock,
         screen: Screen { standby_minutes: file.standby_minutes, standby_picture: inside(dir, &file.standby_picture),
@@ -469,6 +471,22 @@ mod tests {
         p.pages.get_mut("a").unwrap().apps = vec!["Photoshop.exe".into()];
         save(&dir, &p, "test").unwrap();
         assert_eq!(load(&dir).unwrap().pages["a"].apps, ["Photoshop.exe"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_card_place_survives_a_save_and_is_absent_without_one() {
+        let dir = temp("own-at");
+        std::fs::write(dir.join(FILE), JSON).unwrap();
+        let mut p = load(&dir).unwrap();
+        for k in p.pages.values_mut().flat_map(|pg| pg.keys.values_mut()) {
+            k.icons.clear();
+        }
+        save(&dir, &p, "test").unwrap();
+        assert!(!std::fs::read_to_string(dir.join(FILE)).unwrap().contains("\"at\""));
+        p.pages.get_mut("a").unwrap().at = Some([10, -4]);
+        save(&dir, &p, "test").unwrap();
+        assert_eq!(load(&dir).unwrap().pages["a"].at, Some([10, -4]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
