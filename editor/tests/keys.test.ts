@@ -273,4 +273,59 @@ describe("page canvas view", () => {
     await settle();
     expect($('[data-slot="0_0"]').getAttribute("aria-label")).toBe("Back");
   });
+
+  const mini = (page: string, slot: string) => $(`[data-card="${page}"] [data-key="${slot}"]`);
+  const line = (id: string) => $(`path[data-link="${id}"]`);
+  async function dragKey(from: Element, onto: Element) {
+    await fireEvent.pointerDown(from, { button: 0, buttons: 1 });
+    await fireEvent.pointerMove(onto, { buttons: 1, clientX: 50, clientY: 50 });
+    await fireEvent.pointerUp(onto);
+    await settle();
+  }
+
+  it("links a key dragged onto a card, one undo step with the Back key", async () => {
+    const p = profileFile();
+    p.file.doc.pages.sub.keys = {};
+    await canvas(p);
+    await dragKey(mini("main", "2_2"), $('[data-card="sub"]'));
+    expect(line("main:2_2")).not.toBeNull();
+    expect(mini("sub", "0_0").getAttribute("aria-label")).not.toBe(mini("sub", "1_0").getAttribute("aria-label"));
+    await fireEvent.click($("#undo"));
+    await settle();
+    expect(line("main:2_2")).toBeNull();
+    expect($<HTMLButtonElement>("#save").disabled).toBe(true);
+  });
+
+  it("says that a used key stays as it is", async () => {
+    await canvas();
+    await dragKey(mini("main", "1_0"), $('[data-card="sub"]'));
+    expect(line("main:1_0")).toBeNull();
+    expect($("#canvas-note").textContent).not.toBe("");
+    expect($<HTMLButtonElement>("#save").disabled).toBe(true);
+  });
+
+  it("leaves no drag line behind when released on the surface", async () => {
+    await canvas();
+    await fireEvent.pointerDown(mini("main", "2_2"), { button: 0, buttons: 1 });
+    await fireEvent.pointerMove($(".surface"), { buttons: 1, clientX: 50, clientY: 50 });
+    expect($(".lines .dragging")).not.toBeNull();
+    await fireEvent.pointerUp($(".surface"));
+    await settle();
+    expect($(".lines .dragging")).toBeNull();
+    expect($<HTMLButtonElement>("#save").disabled).toBe(true);
+  });
+
+  it("removes a link with Delete or its button", async () => {
+    await canvas();
+    for (const remove of [() => fireEvent.keyDown(window, { key: "Delete" }), () => fireEvent.click($("#unlink"))]) {
+      await fireEvent.pointerDown($(".lines .hit"), { button: 0, buttons: 1 });
+      await remove();
+      await settle();
+      expect(line("main:0_0")).toBeNull();
+      expect($("#unlink")).toBeNull();
+      await fireEvent.click($("#undo"));
+      await settle();
+      expect(line("main:0_0")).not.toBeNull();
+    }
+  });
 });

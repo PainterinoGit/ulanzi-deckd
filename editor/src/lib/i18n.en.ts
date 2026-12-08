@@ -21,6 +21,8 @@ export const EN: Record<string, string> = {
   undo: "Undo", redo: "Redo", saving: "Saving …", saved: "Saved ✓", emptyKey: "Empty key",
   changedElsewhere: "profile.json was changed elsewhere – the new content is shown.",
   view: "View", viewCanvas: "Canvas", arrange: "Arrange", zoomIn: "Zoom in", zoomOut: "Zoom out", zoomAll: "Show all", startTag: "Start",
+  unlink: "Remove link", linkUsed: "That key is in use – link from an empty key or a folder key.", linkNoBack: "Linked. “{0}” is full, so it has no Back key.",
+  canvasHint: "Drag from a key onto a page to link them · click a line, then Del · double click opens a page · drag names to arrange",
   gridHint: "Drag moves (Ctrl: copies) · double click opens a folder · Del deletes · Ctrl+C, V, Z, S", ctrl: "Ctrl",
   title: "Setup", intro: "Everything deckd needs, from top to bottom. OBS, Discord and Twitch appear only if your profile has such keys.",
   progress: "Ready", progressOf: "{0} of {1}", again: "Log in again", recommended: "recommended", optional: "optional", copy: "Copy", copied: "Copied",

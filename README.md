@@ -76,6 +76,7 @@ Details: [Install](#install).
 | Keys in your Ulanzi profile | Under `deckd` |
 |---|---|
 | **Folders & Back** | Pages and navigation; the clock display opens a dashboard folder of your choice |
+| **Page canvas** *(editor)* | All pages as cards; drag from a key onto a page to link them, and see every link as a line |
 | **Page per app** | The deck shows a page of your choice while a program (e.g. Photoshop) is in front, and returns when you leave it |
 | **Open, Website, Hotkey, Multimedia** | Programs, `.lnk` shortcuts, files, URLs (`steam://`, `discord://`), hotkeys, and media keys |
 | **Sound play / stop** | Plays the audio file; a second press stops it, or (key setting) plays it again on top |
@@ -169,6 +170,7 @@ Tray icon → **Open Editor** opens the built-in editor (after taking over your 
 <img src="docs/media/editor.png" alt="The deckd key editor: page list, 13-key grid with clock display, and the settings of the selected key" width="100%" />
 
 - **13-key grid, pages & folders:** drag keys to move or swap (`Ctrl` to copy), drag or click an action to add it, double-click a folder to open it. Changes save immediately and appear on the deck within a few seconds (`Ctrl+Z` undoes while the window is open).
+- **Page canvas** (switch **Keys / Canvas**): drag from a key onto a page to link them (a **Back** key is added when the page has none), click a line and press `Del` to unlink, drag page names to arrange them.
 - **Live dropdowns:** OBS scenes and sources, Windows audio outputs, and Discord devices are populated automatically while those apps are running.
 - **Device settings:** adjust brightness, clock display, standby (immediate on Windows lock), and display background directly in the editor.
 - **Icons:** use your own images (`PNG`, `JPG`, `GIF`, `SVG`), import `.streamDeckIconPack` / `.zip` packs, link local folders, or search and color **Lucide** (ISC), **Tabler** (MIT), and **Simple Icons** (CC0). Icon sets are fetched from jsDelivr only when you search or download a set.

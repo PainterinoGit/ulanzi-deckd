@@ -34,6 +34,8 @@ export const T: Record<string, string> = {
     undo: "Rückgängig", redo: "Wiederholen", saving: "Speichert …", saved: "Gespeichert ✓", emptyKey: "Leere Taste",
     changedElsewhere: "profile.json wurde anderswo geändert – der neue Inhalt wird angezeigt.",
     view: "Ansicht", viewCanvas: "Canvas", arrange: "Anordnen", zoomIn: "Vergrößern", zoomOut: "Verkleinern", zoomAll: "Alles zeigen", startTag: "Start",
+    unlink: "Verbindung lösen", linkUsed: "Die Taste ist belegt – verbinde von einer leeren oder einer Ordner-Taste.", linkNoBack: "Verbunden. „{0}“ ist voll und hat deshalb keine Zurück-Taste.",
+    canvasHint: "Von einer Taste auf eine Seite ziehen verbindet · Linie klicken, dann Entf · Doppelklick öffnet die Seite · am Namen anordnen",
     gridHint: "Ziehen verschiebt (Strg: kopiert) · Doppelklick öffnet Ordner · Entf löscht · Strg+C, V, Z, S", ctrl: "Strg",
     title: "Einrichtung", intro: "Alles, was deckd braucht, von oben nach unten. OBS, Discord und Twitch erscheinen nur, wenn dein Ulanzi-Profil solche Tasten hat.",
     progress: "Bereit", progressOf: "{0} von {1}", again: "Erneut anmelden", recommended: "empfohlen", optional: "optional", copy: "Kopieren", copied: "Kopiert",

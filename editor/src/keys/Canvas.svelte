@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { arrange, CARD, layout, links, moveCard, type At } from "../lib/canvas";
-  import { SLOTS, type Action } from "../lib/doc";
+  import { arrange, CARD, layout, link, links, moveCard, type At } from "../lib/canvas";
+  import { deleteKey, SLOTS, type Action } from "../lib/doc";
   import { t } from "../lib/i18n";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
@@ -12,13 +12,16 @@
   const NUDGE: Record<string, At> = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] };
   type Drag =
     | { kind: "card"; page: string; x: number; y: number; from: At; to?: At }
-    | { kind: "pan"; x: number; y: number; from: At };
+    | { kind: "pan"; x: number; y: number; from: At }
+    | { kind: "link"; page: string; slot: string; to?: At; over?: string; ok?: boolean };
 
   let surface = $state<HTMLElement>();
   let pan = $state.raw<At>([24, 24]);
   let zoom = $state(1);
   let drag = $state.raw<Drag>();
   let pointed = $state("");
+  let picked = $state("");
+  let note = $state("");
 
   const doc = $derived(store.doc!);
   const places = $derived.by(() => {
@@ -43,6 +46,31 @@
   /** Pointing at a card or line brings its lines forward. */
   const near = (l: { id: string; page: string; to: string }) => l.id === pointed || l.page === pointed || l.to === pointed;
   const anyNear = $derived(lines.some(near));
+
+  const chosen = $derived(lines.find((l) => l.id === picked));
+  function unlink() {
+    if (chosen) store.change(deleteKey(doc, chosen.page, chosen.slot));
+    picked = "";
+  }
+  function keyboard(e: KeyboardEvent) {
+    if (e.key === "Delete" && chosen && !(e.target as Element)?.closest?.("input, textarea, select")) unlink();
+  }
+
+  const cardUnder = (e: Event) => (e.target as Element)?.closest?.("[data-card]")?.getAttribute("data-card") ?? undefined;
+  /** Where the pointer is on the surface, in card coordinates. */
+  function inWorld(e: PointerEvent): At {
+    const box = surface!.getBoundingClientRect();
+    return [(e.clientX - box.left - pan[0]) / zoom, (e.clientY - box.top - pan[1]) / zoom];
+  }
+
+  function grabKey(e: PointerEvent, page: string, slot: string) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    // Touch would keep every later event on this key.
+    (e.target as Element).releasePointerCapture?.(e.pointerId);
+    note = picked = "";
+    drag = { kind: "link", page, slot };
+  }
 
   const action = (id: string) => catalog.find((a) => a.id === id);
 
@@ -89,12 +117,14 @@
     e.preventDefault();
     (e.currentTarget as HTMLElement).focus();
     store.open(page);
+    note = picked = "";
     drag = { kind: "card", page, x: e.clientX, y: e.clientY, from: places[page] };
   }
 
   function grabSurface(e: PointerEvent) {
     if (e.button !== 0 || (e.target as Element).closest(".card, path")) return;
     e.preventDefault();
+    note = picked = "";
     drag = { kind: "pan", x: e.clientX, y: e.clientY, from: pan };
   }
 
@@ -102,12 +132,24 @@
     if (!drag) return;
     // The button was let go where no event reached us.
     if (!(e.buttons & 1)) return void (drag = undefined);
+    if (drag.kind === "link") {
+      const over = cardUnder(e);
+      const ok = over === drag.over ? drag.ok : !!over && ["linked", "noBack"].includes(link(doc, drag.page, drag.slot, over, "").result);
+      return void (drag = { ...drag, to: inWorld(e), over, ok });
+    }
     const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
     if (drag.kind === "pan") pan = [drag.from[0] + dx, drag.from[1] + dy];
     else if (drag.to || Math.hypot(dx, dy) > 3) drag = { ...drag, to: [drag.from[0] + dx / zoom, drag.from[1] + dy / zoom] };
   }
 
-  function release() {
+  function release(e: PointerEvent) {
+    const over = cardUnder(e);
+    if (drag?.kind === "link" && over) {
+      const made = link(doc, drag.page, drag.slot, over, t("backKey"));
+      if (made.result === "used") note = t("linkUsed");
+      else if (made.result !== "none") store.change(made.doc);
+      if (made.result === "noBack") note = t("linkNoBack", doc.pages[over].name);
+    }
     if (drag?.kind === "card" && drag.to) store.change(moveCard(doc, drag.page, drag.to));
     drag = undefined;
   }
@@ -119,7 +161,7 @@
   }
 </script>
 
-<svelte:window onpointermove={move} onpointerup={release} onpointercancel={() => (drag = undefined)} onblur={() => (drag = undefined)} />
+<svelte:window onkeydown={keyboard} onpointermove={move} onpointerup={release} onpointercancel={() => (drag = undefined)} onblur={() => (drag = undefined)} />
 
 <div class="board">
   <div class="toolbar">
@@ -136,16 +178,17 @@
     <div class="world" style:transform="translate({pan[0]}px, {pan[1]}px) scale({zoom})">
       <svg class="lines" width="1" height="1" aria-hidden="true">
         {#each lines as l (l.id)}
-          <g class:near={near(l)} class:dim={anyNear && !near(l)} style:color={l.colour}>
+          <g class:near={near(l) || picked === l.id} class:dim={anyNear && !near(l)} style:color={l.colour}>
             <path class="line" data-link={l.id} d={l.d} />
             <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <path class="hit" d={l.d} onpointerenter={() => (pointed = l.id)} onpointerleave={() => (pointed = "")} />
+            <path class="hit" d={l.d} onpointerdown={() => (picked = l.id)} onpointerenter={() => (pointed = l.id)} onpointerleave={() => (pointed = "")} />
           </g>
         {/each}
+        {#if drag?.kind === "link" && drag.to}<path class="dragging" d={curve(keyAt(drag.page, drag.slot), drag.to)} />{/if}
       </svg>
       {#each Object.entries(doc.pages) as [id, page] (id)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-        <div class="card" role="group" aria-label={page.name} data-card={id} class:selected={store.page === id}
+        <div class="card" role="group" aria-label={page.name} data-card={id} class:selected={store.page === id} class:target={drag?.kind === "link" && drag.over === id && drag.ok}
           style:left="{places[id][0]}px" style:top="{places[id][1]}px"
           onclick={() => store.open(id)} ondblclick={() => onopen(id)}
           onpointerenter={() => (pointed = id)} onpointerleave={() => (pointed = "")} onfocusin={() => (pointed = id)} onfocusout={() => (pointed = "")}>
@@ -159,7 +202,7 @@
               {@const drawn = action(k?.action ?? "")?.drawn}
               {@const picture = drawn?.icon ?? icons[k?.icons?.[0] ?? ""]}
               {@const label = k ? drawn?.title || k.title || action(k.action)?.name || k.action.split(".").pop()! : t("emptyKey")}
-              <span class="mini" class:empty={!k} data-key={slot} role="img" aria-label={label} title={label}>
+              <span class="mini" class:empty={!k} data-key={slot} role="img" aria-label={label} title={label} onpointerdown={(e) => grabKey(e, id, slot)}>
                 {#if k}{#if picture}<img src={picture} alt="" draggable="false" />{:else}{label.slice(0, 2)}{/if}{/if}
               </span>
             {/each}
@@ -172,6 +215,13 @@
           <circle class:dim={anyNear && !near(l)} style:color={l.colour} cx={keyAt(l.page, l.slot)[0] + 12} cy={keyAt(l.page, l.slot)[1] + 12} r="5" />
         {/each}
       </svg>
+      {#if chosen}
+        {@const from = keyAt(chosen.page, chosen.slot)}
+        <button type="button" class="secondary tool" id="unlink" style:left="{(from[0] + places[chosen.to][0]) / 2}px" style:top="{(from[1] + places[chosen.to][1] + 18) / 2}px"
+          onpointerdown={(e) => e.stopPropagation()} onclick={unlink}>{t("unlink")}</button>
+      {/if}
     </div>
   </div>
+  <p class="hint refused" role="status" id="canvas-note">{note}</p>
+  <p class="hint" id="canvas-hint">{t("canvasHint")}</p>
 </div>
