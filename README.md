@@ -76,6 +76,7 @@ Details: [Install](#install).
 | Keys in your Ulanzi profile | Under `deckd` |
 |---|---|
 | **Folders & Back** | Pages and navigation; the clock display opens a dashboard folder of your choice |
+| **Page per app** | The deck shows a page of your choice while a program (e.g. Photoshop) is in front, and returns when you leave it |
 | **Open, Website, Hotkey, Multimedia** | Programs, `.lnk` shortcuts, files, URLs (`steam://`, `discord://`), hotkeys, and media keys |
 | **Sound play / stop** | Plays the audio file; a second press stops it, or (key setting) plays it again on top |
 | **Voice changer** *(deckd's own keys)* | Voice effects on your microphone, and sounds into the voice chat, through [VB-CABLE](#voice-changer) |

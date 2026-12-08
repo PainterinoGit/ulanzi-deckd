@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { ui } from "../lib/api.svelte";
-  import { addFolder, deletePage, pageTree, renamePage, SLOTS } from "../lib/doc";
+  import { api, ui } from "../lib/api.svelte";
+  import { addApp, addFolder, deletePage, pageTree, removeApp, renamePage, SLOTS } from "../lib/doc";
   import { t } from "../lib/i18n";
   import Icon from "../lib/Icon.svelte";
   import type { Store } from "../lib/store.svelte";
@@ -14,6 +14,24 @@
     store.page;
     asking = false;
   });
+
+  const apps = $derived(doc.pages[store.page]?.apps ?? []);
+  let running = $state<{ value: string; label: string }[]>([]);
+  const offered = $derived(running.filter((r) => !apps.some((a) => a.toLowerCase() === r.value.toLowerCase())));
+  // Asked again on focus: a program started meanwhile should be there.
+  async function look() {
+    const r = await api("GET", "/api/editor/list/apps");
+    if (r.status === 200) running = r.data.items;
+  }
+  const ruled = $derived(store.page !== doc.start_page);
+  $effect(() => {
+    store.page;
+    if (ruled) void look();
+  });
+  function pick(select: HTMLSelectElement) {
+    if (select.value) store.change(addApp(doc, store.page, select.value));
+    select.value = "";
+  }
 
   function add() {
     if (!free) return;
@@ -45,7 +63,17 @@
       <label for="page-name">{t("pageName")}</label>
       <input type="text" id="page-name" value={doc.pages[store.page]?.name ?? ""} onchange={(e) => store.change(renamePage(doc, store.page, e.currentTarget.value))} />
     </div>
-    {#if store.page !== doc.start_page}
+    {#if ruled}
+      <div class="field">
+        <label for="app-add">{t("appsFor")}</label>
+        {#each apps as exe (exe)}
+          <button type="button" class="secondary wide" data-app={exe} aria-label="{t("appRemove")} {exe}" title="{t("appRemove")} {exe}" onclick={() => store.change(removeApp(doc, store.page, exe))}><span class="exe">{exe}</span>×</button>
+        {/each}
+        <select id="app-add" onfocus={look} onchange={(e) => pick(e.currentTarget)}>
+          <option value="">{t("appAdd")}</option>
+          {#each offered as r (r.value)}<option value={r.value}>{r.label}</option>{/each}
+        </select>
+      </div>
       {#if asking}
         <p class="hint">{t("deletePageAsk")}</p>
         <div class="row"><button type="button" class="danger" id="page-delete-yes" onclick={remove}>{t("delete")}</button><button type="button" class="secondary" onclick={() => (asking = false)}>{t("importNo")}</button></div>

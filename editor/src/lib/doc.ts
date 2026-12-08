@@ -11,7 +11,7 @@ export type Key = {
   icons: string[];
   [other: string]: any;
 };
-export type Page = { name: string; keys: Record<string, Key>; [other: string]: any };
+export type Page = { name: string; apps?: string[]; keys: Record<string, Key>; [other: string]: any };
 export type Clock = { view: "clock" | "date" | "stats" | "background" };
 export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number; standby_picture?: string; clock_background?: string; clock_folder?: string; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
 
@@ -109,6 +109,24 @@ export function addVoicePages(doc: Doc): Doc | null {
 
 export function renamePage(doc: Doc, id: string, name: string): Doc {
   return edit(doc, (d) => void (d.pages[id].name = name));
+}
+
+const without = (page: Page, exe: string) => {
+  const rest = (page.apps ?? []).filter((a) => a.toLowerCase() !== exe.toLowerCase());
+  if (rest.length) page.apps = rest;
+  else delete page.apps;
+};
+
+/** The deck shows this page while the program is in front; a program has one page. */
+export function addApp(doc: Doc, id: string, exe: string): Doc {
+  return edit(doc, (d) => {
+    Object.values(d.pages).forEach((p) => without(p, exe));
+    d.pages[id].apps = [...(d.pages[id].apps ?? []), exe];
+  });
+}
+
+export function removeApp(doc: Doc, id: string, exe: string): Doc {
+  return edit(doc, (d) => without(d.pages[id], exe));
 }
 
 /** Removes a page and the folder keys that open it. */

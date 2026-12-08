@@ -153,6 +153,8 @@
   .panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
   .pages { padding: var(--s4) var(--s3); border-right: 1px solid var(--line); }
   .pages .foot { margin-top: auto; display: grid; gap: var(--s2); border-top: 1px solid var(--line); padding-top: var(--s3); }
+  .pages .exe { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pages select { width: 100%; min-width: 0; }
   .item { width: 100%; min-height: 36px; padding: 6px 10px; text-align: left; background: transparent; color: var(--text-dim); font-weight: 500; font-size: 14px; border: 1px solid transparent; }
   .item:hover { background: var(--card); color: var(--text); }
   .item.selected { background: var(--muted); color: var(--text); }

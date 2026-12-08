@@ -45,6 +45,24 @@ afterEach(() => {
 });
 
 describe("keys view", () => {
+  it("gives a page its programs, not the start page", async () => {
+    const p = profileFile();
+    await open({ ...routes(p), "GET /api/editor/list/apps": { items: [{ value: "Photoshop.exe", label: "Photoshop.exe" }] } });
+    expect($("#app-add")).toBeNull();
+    await fireEvent.click($('[data-page="sub"]'));
+    await settle();
+    await fireEvent.change($("#app-add"), { target: { value: "Photoshop.exe" } });
+    await settle();
+    expect($('button[data-app="Photoshop.exe"]')).not.toBeNull();
+    expect($<HTMLSelectElement>("#app-add").value).toBe("");
+    expect($('#app-add option[value="Photoshop.exe"]')).toBeNull();
+    await save();
+    expect(p.file.doc.pages.sub.apps).toEqual(["Photoshop.exe"]);
+    await fireEvent.click($('button[data-app="Photoshop.exe"]'));
+    await settle();
+    expect($('button[data-app="Photoshop.exe"]')).toBeNull();
+  });
+
   it("shows the start page as a grid of 13 keys", async () => {
     await open(routes());
     expect(document.querySelectorAll("[data-slot]")).toHaveLength(13);

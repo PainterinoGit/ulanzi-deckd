@@ -1,10 +1,21 @@
 import { describe, expect, it } from "vitest";
+import { addApp, removeApp } from "../src/lib/doc";
 import { addFolder, addKey, copyKey, deleteKey, deletePage, moveKey, pageTree, renamePage, SLOTS } from "../src/lib/doc";
 import { mergeParams, updateKey as changed } from "../src/lib/doc";
 import { sample as base } from "./sample";
 import { action, sample } from "./sample";
 
 describe("document operations", () => {
+  it("gives a program to one page only", () => {
+    const a = addApp(sample(), "sub", "Photoshop.exe");
+    expect(a.pages.sub.apps).toEqual(["Photoshop.exe"]);
+    const other = addFolder(a, "main", "2_2", "Other");
+    const b = addApp(other.doc, other.page, "photoshop.exe");
+    expect(b.pages[other.page].apps).toEqual(["photoshop.exe"]);
+    expect("apps" in b.pages.sub).toBe(false);
+    expect("apps" in removeApp(b, other.page, "photoshop.exe").pages[other.page]).toBe(false);
+  });
+
   it("offers the 13 keys, never the display", () => {
     expect(SLOTS).toHaveLength(13);
     expect(SLOTS).not.toContain("3_2");
