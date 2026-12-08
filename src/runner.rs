@@ -58,6 +58,8 @@ pub struct Runner {
     standby_sent: Option<String>,
     /// The PC is locked and the deck has been told.
     asleep: bool,
+    /// The program last seen in front.
+    front: Option<String>,
     history: std::collections::HashMap<String, Vec<f64>>,
     /// Pictures plugins drew, per page and key, with the action they belong to.
     plugin_views: std::collections::HashMap<(String, KeyId), (String, KeyView)>,
@@ -206,7 +208,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -303,6 +305,35 @@ impl Runner {
             self.deck.as_mut().expect("connected").update_keys(&changed)?;
         }
         Ok(())
+    }
+
+    /// The current page is another one now.
+    fn show_current(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
+        self.poll_mute(os);
+        self.poll_voice(os);
+        self.enter_claude(os);
+        self.arrange_plugins(os);
+        let views = self.page_views();
+        self.deck.as_mut().expect("connected").show_page(&views)
+    }
+
+    /// Another program in front: its page, or back from the last one's. Between changes the deck is the user's.
+    fn follow_app(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
+        let Some(front) = os.foreground() else { return Ok(()) };
+        if self.front.as_ref() == Some(&front) {
+            return Ok(());
+        }
+        // The start page takes no rule; a program named twice by hand gets the lowest page ID every time.
+        let page = self.profile.pages.iter()
+            .filter(|(id, p)| **id != self.profile.start_page && p.apps.iter().any(|a| a.eq_ignore_ascii_case(&front)))
+            .map(|(id, _)| id.as_str()).min();
+        let changed = self.nav.app(page);
+        self.front = Some(front);
+        if !changed {
+            return Ok(());
+        }
+        tracing::debug!("page {} for the program in front", self.nav.current());
+        self.show_current(os)
     }
 
     /// Waits up to `READ_TIMEOUT` for the deck.
@@ -709,6 +740,7 @@ impl Runner {
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
         }
+        self.follow_app(os)?;
         // A new profile may have changed what the display shows.
         let mut alive_due = redraw || self.last_alive.elapsed() >= KEEP_ALIVE;
         let input = self.wait_input(os)?;
@@ -751,14 +783,7 @@ impl Runner {
                 }
                 let pages = &self.profile.pages;
                 match actions::press(&def, &mut self.nav, os, &|p| pages.contains_key(p)) {
-                    Outcome::PageChanged => {
-                        self.poll_mute(os);
-                        self.poll_voice(os);
-                        self.enter_claude(os);
-                        self.arrange_plugins(os);
-                        let views = self.page_views();
-                        self.deck.as_mut().expect("connected").show_page(&views)?;
-                    }
+                    Outcome::PageChanged => self.show_current(os)?,
                     Outcome::StateChanged => {
                         self.poll_mute(os);
                         self.redraw_mute()?;
@@ -1339,6 +1364,43 @@ mod tests {
         r.step(&mut open, false, &mut os, &time);
         let m = mock.borrow();
         assert_eq!((m.slept, m.shown.len(), m.display.len()), (1, 2, 1), "the page and the clock come back at once");
+    }
+
+    #[derive(Default)]
+    struct FrontOs { front: Option<String> }
+    impl Os for FrontOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn foreground(&mut self) -> Option<String> { self.front.clone() }
+    }
+
+    #[test]
+    fn program_in_front_shows_its_page() {
+        let (mut r, mock, _) = setup();
+        let mut os = FrontOs::default();
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        let time = || "12:00:00".to_string();
+        let start = r.nav.current().to_string();
+        let mut others: Vec<String> = r.profile.pages.keys().filter(|p| **p != start).cloned().collect();
+        others.sort();
+        for id in [&start, &others[0], &others[1]] {
+            r.profile.pages.get_mut(id).unwrap().apps = vec!["photoshop.exe".into()];
+        }
+        r.step(&mut open, false, &mut os, &time);
+        let shown = mock.borrow().shown.len();
+        os.front = Some("Photoshop.exe".into());
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(r.nav.current(), others[0], "any case; not the start page; lowest ID");
+        assert_eq!(mock.borrow().shown.len(), shown + 1);
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(mock.borrow().shown.len(), shown + 1, "same program: nothing");
+        os.front = None;
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(r.nav.current(), others[0], "unknown: no change");
+        os.front = Some("explorer.exe".into());
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(r.nav.current(), start);
     }
 
     #[test]

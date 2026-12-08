@@ -7,6 +7,7 @@ mod claude;
 mod config;
 mod device;
 mod discord;
+mod foreground;
 mod guard;
 mod install;
 mod key;

@@ -132,6 +132,8 @@ pub struct Page {
     /// Only for humans (and the later editor); references use the page IDs.
     pub name: String,
     pub keys: BTreeMap<KeyId, KeyDef>,
+    /// Programs (exe names) in front of which the deck shows this page.
+    pub apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

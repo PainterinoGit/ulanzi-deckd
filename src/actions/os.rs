@@ -4,6 +4,10 @@ pub trait Os {
     fn locked(&mut self) -> bool {
         false
     }
+    /// Exe name of the program in front.
+    fn foreground(&mut self) -> Option<String> {
+        None
+    }
     /// ShellExecute "open": exe, .lnk, file, URL or protocol (steam://, discord://).
     fn shell_open(&mut self, target: &str) -> anyhow::Result<()>;
     /// Press all keys in order, release in reverse.
@@ -145,6 +149,9 @@ impl Os for WinOs {
             self.lock_asked = Some((std::time::Instant::now(), session_locked()));
         }
         self.lock_asked.is_some_and(|(_, l)| l)
+    }
+    fn foreground(&mut self) -> Option<String> {
+        crate::foreground::current()
     }
     fn obs(&mut self, kind: &str, data: serde_json::Value) -> anyhow::Result<()> {
         self.obs.as_ref().ok_or_else(|| anyhow::anyhow!("OBS client not started"))?.send(kind, data);
