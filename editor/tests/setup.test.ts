@@ -135,3 +135,18 @@ describe("setup drafts", () => {
     expect($<HTMLInputElement>("#d-secret").value).toBe("");
   });
 });
+
+describe("mcp", () => {
+  it("is off until the user switches it on and then shows how to connect", async () => {
+    const exe = "C:\apps\deckd.exe";
+    const s = service({ "GET /api/status": status(), "GET /api/mcp": { on: false, exe }, "POST /api/mcp": { on: true, exe } });
+    await open();
+    const box = $<HTMLInputElement>("#mcp-on");
+    expect(box.checked).toBe(false);
+    expect($("#mcp-how")).toBeNull();
+    await fireEvent.click(box);
+    await settle();
+    expect(s.posts("/api/mcp")[0].body).toEqual({ on: true });
+    expect($("#mcp-how").textContent).toContain(`claude mcp add --scope user deckd -- "${exe}" --mcp`);
+  });
+});

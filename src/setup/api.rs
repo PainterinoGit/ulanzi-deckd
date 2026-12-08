@@ -166,6 +166,11 @@ impl Api {
                 }
                 None => return bad_json(),
             },
+            ("GET", "/api/mcp") => Ok(self.mcp_json()),
+            ("POST", "/api/mcp") => match parsed().and_then(|v| v["on"].as_bool()) {
+                Some(on) => self.set_mcp(on).map(|()| self.mcp_json()),
+                None => return bad_json(),
+            },
             ("GET", "/api/voice") => Ok(self.voice.view(&self.config_path())),
             ("POST", "/api/voice") => match parsed() {
                 Some(v) => match self.voice.change(&self.config_path(), &v) {
@@ -399,6 +404,20 @@ impl Api {
 
     fn config_path(&self) -> PathBuf {
         self.paths.deckd_dir.join("deckd.toml")
+    }
+
+    fn mcp_json(&self) -> serde_json::Value {
+        json!({"on": crate::config::load(&self.config_path()).mcp.enabled, "exe": self.paths.installed_exe.display().to_string()})
+    }
+
+    fn set_mcp(&self, on: bool) -> anyhow::Result<()> {
+        if on {
+            // Assistants get the installed copy, as Claude Code does.
+            self.copy_to_installed()?;
+        }
+        let mut c = crate::config::load_checked(&self.config_path()).map_err(anyhow::Error::msg)?;
+        c.mcp.enabled = on;
+        c.save(&self.config_path())
     }
 
     fn status_json(&mut self) -> serde_json::Value {
@@ -692,6 +711,23 @@ mod tests {
         let (_, v) = json(api.handle("POST", "/api/claude", br#"{"on":false}"#));
         assert_eq!(v["connected"], false);
         assert_eq!(api.handle("POST", "/api/claude", b"{}").0, 400);
+    }
+
+    #[test]
+    fn mcp_switch() {
+        let e = Env::new("mcp");
+        let mut api = e.api();
+        std::fs::write(&api.paths.current_exe, b"x").unwrap();
+        let (code, v) = json(api.handle("GET", "/api/mcp", b""));
+        assert_eq!((code, v["on"].as_bool()), (200, Some(false)));
+        assert!(v["exe"].as_str().unwrap().ends_with("deckd.exe"), "{v}");
+        let (code, v) = json(api.handle("POST", "/api/mcp", br#"{"on":true}"#));
+        assert_eq!((code, v["on"].as_bool()), (200, Some(true)), "{v}");
+        // The assistant starts the installed copy.
+        assert_eq!(std::fs::read(&api.paths.installed_exe).unwrap(), b"x");
+        assert!(crate::config::load(&api.config_path()).mcp.enabled);
+        assert_eq!(json(api.handle("POST", "/api/mcp", br#"{"on":false}"#)).1["on"], false);
+        assert_eq!(api.handle("POST", "/api/mcp", b"{}").0, 400);
     }
 
     #[test]

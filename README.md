@@ -36,6 +36,7 @@
   <a href="#voice-changer">Voice changer</a> ·
   <a href="#plugins-early">Plugins</a> ·
   <a href="#claude-code">Claude Code</a> ·
+  <a href="#ai-assistants-mcp">AI assistants</a> ·
   <a href="#troubleshooting--bug-reports">Bug reports</a> ·
   <a href="#support">Support</a>
 </p>
@@ -210,6 +211,17 @@ Open the editor, go to a page with Claude keys (the AI page) and press **Connect
 
 ---
 
+## AI assistants (MCP)
+
+An assistant that speaks MCP can set up pages and keys for you ("put my OBS scenes on a new page"). It is off until you switch it on under **Setup → AI assistants**, which also shows the command for Claude Code. The assistant starts `deckd.exe --mcp` itself and talks to it over stdin/stdout: no port, no token.
+
+- It can add pages, label keys, set SVG icons, move keys and use the built-in page, audio, media, OBS, Discord, monitor, voice and Claude status actions.
+- Keys for programs, files, links, hotkeys, sounds, plugins and Claude's Allow / Deny are yours: it can move them, but not create, change or delete them, and it does not see their settings.
+- Before the first change of a session the profile is copied to `profile.before-mcp.json`.
+- This limits the MCP server only. A program that can already write your files can edit the profile without it.
+
+---
+
 ## Make deckd independent of Ulanzi Studio
 
 Take your profile over once via **Take over profile** on the setup page, **Settings** in the editor, or `deckd --import-profile`.
@@ -241,6 +253,10 @@ folder = "Dashboard"
 # Voice changer (the setup page manages this): on, and the id of your real microphone.
 enabled = false
 microphone = ""
+
+[mcp]
+# AI assistants may read and change pages and keys; keys that start programs stay yours.
+enabled = false
 
 [log]
 # "debug" enables detailed logging on every start (the switch in the settings lasts until restart).

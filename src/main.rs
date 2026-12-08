@@ -13,6 +13,7 @@ mod install;
 mod key;
 mod live;
 mod log;
+mod mcp;
 mod nav;
 mod obs;
 mod plugins;
@@ -53,6 +54,13 @@ fn main() -> anyhow::Result<()> {
     // The guard of the default microphone: no log (only the service writes it), no single-instance lock.
     if std::env::args().nth(1).as_deref() == Some(voice::guard::OPTION) {
         voice::guard::run(std::io::stdin().lock(), voice::restore_windows_default);
+        return Ok(());
+    }
+    // An AI assistant runs this and talks over the pipes: no log and no single-instance lock.
+    if std::env::args().nth(1).as_deref() == Some(mcp::OPTION) {
+        // Without the variable there is no profile: never a relative folder, which a project could fill.
+        let dir = deckd_dir()?;
+        mcp::Server::new(dir).run(std::io::stdin().lock(), &mut std::io::stdout().lock());
         return Ok(());
     }
     // Claude Code runs these for its hooks and status line: they only talk to the running deckd.

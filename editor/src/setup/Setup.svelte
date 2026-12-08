@@ -7,6 +7,7 @@
   import Step from "./Step.svelte";
   import Update from "./Update.svelte";
   import Voice from "./Voice.svelte";
+  import Mcp from "./Mcp.svelte";
 
   type Cls = "" | "ok" | "wait" | "bad";
   type Line = { cls: Cls; text: string };
@@ -291,6 +292,8 @@
   </Step>
 
   <Voice {unsaved} beat={s} />
+
+  <Mcp />
 
   <Update {unsaved} />
 

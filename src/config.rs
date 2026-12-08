@@ -11,6 +11,14 @@ pub struct Config {
     pub log: LogCfg,
     pub plugins: PluginsCfg,
     pub voice: VoiceCfg,
+    pub mcp: McpCfg,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct McpCfg {
+    /// AI assistants may read and change pages and keys (`deckd.exe --mcp`).
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -113,7 +121,7 @@ pub fn load_checked(path: &std::path::Path) -> Result<Config, String> {
 
 /// Keys in the file that deckd does not know ("section.key"), for a warning in the log.
 pub fn unknown_keys(text: &str) -> Vec<String> {
-    const KNOWN: [&str; 10] = ["discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone", "voice.playback_before", "voice.communications", "voice.playback_communications_before"];
+    const KNOWN: [&str; 11] = ["mcp.enabled", "discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone", "voice.playback_before", "voice.communications", "voice.playback_communications_before"];
     let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
     let mut out = Vec::new();
     for (section, v) in &table {
@@ -157,7 +165,10 @@ impl Config {
              playback_before = {}\n\
              # Communications devices that differ from the main ones.\n\
              communications = {}\n\
-             playback_communications_before = {}\n",
+             playback_communications_before = {}\n\n\
+             [mcp]\n\
+             # AI assistants may read and change pages and keys; keys that start programs stay yours.\n\
+             enabled = {}\n",
             toml::Value::String(self.clock.folder.clone()),
             toml::Value::String(self.twitch.client_id.clone()),
             toml::Value::String(self.log.level.clone()),
@@ -167,6 +178,7 @@ impl Config {
             toml::Value::String(self.voice.playback_before.clone()),
             toml::Value::String(self.voice.communications.clone()),
             toml::Value::String(self.voice.playback_communications_before.clone()),
+            self.mcp.enabled,
         );
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -241,7 +253,7 @@ mod tests {
     #[test]
     fn saved_file_has_comments_and_loads_back() {
         let p = tmp("save", None);
-        let c = Config { plugins: Default::default(), voice: Default::default(),
+        let c = Config { plugins: Default::default(), voice: Default::default(), mcp: McpCfg { enabled: true },
             discord: DiscordCfg { output_devices: vec!["Kopfhörer (Realtek".into(), "a \"quoted\" name".into()] },
             clock: ClockCfg { folder: "Dash".into() },
             twitch: TwitchCfg { client_id: "abc123".into() },

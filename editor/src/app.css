@@ -160,6 +160,7 @@
   .prefs input[type="text"] { flex: 1; min-width: 160px; }
   .prefs .kofi { align-self: flex-start; padding: var(--s2) var(--s3); border-radius: 8px; background: #ff5e5b; color: #111; font-weight: 600; text-decoration: none; }
   .claude { margin-top: var(--s3); padding: var(--s4); text-align: left; }
+  code.command { user-select: all; overflow-wrap: anywhere; }
 
   /* Key editor: pages | deck | inspector, each scrolling on its own */
   fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
