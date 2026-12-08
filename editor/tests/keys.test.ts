@@ -51,11 +51,13 @@ describe("keys view", () => {
     expect($("#app-add")).toBeNull();
     await fireEvent.click($('[data-page="sub"]'));
     await settle();
-    await fireEvent.change($("#app-add"), { target: { value: "Photoshop.exe" } });
+    // Not a <select>: there an arrow key alone would already add a program.
+    expect($("#app-add").tagName).toBe("DETAILS");
+    await fireEvent.click($('button[data-offer="Photoshop.exe"]'));
     await settle();
     expect($('button[data-app="Photoshop.exe"]')).not.toBeNull();
-    expect($<HTMLSelectElement>("#app-add").value).toBe("");
-    expect($('#app-add option[value="Photoshop.exe"]')).toBeNull();
+    expect($<HTMLDetailsElement>("#app-add").open).toBe(false);
+    expect($('button[data-offer="Photoshop.exe"]')).toBeNull();
     await save();
     expect(p.file.doc.pages.sub.apps).toEqual(["Photoshop.exe"]);
     await fireEvent.click($('button[data-app="Photoshop.exe"]'));

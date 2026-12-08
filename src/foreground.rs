@@ -31,6 +31,11 @@ pub fn current() -> Option<String> {
     if window.is_null() { None } else { exe(window) }
 }
 
+/// Windows' own window hosts: not programs anyone would give a page.
+fn offered(name: &str) -> bool {
+    !["TextInputHost.exe", "ApplicationFrameHost.exe"].iter().any(|h| h.eq_ignore_ascii_case(name))
+}
+
 /// Programs with a window on the desktop or the taskbar, by name.
 pub fn open() -> Vec<String> {
     unsafe extern "system" fn each(window: HWND, found: LPARAM) -> windows_sys::core::BOOL {
@@ -40,7 +45,7 @@ pub fn open() -> Vec<String> {
             IsWindowVisible(window) != 0 && GetWindowTextLengthW(window) > 0 && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
         };
         if listed {
-            found.extend(exe(window));
+            found.extend(exe(window).filter(|n| offered(n)));
         }
         1
     }
@@ -50,4 +55,14 @@ pub fn open() -> Vec<String> {
     found.sort_by_key(|n| n.to_ascii_lowercase());
     found.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     found
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn windows_own_hosts_are_not_offered() {
+        assert!(!super::offered("TextInputHost.exe"));
+        assert!(!super::offered("applicationframehost.exe"));
+        assert!(super::offered("Photoshop.exe"));
+    }
 }

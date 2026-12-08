@@ -154,7 +154,8 @@
   .pages { padding: var(--s4) var(--s3); border-right: 1px solid var(--line); }
   .pages .foot { margin-top: auto; display: grid; gap: var(--s2); border-top: 1px solid var(--line); padding-top: var(--s3); }
   .pages .exe { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pages select { width: 100%; min-width: 0; }
+  .pages summary { cursor: pointer; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 14px; }
+  .pages details .item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item { width: 100%; min-height: 36px; padding: 6px 10px; text-align: left; background: transparent; color: var(--text-dim); font-weight: 500; font-size: 14px; border: 1px solid transparent; }
   .item:hover { background: var(--card); color: var(--text); }
   .item.selected { background: var(--muted); color: var(--text); }

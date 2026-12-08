@@ -18,7 +18,7 @@
   const apps = $derived(doc.pages[store.page]?.apps ?? []);
   let running = $state<{ value: string; label: string }[]>([]);
   const offered = $derived(running.filter((r) => !apps.some((a) => a.toLowerCase() === r.value.toLowerCase())));
-  // Asked again on focus: a program started meanwhile should be there.
+  // Asked again on opening: a program started meanwhile should be there.
   async function look() {
     const r = await api("GET", "/api/editor/list/apps");
     if (r.status === 200) running = r.data.items;
@@ -28,9 +28,14 @@
     store.page;
     if (ruled) void look();
   });
-  function pick(select: HTMLSelectElement) {
-    if (select.value) store.change(addApp(doc, store.page, select.value));
-    select.value = "";
+  let picking = $state(false);
+  $effect(() => {
+    store.page;
+    picking = false;
+  });
+  function pick(exe: string) {
+    picking = false;
+    store.change(addApp(doc, store.page, exe));
   }
 
   function add() {
@@ -65,14 +70,14 @@
     </div>
     {#if ruled}
       <div class="field">
-        <label for="app-add">{t("appsFor")}</label>
+        <span>{t("appsFor")}</span>
         {#each apps as exe (exe)}
           <button type="button" class="secondary wide" data-app={exe} aria-label="{t("appRemove")} {exe}" title="{t("appRemove")} {exe}" onclick={() => store.change(removeApp(doc, store.page, exe))}><span class="exe">{exe}</span>×</button>
         {/each}
-        <select id="app-add" onfocus={look} onchange={(e) => pick(e.currentTarget)}>
-          <option value="">{t("appAdd")}</option>
-          {#each offered as r (r.value)}<option value={r.value}>{r.label}</option>{/each}
-        </select>
+        <details id="app-add" bind:open={picking} ontoggle={() => picking && look()}>
+          <summary>{t("appAdd")}</summary>
+          {#each offered as r (r.value)}<button type="button" class="item" data-offer={r.value} onclick={() => pick(r.value)}>{r.label}</button>{/each}
+        </details>
       </div>
       {#if asking}
         <p class="hint">{t("deletePageAsk")}</p>
