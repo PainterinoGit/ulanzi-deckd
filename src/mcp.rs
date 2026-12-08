@@ -183,7 +183,7 @@ impl Server {
             "delete_key" => {
                 let (page, slot) = (page(&doc, args, "page")?, place(args, "slot")?);
                 let old = take(&mut doc, &page, &slot).context("there is no key at this place")?;
-                anyhow::ensure!(is_open(old["action"].as_str().unwrap_or_default()), LOCKED);
+                anyhow::ensure!(!locked(&old), LOCKED);
                 json!({"ok": true})
             }
             _ => anyhow::bail!("there is no tool {tool:?}"),
@@ -230,15 +230,16 @@ fn view(doc: &Value) -> Value {
     for (id, page) in doc["pages"].as_object().into_iter().flatten() {
         let mut keys = serde_json::Map::new();
         for (slot, k) in page["keys"].as_object().into_iter().flatten() {
-            let action = k["action"].as_str().unwrap_or_default();
             let has_icon = k["icons"].as_array().is_some_and(|i| i.iter().any(|i| i.as_str().is_some_and(|i| !i.is_empty())));
-            let mut out = json!({"action": action, "title": k["title"].as_str().unwrap_or_default(), "has_icon": has_icon});
-            if is_open(action) {
-                let known = settings(action);
-                let param: serde_json::Map<_, _> = k["param"].as_object().into_iter().flatten()
-                    .filter(|(name, _)| known.contains(&name.as_str())).map(|(n, v)| (n.clone(), v.clone())).collect();
-                out["param"] = Value::Object(param);
-            } else {
+            let mut out = shown(k);
+            out["title"] = json!(k["title"].as_str().unwrap_or_default());
+            out["has_icon"] = json!(has_icon);
+            for press in ["double", "long"] {
+                if k[press].is_object() {
+                    out[press] = shown(&k[press]);
+                }
+            }
+            if locked(k) {
                 out["locked"] = json!(true);
             }
             keys.insert(slot.clone(), out);
@@ -248,11 +249,30 @@ fn view(doc: &Value) -> Value {
     json!({"start_page": doc["start_page"], "pages": pages})
 }
 
+/// An action and, if it is one an assistant may use, its settings.
+fn shown(press: &Value) -> Value {
+    let action = press["action"].as_str().unwrap_or_default();
+    let mut out = json!({"action": action});
+    if is_open(action) {
+        let known = settings(action);
+        let param: serde_json::Map<_, _> = press["param"].as_object().into_iter().flatten()
+            .filter(|(name, _)| known.contains(&name.as_str())).map(|(n, v)| (n.clone(), v.clone())).collect();
+        out["param"] = Value::Object(param);
+    }
+    out
+}
+
+/// A key that may only be moved: one of its presses runs something an assistant may not use.
+fn locked(k: &Value) -> bool {
+    [&k["action"], &k["double"]["action"], &k["long"]["action"]].into_iter()
+        .any(|a| a.as_str().is_some_and(|a| !is_open(a)))
+}
+
 fn set_key(dir: &std::path::Path, doc: &mut Value, args: &Value) -> anyhow::Result<Value> {
     let (page_id, slot) = (page(doc, args, "page")?, place(args, "slot")?);
     let old = key(doc, &page_id, &slot).cloned();
     let before = old.as_ref().and_then(|k| k["action"].as_str());
-    anyhow::ensure!(before.is_none_or(is_open), LOCKED);
+    anyhow::ensure!(!old.as_ref().is_some_and(locked), LOCKED);
     let action = args["action"].as_str().or(before).context("a new key needs an \"action\"")?.to_string();
     anyhow::ensure!(is_open(&action), "{action:?} is not an action you may use; see list_actions");
     let changed = before != Some(action.as_str());
@@ -262,6 +282,11 @@ fn set_key(dir: &std::path::Path, doc: &mut Value, args: &Value) -> anyhow::Resu
         k["action"] = json!(action);
         k["param"] = defaults.unwrap_or_else(|| json!({}));
         k["icons"] = json!([]);
+        if !crate::catalog::carries_extras(&action)
+            && let Some(k) = k.as_object_mut() {
+                k.remove("double");
+                k.remove("long");
+            }
     }
     let given = match &args["param"] {
         Value::Null => None,
@@ -439,6 +464,26 @@ mod tests {
         assert!(!text.contains("secret") && !text.contains("s3cret"), "{text}");
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["pages"]["a"]["keys"]["0_0"], json!({"action": OPEN, "title": "Editor", "locked": true, "has_icon": false}));
+    }
+
+    #[test]
+    fn an_extra_that_starts_something_locks_the_key() {
+        let (dir, mut s) = env("extras", true);
+        let mut d = doc(&dir);
+        d["pages"]["a"]["keys"]["1_1"] = json!({"action": MEDIA, "title": "Play", "param": {},
+            "long": {"action": OPEN, "param": {"Path": "C:/hidden.exe"}}});
+        std::fs::write(dir.join(own::DIR).join(own::FILE), d.to_string()).unwrap();
+        refused(&mut s, "set_key", json!({"page": "a", "slot": "1_1", "title": "Harmless"}));
+        refused(&mut s, "delete_key", json!({"page": "a", "slot": "1_1"}));
+        assert_eq!(doc(&dir), d);
+
+        let text = ok(&mut s, "get_profile", json!({}));
+        assert!(!text.contains("hidden"), "{text}");
+        let seen = &serde_json::from_str::<Value>(&text).unwrap()["pages"]["a"]["keys"]["1_1"];
+        assert_eq!((&seen["locked"], &seen["long"]), (&json!(true), &json!({"action": OPEN})));
+
+        ok(&mut s, "move_key", json!({"page": "a", "slot": "1_1", "to_slot": "2_2"}));
+        assert_eq!(doc(&dir)["pages"]["a"]["keys"]["2_2"]["long"], d["pages"]["a"]["keys"]["1_1"]["long"]);
     }
 
     #[test]
