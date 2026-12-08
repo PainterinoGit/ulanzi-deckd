@@ -509,7 +509,7 @@ impl Runner {
         let key = self.profile.pages.values().flat_map(|p| p.keys.values()).find(|k| k.action == FOLDER && k.title == name).cloned();
         let dash = key.or_else(|| {
             let id = self.profile.pages.iter().find(|(_, p)| p.name == name)?.0;
-            Some(crate::profile::KeyDef { action: FOLDER.into(), param: serde_json::json!({"ProfileUUID": id}), title: name.clone(), font: serde_json::Value::Null, icons: vec![] })
+            Some(crate::profile::KeyDef { action: FOLDER.into(), param: serde_json::json!({"ProfileUUID": id}), title: name.clone(), font: serde_json::Value::Null, icons: vec![], double: None, long: None })
         })?;
         if dash.param["ProfileUUID"].as_str() == Some(self.nav.current()) {
             Some(crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.back".into(), ..dash })
@@ -901,7 +901,7 @@ mod tests {
     fn voice_setup() -> (Runner, Rc<RefCell<MockDeck>>, VoiceOs, impl FnMut(&mut Runner, &mut VoiceOs)) {
         let (mut r, mock, _) = setup();
         let page = r.nav.current().to_string();
-        let def = crate::profile::KeyDef { action: "com.deckd.voice.echo".into(), param: json!({}), title: String::new(), font: json!({}), icons: vec![] };
+        let def = crate::profile::KeyDef { action: "com.deckd.voice.echo".into(), param: json!({}), title: String::new(), font: json!({}), icons: vec![], double: None, long: None };
         r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
         let os = VoiceOs { state: crate::voice::State { enabled: true, available: true, ..Default::default() } };
         let m = mock.clone();
@@ -925,7 +925,7 @@ mod tests {
     fn deck_redraws_claude_keys_when_the_state_changes() {
         let (mut r, mock, _) = setup();
         let page = r.nav.current().to_string();
-        let def = crate::profile::KeyDef { action: "com.deckd.claude.session".into(), param: json!({"slot": "1"}), title: String::new(), font: json!({}), icons: vec![] };
+        let def = crate::profile::KeyDef { action: "com.deckd.claude.session".into(), param: json!({"slot": "1"}), title: String::new(), font: json!({}), icons: vec![], double: None, long: None };
         r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
         let m = mock.clone();
         let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
@@ -945,7 +945,7 @@ mod tests {
         let (mut r, mock, _) = setup();
         let page = r.nav.current().to_string();
         let other = r.profile.pages.keys().find(|p| **p != page).unwrap().clone();
-        let def = crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.folder".into(), param: json!({"ProfileUUID": other}), title: String::new(), font: json!({}), icons: vec![] };
+        let def = crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.folder".into(), param: json!({"ProfileUUID": other}), title: String::new(), font: json!({}), icons: vec![], double: None, long: None };
         r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
         let m = mock.clone();
         let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
@@ -1497,7 +1497,7 @@ mod tests {
     fn with_plugin_key() -> (Runner, Rc<RefCell<MockDeck>>, PluginOs) {
         let (mut r, mock, _) = setup();
         let page = r.nav.current().to_string();
-        let def = crate::profile::KeyDef { action: PLUGIN.into(), param: serde_json::Value::Null, title: "P".into(), font: serde_json::Value::Null, icons: vec![] };
+        let def = crate::profile::KeyDef { action: PLUGIN.into(), param: serde_json::Value::Null, title: "P".into(), font: serde_json::Value::Null, icons: vec![], double: None, long: None };
         r.profile.pages.get_mut(&page).unwrap().keys.insert(PK, def);
         (r, mock, PluginOs::default())
     }

@@ -87,6 +87,18 @@ pub fn catalog() -> &'static [Action] {
     ALL.get_or_init(build)
 }
 
+/// A key with this action may have a double and a long press: not push-to-talk and plugins, which need
+/// the press and the release themselves.
+pub fn carries_extras(id: &str) -> bool {
+    id != "com.buzs.ulanzideck.discord.pushtotalk" && catalog().iter().any(|a| a.id == id)
+}
+
+/// May run on a double or long press: it does something, and it is not Claude's Allow or Deny.
+pub fn extra_ok(id: &str) -> bool {
+    carries_extras(id) && !matches!(id, "com.deckd.claude.allow" | "com.deckd.claude.deny")
+        && catalog().iter().any(|a| a.id == id && !a.display)
+}
+
 /// The key as the deck draws it, with sample values (sound on, 42 %).
 fn drawn(id: &str) -> Option<Drawn> {
     use base64::Engine;
@@ -104,7 +116,7 @@ fn drawn(id: &str) -> Option<Drawn> {
             five_hour: usage,
             seven_day: usage,
         };
-        let def = crate::profile::KeyDef { action: id.into(), param: json!({}), title: String::new(), font: Value::Null, icons: vec![] };
+        let def = crate::profile::KeyDef { action: id.into(), param: json!({}), title: String::new(), font: Value::Null, icons: vec![], double: None, long: None };
         crate::live::claude_view(&def, &view)
     } else if id.ends_with("obsstudio.audiomixer") {
         crate::live::mic_view(false, &font)
@@ -261,6 +273,19 @@ mod tests {
     use super::*;
     use crate::actions::{self, Os, Outcome};
 
+    #[test]
+    fn who_may_have_extras() {
+        const PTT: &str = "com.buzs.ulanzideck.discord.pushtotalk";
+        const CPU: &str = "com.ulanzi.ulanzistudio.sysmon.cpu";
+        for id in ["com.ulanzi.ulanzideck.page.folder", "com.ulanzi.ulanzideck.system.open"] {
+            assert!(extra_ok(id) && carries_extras(id), "{id}");
+        }
+        for id in [PTT, "com.deckd.claude.allow", "com.deckd.claude.deny", CPU, "com.example.plugin.x"] {
+            assert!(!extra_ok(id), "{id}");
+        }
+        assert!(carries_extras(CPU) && !carries_extras(PTT) && !carries_extras("com.example.plugin.x"));
+    }
+
     /// Accepts everything: only "deckd does not know this key" may end in Ignored.
     struct Yes;
     impl Os for Yes {
@@ -276,7 +301,7 @@ mod tests {
     }
 
     fn run(id: &str, param: &serde_json::Value) -> Outcome {
-        let key = crate::profile::KeyDef { action: id.into(), param: param.clone(), title: "t".into(), font: Default::default(), icons: vec![] };
+        let key = crate::profile::KeyDef { action: id.into(), param: param.clone(), title: "t".into(), font: Default::default(), icons: vec![], double: None, long: None };
         let mut nav = crate::nav::Navigator::new("start");
         nav.open("sub");
         actions::press(&key, &mut nav, &mut Yes, &|_| true)

@@ -146,6 +146,26 @@ pub struct KeyDef {
     pub font: serde_json::Value,
     /// One entry per state (Discord mute/unmute, OBS record on/off ...); may point to missing files.
     pub icons: Vec<PathBuf>,
+    /// Second action, for a double press.
+    pub double: Option<Extra>,
+    /// Third action, for a long press.
+    pub long: Option<Extra>,
+}
+
+/// What a double or long press runs; picture and title stay the key's.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Extra {
+    pub action: String,
+    #[serde(default)]
+    pub param: serde_json::Value,
+}
+
+impl KeyDef {
+    /// Action and settings of all three presses.
+    pub fn actions(&self) -> impl Iterator<Item = (&str, &serde_json::Value)> {
+        let extras = [&self.double, &self.long].into_iter().flatten().map(|x| (x.action.as_str(), &x.param));
+        std::iter::once((self.action.as_str(), &self.param)).chain(extras)
+    }
 }
 
 #[cfg(test)]

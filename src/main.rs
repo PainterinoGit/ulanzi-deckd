@@ -557,8 +557,9 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
 
     // shortcut: mixer keys are collected once; a mixer key added by a hand edit shows its state after a restart.
     let mics: Vec<String> = profile.pages.values().flat_map(|p| p.keys.values())
-        .filter(|k| k.action == "com.ulanzi.ulanzideck.obsstudio.audiomixer")
-        .filter_map(|k| k.param["sourceuuid"].as_str().filter(|u| !u.is_empty()).map(str::to_string))
+        .flat_map(|k| k.actions())
+        .filter(|(action, _)| *action == "com.ulanzi.ulanzideck.obsstudio.audiomixer")
+        .filter_map(|(_, param)| param["sourceuuid"].as_str().filter(|u| !u.is_empty()).map(str::to_string))
         .collect();
     let mut os = actions::WinOs::default();
     os.obs = Some(obs::client::ObsClient::start(Box::new(obs::client::obs_config), mics));

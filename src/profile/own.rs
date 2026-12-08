@@ -1,5 +1,5 @@
 //! deckd's own profile: `profile.json` plus `icons/` in one folder, readable and editable by hand.
-use super::{ClockCfg, KeyDef, Page, Profile, Screen};
+use super::{ClockCfg, Extra, KeyDef, Page, Profile, Screen};
 use anyhow::Context;
 use crate::key::{KeyId, SCREEN};
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,10 @@ struct FileKey {
     /// One per state, relative to the profile folder; "" = that state has no icon.
     #[serde(default)]
     icons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    double: Option<Extra>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    long: Option<Extra>,
 }
 
 fn default_brightness() -> u8 {
@@ -82,7 +86,7 @@ pub fn save(dir: &Path, p: &Profile, source: &str) -> anyhow::Result<()> {
         let mut keys = BTreeMap::new();
         for (k, d) in &page.keys {
             let icons = d.icons.iter().map(|i| relative(dir, i)).collect::<anyhow::Result<_>>()?;
-            keys.insert(k.to_string(), FileKey { action: d.action.clone(), param: d.param.clone(), title: d.title.clone(), font: d.font.clone(), icons });
+            keys.insert(k.to_string(), FileKey { action: d.action.clone(), param: d.param.clone(), title: d.title.clone(), font: d.font.clone(), icons, double: d.double.clone(), long: d.long.clone() });
         }
         pages.insert(id.clone(), FilePage { name: page.name.clone(), apps: page.apps.clone(), at: page.at, keys });
     }
@@ -394,7 +398,7 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
             }
             let icons = k.icons.iter().map(|i| inside(dir, i)).collect();
             let font = if k.font.is_null() { file.font.clone() } else { k.font };
-            keys.insert(key, KeyDef { action: k.action, param: k.param, title: k.title, font, icons });
+            keys.insert(key, KeyDef { action: k.action, param: k.param, title: k.title, font, icons, double: k.double, long: k.long });
         }
         pages.insert(id, Page { name: page.name, keys, apps: page.apps, at: page.at });
     }
@@ -451,6 +455,21 @@ mod tests {
         "9_9": { "action": "odd" }
       } } }
     }"#;
+
+    #[test]
+    fn extras_round_trip() {
+        use crate::profile::Extra;
+        let d = write("extras", JSON);
+        let mut p = load(&d).unwrap();
+        let slot = KeyId::parse("0_0").unwrap();
+        let key = p.pages.get_mut("a").unwrap().keys.get_mut(&slot).unwrap();
+        key.icons.clear();
+        key.double = Some(Extra { action: "com.ulanzi.ulanzideck.page.back".into(), param: serde_json::json!({}) });
+        save(&d, &p, "t").unwrap();
+        let text = std::fs::read_to_string(d.join(FILE)).unwrap();
+        assert!(text.contains("\"double\"") && !text.contains("\"long\""), "{text}");
+        assert_eq!(load(&d).unwrap().pages["a"].keys[&slot], p.pages["a"].keys[&slot]);
+    }
 
     fn write(tag: &str, text: &str) -> PathBuf {
         let d = temp(tag);
