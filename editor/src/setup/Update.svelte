@@ -6,7 +6,7 @@
 
   // `unsaved`: installing restarts deckd, which would lose changes in the keys view.
   let { unsaved }: { unsaved: boolean } = $props();
-  let current = $state(""), stored = $state(false), token = $state("");
+  let current = $state("");
   let latest = $state<string | null>(null);
   let busy = $state(false), restarting = $state(false);
   let st = $state({ bad: false, text: "" });
@@ -57,18 +57,11 @@
     if (r.status !== 200) return void (st = { bad: true, text: t("problem", r.data.error || r.status) });
     await look_job();
   });
-  const save = (value: string) => run(async () => {
-    const r = await api("POST", "/api/update/token", { token: value });
-    token = "";
-    if (r.status !== 200) st = { bad: true, text: t("problem", r.data.error || r.status) };
-    else stored = r.data.token;
-  });
-
   onMount(() => {
     run(async () => {
       const r = await api("GET", "/api/update");
       if (r.status !== 200) return;
-      [current, stored] = [r.data.current, r.data.token];
+      current = r.data.current;
       // A download started before the window was reopened.
       const p = await api("GET", "/api/update/progress");
       if (p.data.running || p.data.installed) await look_job();
@@ -86,11 +79,4 @@
   {#if job}<progress id="update-bar" max={job.total || undefined} value={job.total ? job.done : undefined} aria-label={t("update")}></progress>{/if}
   {#if latest && unsaved}<p class="hint">{t("updateUnsaved")}</p>{/if}
   <p class="st" class:bad={st.bad} id="update-st" role="status">{st.text}</p>
-  <div class="field"><label for="update-token">{t("updateToken")}{stored ? ` – ${t("updateTokenStored")}` : ""}</label>
-    <input type="password" id="update-token" autocomplete="off" spellcheck="false" bind:value={token} /></div>
-  <div class="row">
-    <button type="button" class="secondary" id="update-token-save" disabled={busy || !token.trim()} onclick={() => save(token)}>{t("updateTokenSave")}</button>
-    {#if stored}<button type="button" class="secondary" id="update-token-remove" disabled={busy} onclick={() => save("")}>{t("remove")}</button>{/if}
-  </div>
-  <p class="hint">{t("updateTokenHint")} <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">github.com/settings/personal-access-tokens</a></p>
 </Step>

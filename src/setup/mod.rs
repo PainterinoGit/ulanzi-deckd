@@ -1,4 +1,4 @@
-//! Setup page: a local web page that guides through the first start (see docs/superpowers/specs).
+//! Setup page: a local web page that guides through the first start.
 pub mod api;
 pub mod editor;
 pub mod icons;
@@ -293,10 +293,10 @@ mod tests {
         for bad in ["src=\"http", "src='http", "@import", "url(http", "<link"] {
             assert!(!lower.contains(bad), "external resource: {bad}");
         }
-        // Only plain links to the developer portals, icon stores and VB-CABLE's maker may point outside.
+        // Only plain links to the developer portals, icon stores, VB-CABLE's maker, Ko-fi and deckd's repository may point outside.
         for (i, _) in lower.match_indices("href=\"http") {
             let link = &lower[i + 6..i + 60];
-            assert!(link.starts_with("https://discord.com/developers") || link.starts_with("https://dev.twitch.tv/") || link.starts_with("https://www.ulanzi.com") || link.starts_with("https://marketplace.elgato.com/") || link.starts_with("https://ugc.ulanzistudio.com/") || link.starts_with("https://github.com/settings/") || link.starts_with("https://www.vb-cable.com"), "{link}");
+            assert!(link.starts_with("https://discord.com/developers") || link.starts_with("https://dev.twitch.tv/") || link.starts_with("https://www.ulanzi.com") || link.starts_with("https://marketplace.elgato.com/") || link.starts_with("https://ugc.ulanzistudio.com/") || link.starts_with("https://ko-fi.com/painterino") || link.starts_with("https://github.com/painterinogit/ulanzi-deckd") ||link.starts_with("https://www.vb-cable.com"), "{link}");
         }
     }
 

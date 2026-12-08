@@ -113,7 +113,7 @@ fn main() -> anyhow::Result<()> {
     let _ = STATUS.set(status.clone());
     status.lock().expect("status lock").setup_pending = !deckd_dir()?.join(setup::SETUP_DONE).exists();
     let tray = tray::start(status.clone(), || install::is_installed(install::RUN_KEY));
-    update::watch(update::Updater::new(&deckd_dir()?), |v| tray::notify("deckd", &format!("deckd {v} is available: Set up … → Update")));
+    update::watch(update::Updater::new(), |v| tray::notify("deckd", &format!("deckd {v} is available: Set up … → Update")));
     if let Some(view) = setup::first_view(&deckd_dir()?, &args) {
         let _ = on_tray(if view == "keys" { tray::TrayCmd::EditKeys } else { tray::TrayCmd::OpenSetup });
     }
@@ -397,7 +397,7 @@ fn setup_api() -> anyhow::Result<setup::api::Api> {
         // The API already refused a replace that was not asked for.
         import: Box::new(|| profile::library::import(&ulanzi_root()?, &deckd_dir()?)),
         logins: Default::default(),
-        update: update::Updater::new(&deckd_dir()?),
+        update: update::Updater::new(),
         voice: setup::voice::VoicePanel {
             devices: Box::new(voice::devices::WinDevices),
             ask: Box::new(|a| VOICE_ASKS.lock().unwrap_or_else(|e| e.into_inner()).push(a)),

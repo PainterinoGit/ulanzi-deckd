@@ -125,5 +125,9 @@
       <button type="button" class="secondary" id="settings-bugreport" disabled={busy} onclick={bugReport}>{t("bugreport")}</button>
     </div>
     <p class="st" class:bad id="settings-st" role="status">{text}</p>
+
+    <h3>{t("about")}</h3>
+    <a class="kofi" id="settings-kofi" href="https://ko-fi.com/painterino" target="_blank" rel="noreferrer">♥ {t("supportKofi")}</a>
+    <p class="hint">© 2026 PainterinoGit · MIT OR Apache-2.0<br><a id="settings-repo" href="https://github.com/PainterinoGit/ulanzi-deckd" target="_blank" rel="noreferrer">github.com/PainterinoGit/ulanzi-deckd</a></p>
   </div>
 </div>

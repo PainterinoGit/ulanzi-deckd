@@ -55,6 +55,14 @@ describe("settings dialog", () => {
     expect(word("Zurück")).toBe("Back");
   });
 
+  it("links to Ko-fi and the repository outside the window", () => {
+    service({ "GET /api/status": status(), "GET /api/profiles": two });
+    render(AppSettings, { store: { dirty: false, saving: false } as any });
+    for (const [id, href] of [["#settings-kofi", "https://ko-fi.com/painterino"], ["#settings-repo", "https://github.com/PainterinoGit/ulanzi-deckd"]]) {
+      expect([$<HTMLAnchorElement>(id).href, $<HTMLAnchorElement>(id).target]).toEqual([href, "_blank"]);
+    }
+  });
+
   it("has every text in both languages", () => {
     expect(Object.keys(EN).sort()).toEqual(Object.keys(T).sort());
   });

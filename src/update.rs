@@ -1,10 +1,9 @@
 //! New versions of deckd from its GitHub releases: look, download, check the digest, swap the exe.
-//! The repository is private for now, so a read-only token can be stored (DPAPI); a public one needs none.
 
 use anyhow::Context;
 use serde_json::Value;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -24,7 +23,6 @@ pub struct Release {
 #[derive(Debug, Clone)]
 pub struct Updater {
     base: String,
-    token_file: PathBuf,
     current: &'static str,
     job: Arc<Mutex<Job>>,
 }
@@ -52,52 +50,24 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
 }
 
 impl Updater {
-    pub fn new(deckd_dir: &Path) -> Self {
-        Self::with(API.into(), deckd_dir.join("update.bin"), env!("CARGO_PKG_VERSION"))
+    pub fn new() -> Self {
+        Self::with(API.into(), env!("CARGO_PKG_VERSION"))
     }
 
-    pub(crate) fn with(base: String, token_file: PathBuf, current: &'static str) -> Self {
-        Updater { base, token_file, current, job: Default::default() }
+    pub(crate) fn with(base: String, current: &'static str) -> Self {
+        Updater { base, current, job: Default::default() }
     }
 
     pub fn current(&self) -> &str {
         self.current
     }
 
-    pub fn has_token(&self) -> bool {
-        self.token().is_some()
-    }
-
-    fn token(&self) -> Option<String> {
-        crate::twitch::store::load(&self.token_file)
-    }
-
-    /// "" removes the stored token.
-    pub fn set_token(&self, token: &str) -> anyhow::Result<()> {
-        let token = token.trim();
-        if token.is_empty() {
-            return match std::fs::remove_file(&self.token_file) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-                _ => Ok(()),
-            };
-        }
-        anyhow::ensure!(token.len() <= 300 && token.bytes().all(|b| b.is_ascii_graphic()), "that is not a token");
-        crate::twitch::store::save(&self.token_file, &token)
-    }
-
-    /// GET with the token; GitHub's redirect to the file host does not get it (ureq drops it there).
     fn get(&self, url: &str, accept: &str, timeout: Duration) -> anyhow::Result<ureq::http::Response<ureq::Body>> {
         let https = self.base.starts_with("https:");
         let agent: ureq::Agent = ureq::Agent::config_builder().https_only(https).max_redirects(3).timeout_global(Some(timeout)).build().into();
-        let mut request = agent.get(url).header("User-Agent", "deckd").header("Accept", accept);
-        let token = self.token();
-        if let Some(t) = &token {
-            request = request.header("Authorization", &format!("Bearer {t}"));
-        }
-        match request.call() {
+        match agent.get(url).header("User-Agent", "deckd").header("Accept", accept).call() {
             Ok(r) => Ok(r),
-            Err(ureq::Error::StatusCode(401 | 403 | 404)) if token.is_none() => anyhow::bail!("GitHub shows nothing without a token (the repository is private)"),
-            Err(ureq::Error::StatusCode(code)) => anyhow::bail!("GitHub answered {code}: is the token still valid for the repository?"),
+            Err(ureq::Error::StatusCode(code)) => anyhow::bail!("GitHub answered {code}"),
             // Not the error itself: it may name the signed download address.
             Err(_) => anyhow::bail!("GitHub cannot be reached"),
         }
@@ -233,7 +203,6 @@ pub fn watch(updater: Updater, tell: impl Fn(&str) + Send + 'static) {
 mod tests {
     use super::*;
     use crate::profile::testutil::temp;
-    use std::sync::{Arc, Mutex};
 
     const NEW: &[u8] = b"MZ new deckd";
 
@@ -242,18 +211,13 @@ mod tests {
         Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
-
     /// A GitHub stand-in: one release with `tag`, whose asset claims `sha`.
-    fn github(tag: &'static str, sha: String) -> (String, Seen) {
+    fn github(tag: &'static str, sha: String) -> String {
         let srv = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let base = format!("http://{}", srv.server_addr().to_ip().unwrap());
-        let (seen, b) = (Seen::default(), base.clone());
-        let s = seen.clone();
+        let b = base.clone();
         std::thread::spawn(move || {
             for req in srv.incoming_requests() {
-                let auth = req.headers().iter().find(|h| h.field.equiv("authorization")).map(|h| h.value.to_string());
-                s.lock().unwrap().push((req.url().to_string(), auth));
                 let body = match req.url() {
                     "/repos/PainterinoGit/ulanzi-deckd/releases/latest" => serde_json::json!({"tag_name": tag, "assets": [
                         {"name": "notes.txt", "url": "x", "digest": "sha256:00"},
@@ -264,40 +228,26 @@ mod tests {
                 let _ = req.respond(tiny_http::Response::from_data(body));
             }
         });
-        (base, seen)
+        base
     }
 
-    fn updater(tag: &str, base: &str) -> Updater {
-        Updater::with(base.into(), temp(tag).join("update.bin"), "0.1.0")
+    fn updater(base: &str) -> Updater {
+        Updater::with(base.into(), "0.1.0")
     }
 
     #[test]
     fn only_a_newer_version_is_offered() {
         for (tag, expected) in [("v0.2.0", Some("0.2.0")), ("v0.1.1", Some("0.1.1")), ("v0.1.0", None), ("v0.0.9", None), ("nightly", None)] {
-            let (base, _) = github(tag, digest(NEW));
-            let found = updater("up-ver", &base).check().unwrap();
+            let base = github(tag, digest(NEW));
+            let found = updater(&base).check().unwrap();
             assert_eq!(found.map(|r| r.version).as_deref(), expected, "{tag}");
         }
     }
 
     #[test]
-    fn token_is_stored_encrypted_and_sent() {
-        let (base, seen) = github("v0.2.0", digest(NEW));
-        let u = updater("up-token", &base);
-        assert!(!u.has_token());
-        u.set_token(" github_pat_secret ").unwrap();
-        assert!(u.has_token());
-        u.check().unwrap();
-        assert_eq!(seen.lock().unwrap().last().unwrap().1.as_deref(), Some("Bearer github_pat_secret"));
-        assert!(u.set_token("two words").is_err());
-        u.set_token("").unwrap();
-        assert!(!u.has_token());
-    }
-
-    #[test]
     fn install_swaps_the_exe_and_keeps_the_old_one() {
-        let (base, _) = github("v0.2.0", digest(NEW));
-        let u = updater("up-swap", &base);
+        let base = github("v0.2.0", digest(NEW));
+        let u = updater(&base);
         let dir = temp("up-swap-exe");
         let exe = dir.join("deckd.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
@@ -321,8 +271,8 @@ mod tests {
 
     #[test]
     fn background_install_tells_its_progress() {
-        let (base, _) = github("v0.2.0", digest(NEW));
-        let u = updater("up-job", &base);
+        let base = github("v0.2.0", digest(NEW));
+        let u = updater(&base);
         let exe = temp("up-job-exe").join("deckd.exe");
         std::fs::write(&exe, b"MZ old").unwrap();
         assert_eq!(u.progress()["installed"], Value::Null);
@@ -336,8 +286,8 @@ mod tests {
 
     #[test]
     fn wrong_digest_changes_nothing() {
-        let (base, _) = github("v0.2.0", digest(b"something else"));
-        let u = updater("up-bad", &base);
+        let base = github("v0.2.0", digest(b"something else"));
+        let u = updater(&base);
         let dir = temp("up-bad-exe");
         let exe = dir.join("deckd.exe");
         std::fs::write(&exe, b"MZ old").unwrap();

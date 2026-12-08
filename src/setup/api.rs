@@ -196,11 +196,7 @@ impl Api {
                 }
                 None => return bad_json(),
             },
-            ("GET", "/api/update") => Ok(json!({"current": self.update.current(), "token": self.update.has_token()})),
-            ("POST", "/api/update/token") => match parsed().and_then(|v| v["token"].as_str().map(str::to_string)) {
-                Some(t) => self.update.set_token(&t).map(|()| json!({"token": self.update.has_token()})),
-                None => return bad_json(),
-            },
+            ("GET", "/api/update") => Ok(json!({"current": self.update.current()})),
             ("POST", "/api/update/check") => self.update.check().map(|r| json!({"latest": r.map(|r| r.version)})),
             ("POST", "/api/update/install") => self.update.start(&self.paths.current_exe).map(|()| json!({"started": true})),
             ("GET", "/api/update/progress") => Ok(self.update.progress()),
@@ -616,7 +612,7 @@ mod tests {
                 editor: crate::setup::editor::Editor::new(self.dir.join("cfg").join("profile"), self.dir.join("packs")),
                 lists: crate::setup::lists::Lists { obs: Box::new(|| None), audio: Box::new(|| Ok(vec![])), discord: Default::default() },
                 pick: Box::new(|_| anyhow::bail!("no dialog in tests")),
-                update: crate::update::Updater::with("http://127.0.0.1:9".into(), self.dir.join("update.bin"), "0.1.0"),
+                update: crate::update::Updater::with("http://127.0.0.1:9".into(), "0.1.0"),
                 online: crate::setup::online::Online::with(self.dir.join("icon-cache"), self.dir.join("icon-packs"),
                     "http://127.0.0.1:9/".into(), "http://127.0.0.1:9/".into(), 1 << 20),
                 press: Box::new(|_, _| {}),
@@ -837,10 +833,7 @@ mod tests {
     fn update_routes() {
         let e = Env::new("update");
         let mut api = e.api();
-        assert_eq!(json(api.handle("GET", "/api/update", b"")).1, serde_json::json!({"current": "0.1.0", "token": false}));
-        assert_eq!(json(api.handle("POST", "/api/update/token", br#"{"token":"abc"}"#)).1["token"], true);
-        let (code, v) = json(api.handle("GET", "/api/update", b""));
-        assert!(code == 200 && !v.to_string().contains("abc"), "the token never comes back: {v}");
+        assert_eq!(json(api.handle("GET", "/api/update", b"")).1, serde_json::json!({"current": "0.1.0"}));
         assert_eq!(api.handle("POST", "/api/update/check", b"{}").0, 500, "nothing listens there");
         assert_eq!(api.handle("POST", "/api/update/finish", b"{}").0, 400, "nothing installed yet");
         assert_eq!(api.handle("POST", "/api/update/install", b"{}").0, 200);

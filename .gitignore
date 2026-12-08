@@ -6,3 +6,7 @@ research/captures/
 research/hello_work/
 target-release/
 editor/node_modules/
+# local planning and AI tool files
+docs/superpowers/
+docs/ROADMAP.md
+.claude/

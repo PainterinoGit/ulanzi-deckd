@@ -20,7 +20,6 @@
   <a href="#edit-keys">Key Editor</a> ·
   <a href="#voice-changer">Voice changer</a> ·
   <a href="#plugins-early">Plugins</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="#support">Support</a>
 </p>
 
@@ -216,8 +215,6 @@ Without explicit settings, the Discord volume key cycles through `50 / 100 / 150
 
 In the setup window, **Update** checks for a newer release, downloads it, verifies its SHA-256 checksum, and replaces `deckd.exe` (keeping the previous binary as `deckd.prev.exe`). `deckd` also checks once a day and notifies you in the tray.
 
-*Note: while the repository is private, update checks require a fine-grained GitHub token with read access to repository contents.*
-
 ---
 
 ## Plugins (early)
@@ -290,10 +287,6 @@ Read its README first and follow it. Steps:
 </details>
 
 ---
-
-## Roadmap
-
-`deckd` aims to replace Ulanzi Studio completely for everyday use (own profile format, editor, device settings, plugins, soundboard, voice changer). See **[docs/ROADMAP.md](docs/ROADMAP.md)** for what's done, what's in progress, and what's next.
 
 On macOS? Check out [ulanzi-deck-open](https://github.com/edufalcao/ulanzi-deck-open).
 

@@ -75,13 +75,4 @@ describe("updates", () => {
     await click("#update-check");
     expect($("#update-st").textContent).toContain("private");
   });
-
-  it("stores a token and forgets what was typed", async () => {
-    const s = await open({ "POST /api/update/token": { token: true } });
-    await fireEvent.input($("#update-token"), { target: { value: "github_pat_x" } });
-    await click("#update-token-save");
-    expect(s.posts("/api/update/token")[0].body).toEqual({ token: "github_pat_x" });
-    expect($<HTMLInputElement>("#update-token").value).toBe("");
-    expect($("#update-token-remove")).not.toBeNull();
-  });
 });
