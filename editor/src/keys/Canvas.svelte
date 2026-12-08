@@ -48,8 +48,10 @@
   const anyNear = $derived(lines.some(near));
 
   const chosen = $derived(lines.find((l) => l.id === picked));
+  /** The profile with every card place saved: a new or removed link must not shuffle the cards. */
+  const kept = () => moveCard(doc, store.page, places[store.page]);
   function unlink() {
-    if (chosen) store.change(deleteKey(doc, chosen.page, chosen.slot));
+    if (chosen) store.change(deleteKey(kept(), chosen.page, chosen.slot));
     picked = "";
   }
   function keyboard(e: KeyboardEvent) {
@@ -145,7 +147,7 @@
   function release(e: PointerEvent) {
     const over = cardUnder(e);
     if (drag?.kind === "link" && over) {
-      const made = link(doc, drag.page, drag.slot, over, t("backKey"));
+      const made = link(kept(), drag.page, drag.slot, over, t("backKey"));
       if (made.result === "used") note = t("linkUsed");
       else if (made.result !== "none") store.change(made.doc);
       if (made.result === "noBack") note = t("linkNoBack", doc.pages[over].name);
@@ -184,7 +186,6 @@
             <path class="hit" d={l.d} onpointerdown={() => (picked = l.id)} onpointerenter={() => (pointed = l.id)} onpointerleave={() => (pointed = "")} />
           </g>
         {/each}
-        {#if drag?.kind === "link" && drag.to}<path class="dragging" d={curve(keyAt(drag.page, drag.slot), drag.to)} />{/if}
       </svg>
       {#each Object.entries(doc.pages) as [id, page] (id)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -214,6 +215,7 @@
         {#each lines as l (l.id)}
           <circle class:dim={anyNear && !near(l)} style:color={l.colour} cx={keyAt(l.page, l.slot)[0] + 12} cy={keyAt(l.page, l.slot)[1] + 12} r="5" />
         {/each}
+        {#if drag?.kind === "link" && drag.to}<path class="dragging" d={curve(keyAt(drag.page, drag.slot), drag.to)} />{/if}
       </svg>
       {#if chosen}
         {@const from = keyAt(chosen.page, chosen.slot)}

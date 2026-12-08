@@ -296,6 +296,22 @@ describe("page canvas view", () => {
     expect($<HTMLButtonElement>("#save").disabled).toBe(true);
   });
 
+  it("leaves every card where it was when linking and unlinking", async () => {
+    const p = profileFile();
+    p.file.doc.pages.lone = { name: "Lone", keys: {} };
+    await canvas(p);
+    const spot = () => $('[data-card="lone"]').getAttribute("style");
+    const before = spot();
+    await dragKey(mini("main", "2_2"), $('[data-card="lone"]'));
+    expect(line("main:2_2")).not.toBeNull();
+    expect(spot()).toBe(before);
+    await fireEvent.pointerDown(line("main:2_2").parentElement!.querySelector(".hit")!, { button: 0, buttons: 1 });
+    await fireEvent.click($("#unlink"));
+    await settle();
+    expect(line("main:2_2")).toBeNull();
+    expect(spot()).toBe(before);
+  });
+
   it("says that a used key stays as it is", async () => {
     await canvas();
     await dragKey(mini("main", "1_0"), $('[data-card="sub"]'));
@@ -308,7 +324,7 @@ describe("page canvas view", () => {
     await canvas();
     await fireEvent.pointerDown(mini("main", "2_2"), { button: 0, buttons: 1 });
     await fireEvent.pointerMove($(".surface"), { buttons: 1, clientX: 50, clientY: 50 });
-    expect($(".lines .dragging")).not.toBeNull();
+    expect($(".lines.dots .dragging")).not.toBeNull(); // above the cards
     await fireEvent.pointerUp($(".surface"));
     await settle();
     expect($(".lines .dragging")).toBeNull();
