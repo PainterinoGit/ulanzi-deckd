@@ -172,6 +172,7 @@ Tray icon → **Open Editor** opens the built-in editor (after taking over your 
 
 - **13-key grid, pages & folders:** drag keys to move or swap (`Ctrl` to copy), drag or click an action to add it, double-click a folder to open it. Changes save immediately and appear on the deck within a few seconds (`Ctrl+Z` undoes while the window is open).
 - **Page canvas** (switch **Keys / Canvas**): drag from a key onto a page to link them (a **Back** key is added when the page has none), click a line and press `Del` to unlink, drag page names to arrange them.
+- **Double and long press:** give a key a second and third action in the tabs **Double** and **Hold**; a dot marks such keys. Only those keys wait a moment before a single press runs.
 - **Live dropdowns:** OBS scenes and sources, Windows audio outputs, and Discord devices are populated automatically while those apps are running.
 - **Device settings:** adjust brightness, clock display, standby (immediate on Windows lock), and display background directly in the editor.
 - **Icons:** use your own images (`PNG`, `JPG`, `GIF`, `SVG`), import `.streamDeckIconPack` / `.zip` packs, link local folders, or search and color **Lucide** (ISC), **Tabler** (MIT), and **Simple Icons** (CC0). Icon sets are fetched from jsDelivr only when you search or download a set.
