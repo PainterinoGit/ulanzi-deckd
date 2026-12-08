@@ -36,10 +36,12 @@ impl ProfileInfo {
             .collect();
         folders.sort();
         folders.dedup();
+        // A section is needed even if only a double or long press uses the service.
+        let uses = |k: &crate::profile::KeyDef, f: &dyn Fn(&str) -> bool| k.actions().any(|(a, _)| f(a));
         ProfileInfo {
-            discord_keys: keys().filter(|k| k.action.starts_with(crate::actions::DISCORD)).count(),
-            obs_keys: keys().filter(|k| k.action.starts_with("com.ulanzi.ulanzideck.obsstudio.")).count(),
-            clip_key: keys().any(|k| k.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave"),
+            discord_keys: keys().filter(|k| uses(k, &|a| a.starts_with(crate::actions::DISCORD))).count(),
+            obs_keys: keys().filter(|k| uses(k, &|a| a.starts_with("com.ulanzi.ulanzideck.obsstudio."))).count(),
+            clip_key: keys().any(|k| uses(k, &|a| a == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave")),
             folders,
         }
     }
@@ -612,6 +614,20 @@ mod tests {
         dir: PathBuf,
         run_key: String,
     }
+    #[test]
+    fn extra_actions_count_for_the_setup_sections() {
+        let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        for k in p.pages.values_mut().flat_map(|pg| pg.keys.values_mut()) {
+            k.action = "com.ulanzi.ulanzideck.system.open".into();
+        }
+        let key = p.pages.values_mut().flat_map(|pg| pg.keys.values_mut()).next().unwrap();
+        let extra = |a: &str| Some(crate::profile::Extra { action: a.into(), param: serde_json::json!({}) });
+        key.double = extra(&format!("{}.mute", crate::actions::DISCORD));
+        key.long = extra("com.ulanzi.ulanzideck.obsstudio.replaybuffersave");
+        let info = ProfileInfo::of(&p);
+        assert_eq!((info.discord_keys, info.obs_keys, info.clip_key), (1, 1, true));
+    }
+
     impl Env {
         fn new(tag: &str) -> Self {
             let dir = std::env::temp_dir().join(format!("deckd-api-{}-{tag}", std::process::id()));

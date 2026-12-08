@@ -795,7 +795,8 @@ impl Runner {
                     alive_due = true;
                 }
                 if let Some(def) = def {
-                    if let Some(def) = self.gestures.down(id, def, now) {
+                    // Fresh time: firing the waiting press above must not count as holding this key.
+                    if let Some(def) = self.gestures.down(id, def, Instant::now()) {
                         self.fire(def, os)?;
                     }
                     alive_due = true; // Ulanzi refreshes the display after every press
@@ -1392,9 +1393,13 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct OpenOs { opened: Vec<String>, locked: bool, front: Option<String> }
+    struct OpenOs { opened: Vec<String>, locked: bool, front: Option<String>, slow: bool }
     impl Os for OpenOs {
-        fn shell_open(&mut self, what: &str) -> anyhow::Result<()> { self.opened.push(what.into()); Ok(()) }
+        fn shell_open(&mut self, what: &str) -> anyhow::Result<()> {
+            if self.slow { wait(600) }
+            self.opened.push(what.into());
+            Ok(())
+        }
         fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
         fn locked(&mut self) -> bool { self.locked }
         fn foreground(&mut self) -> Option<String> { self.front.clone() }
@@ -1471,6 +1476,20 @@ mod tests {
         wait(300);
         drive(&mut r, &mock, &mut os, None);
         assert_eq!(os.opened, ["a2"]);
+    }
+
+    #[test]
+    fn a_slow_waiting_press_does_not_make_the_next_tap_long() {
+        let (mut r, mock, mut os) = gesture_setup(twice());
+        let page = r.nav.current().to_string();
+        let long = crate::profile::Extra { action: "com.ulanzi.ulanzideck.system.open".into(), param: json!({"Path": "b-long"}) };
+        r.profile.pages.get_mut(&page).unwrap().keys.insert(NEXT, crate::profile::KeyDef { long: Some(long), ..opener("b") });
+        tap(&mut r, &mock, &mut os, FIRST);
+        os.slow = true;
+        drive(&mut r, &mock, &mut os, Some(DeckEvent::KeyDown(NEXT)));
+        os.slow = false;
+        drive(&mut r, &mock, &mut os, Some(DeckEvent::KeyUp(NEXT)));
+        assert_eq!(os.opened, ["a", "b"]);
     }
 
     #[test]
