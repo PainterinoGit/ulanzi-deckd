@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, type Snippet } from "svelte";
-  import { arrange, CARD, layout, link, links, moveCard, type At } from "../lib/canvas";
-  import { deleteKey, SLOTS, type Action } from "../lib/doc";
+  import { arrange, CARD, layout, link, links, moveCard, unlink as cut, type At } from "../lib/canvas";
+  import { FOLDER, SLOTS, type Action } from "../lib/doc";
   import { t } from "../lib/i18n";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
@@ -45,8 +45,13 @@
     const bend = Math.max(60, Math.abs(x2 - x1) / 2);
     return `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
   };
+  /** One key may start several lines; the folder key's own keeps the short name. */
+  const lineId = (l: { page: string; slot: string; to: string }) => {
+    const key = doc.pages[l.page].keys[l.slot];
+    return key.action === FOLDER && key.param?.ProfileUUID === l.to ? `${l.page}:${l.slot}` : `${l.page}:${l.slot}:${l.to}`;
+  };
   const lines = $derived(
-    links(doc).map((l, i) => ({ ...l, id: `${l.page}:${l.slot}`, colour: COLOURS[i % COLOURS.length], d: curve(dotAt(l.page, l.slot), [places[l.to][0], places[l.to][1] + 18]) })),
+    links(doc).map((l, i) => ({ ...l, id: lineId(l), colour: COLOURS[i % COLOURS.length], d: curve(dotAt(l.page, l.slot), [places[l.to][0], places[l.to][1] + 18]) })),
   );
   /** Pointing at a card or line brings its lines forward. */
   const near = (l: { id: string; page: string; to: string }) => l.id === pointed || l.page === pointed || l.to === pointed;
@@ -55,10 +60,10 @@
   const chosen = $derived(lines.find((l) => l.id === picked));
   /** The profile with every card place saved: a new or removed link must not shuffle the cards. */
   const kept = () => moveCard(doc, store.page, places[store.page]);
-  /** Removes the picked line's key; false when no line is picked. */
+  /** Removes the picked line; false when no line is picked. */
   export function unlink(): boolean {
     const there = chosen;
-    if (there) store.change(deleteKey(kept(), there.page, there.slot));
+    if (there) store.change(cut(kept(), there.page, there.slot, there.to));
     picked = "";
     return !!there;
   }

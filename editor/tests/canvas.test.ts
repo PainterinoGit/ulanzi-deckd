@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrange, layout, link, links, moveCard } from "../src/lib/canvas";
+import { arrange, layout, link, links, moveCard, unlink } from "../src/lib/canvas";
 import { addFolder, BACK, FOLDER, pasteKey, SLOTS, type Doc } from "../src/lib/doc";
 import { sample } from "./sample";
 
@@ -44,6 +44,21 @@ describe("page canvas", () => {
     let d = pasteKey(sample(), "main", "2_2", folder(sample(), "sub"));
     d = pasteKey(d, "main", "2_0", folder(d, "gone"));
     expect(links(d)).toEqual([{ page: "main", slot: "0_0", to: "sub" }, { page: "main", slot: "2_2", to: "sub" }]);
+  });
+
+  it("draws a link a double or long press opens, once per key", () => {
+    const d = sample();
+    const to = { action: FOLDER, param: { ProfileUUID: "sub" } };
+    d.pages.main.keys["1_0"] = { ...d.pages.main.keys["1_0"], double: to, long: to };
+    expect(links(d)).toEqual([{ page: "main", slot: "0_0", to: "sub" }, { page: "main", slot: "1_0", to: "sub" }]);
+  });
+
+  it("removes only the extra behind its line, and the whole folder key behind a normal one", () => {
+    const d = sample();
+    d.pages.main.keys["1_0"] = { ...d.pages.main.keys["1_0"], long: { action: FOLDER, param: { ProfileUUID: "sub" } } };
+    const x = unlink(d, "main", "1_0", "sub").pages.main.keys["1_0"];
+    expect([x.title, "long" in x]).toEqual(["Pad", false]);
+    expect(unlink(d, "main", "0_0", "sub").pages.main.keys["0_0"]).toBeUndefined();
   });
 
   it("links by the table", () => {

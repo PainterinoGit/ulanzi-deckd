@@ -1,6 +1,6 @@
 // Where the page cards sit and which keys link which pages. All of it from the document, nothing measured.
 
-import { BACK, FOLDER, newKey, pageTree, pasteKey, SLOTS, type Doc } from "./doc";
+import { BACK, deleteKey, dropExtras, FOLDER, folderTargets, newKey, pageTree, pasteKey, SLOTS, updateKey, type Doc } from "./doc";
 
 export type At = [number, number];
 export type Link = { page: string; slot: string; to: string };
@@ -59,10 +59,17 @@ export function links(doc: Doc): Link[] {
   return pageTree(doc).flatMap(({ id }) =>
     SLOTS.flatMap((slot) => {
       const key = doc.pages[id].keys[slot];
-      const to = key?.action === FOLDER ? String(key.param?.ProfileUUID) : "";
-      return doc.pages[to] ? [{ page: id, slot, to }] : [];
+      const opened = new Set(key ? folderTargets(key) : []);
+      return [...opened].filter((to) => doc.pages[to]).map((to) => ({ page: id, slot, to }));
     }),
   );
+}
+
+/** Takes the line away: a folder key goes, as it is nothing without its page; else only the extras behind the line. */
+export function unlink(doc: Doc, page: string, slot: string, to: string): Doc {
+  const key = doc.pages[page]?.keys[slot];
+  if (key?.action === FOLDER && key.param?.ProfileUUID === to) return deleteKey(doc, page, slot);
+  return updateKey(doc, page, slot, (k) => dropExtras(k, to));
 }
 
 export function link(doc: Doc, page: string, slot: string, to: string, back: string): { doc: Doc; result: "linked" | "noBack" | "used" | "none" } {
