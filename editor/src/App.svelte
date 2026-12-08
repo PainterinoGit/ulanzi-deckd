@@ -19,7 +19,7 @@
   let lang = $state(language());
   $effect(() => void (document.documentElement.lang = lang));
   onLanguage((l) => (lang = l));
-  onMount(() => void api("GET", "/api/status").then((r) => setLanguage(r.data?.language === "en" ? "en" : "de")).catch(() => {}));
+  onMount(() => void api("GET", "/api/status").then((r) => setLanguage(r.data?.language === "de" ? "de" : "en")).catch(() => {}));
 
   /** Ends deckd's window; a browser tab can only be closed by hand. */
   function leave() {

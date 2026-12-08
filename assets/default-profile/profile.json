@@ -166,7 +166,7 @@
           "param": {
             "Hotkey": "Win+L"
           },
-          "title": "Sperren",
+          "title": "Lock",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -182,7 +182,7 @@
         "4_1": {
           "action": "com.ulanzi.ulanzistudio.sysmon.mute",
           "param": {},
-          "title": "Ton",
+          "title": "Sound",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -198,7 +198,7 @@
           "param": {
             "Hotkey": "Volumn_Down"
           },
-          "title": "Leiser",
+          "title": "Vol -",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -234,7 +234,7 @@
           "param": {
             "Hotkey": "Volumn_Up"
           },
-          "title": "Lauter",
+          "title": "Vol +",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -255,7 +255,7 @@
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -291,7 +291,7 @@
           "param": {
             "Path": "calc"
           },
-          "title": "Rechner",
+          "title": "Calculator",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -309,7 +309,7 @@
           "param": {
             "Path": "notepad"
           },
-          "title": "Editor",
+          "title": "Notepad",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -381,7 +381,7 @@
           "param": {
             "Path": "ms-settings:"
           },
-          "title": "Einstellungen",
+          "title": "Settings",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -402,7 +402,7 @@
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -438,7 +438,7 @@
           "param": {
             "Hotkey": "Volumn_Down"
           },
-          "title": "Leiser",
+          "title": "Vol -",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -456,7 +456,7 @@
           "param": {
             "Hotkey": "Volumn_Up"
           },
-          "title": "Lauter",
+          "title": "Vol +",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -472,7 +472,7 @@
         "4_0": {
           "action": "com.ulanzi.ulanzistudio.sysmon.mute",
           "param": {},
-          "title": "Ton",
+          "title": "Sound",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -560,7 +560,7 @@
           "param": {
             "Hotkey": "Win+L"
           },
-          "title": "Sperren",
+          "title": "Lock",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -581,7 +581,7 @@
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -632,7 +632,7 @@
         "3_0": {
           "action": "com.ulanzi.ulanzideck.obsstudio.record",
           "param": {},
-          "title": "Aufnahme",
+          "title": "Record",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -683,7 +683,7 @@
         "1_1": {
           "action": "com.ulanzi.ulanzideck.obsstudio.addchapter",
           "param": {},
-          "title": "Kapitel",
+          "title": "Chapter",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -704,7 +704,7 @@
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -722,7 +722,7 @@
           "param": {
             "Url": "discord://"
           },
-          "title": "Öffnen",
+          "title": "Open",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -755,7 +755,7 @@
         "3_0": {
           "action": "com.buzs.ulanzideck.discord.deafen",
           "param": {},
-          "title": "Taub",
+          "title": "Deafen",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -772,7 +772,7 @@
         "4_0": {
           "action": "com.buzs.ulanzideck.discord.togglevideo",
           "param": {},
-          "title": "Kamera",
+          "title": "Camera",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -845,7 +845,7 @@
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -990,7 +990,7 @@
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1006,7 +1006,7 @@
         "1_0": {
           "action": "com.deckd.voice.chat",
           "param": {},
-          "title": "Sounds in Voicechat",
+          "title": "Sounds in voice chat",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1039,7 +1039,7 @@
             "Path": "{sounds}/tusch.ogg",
             "Repeat": "again"
           },
-          "title": "Tusch",
+          "title": "Fanfare",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1058,7 +1058,7 @@
             "Path": "{sounds}/saxofon.ogg",
             "Repeat": "again"
           },
-          "title": "Saxofon",
+          "title": "Saxophone",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1115,7 +1115,7 @@
             "Path": "{sounds}/treffer.ogg",
             "Repeat": "again"
           },
-          "title": "Treffer",
+          "title": "Hit",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1134,7 +1134,7 @@
             "Path": "{sounds}/erfolg.ogg",
             "Repeat": "again"
           },
-          "title": "Erfolg",
+          "title": "Success",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1153,7 +1153,7 @@
             "Path": "{sounds}/fehler.ogg",
             "Repeat": "again"
           },
-          "title": "Fehler",
+          "title": "Error",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1172,7 +1172,7 @@
             "Path": "{sounds}/plopp.ogg",
             "Repeat": "again"
           },
-          "title": "Plopp",
+          "title": "Pop",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1193,7 +1193,7 @@
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1223,7 +1223,7 @@
         "2_0": {
           "action": "com.deckd.voice.mute",
           "param": {},
-          "title": "Mikro stumm",
+          "title": "Mic mute",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1237,7 +1237,7 @@
         "3_0": {
           "action": "com.deckd.voice.monitor",
           "param": {},
-          "title": "Mich hören",
+          "title": "Hear myself",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1253,7 +1253,7 @@
           "param": {
             "ProfileUUID": "more-voices"
           },
-          "title": "Mehr Mods",
+          "title": "More mods",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1269,7 +1269,7 @@
         "0_1": {
           "action": "com.deckd.voice.demon",
           "param": {},
-          "title": "Dämon",
+          "title": "Demon",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1297,7 +1297,7 @@
         "2_1": {
           "action": "com.deckd.voice.high",
           "param": {},
-          "title": "Hohe Stimme",
+          "title": "High voice",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1311,7 +1311,7 @@
         "3_1": {
           "action": "com.deckd.voice.robot",
           "param": {},
-          "title": "Roboter",
+          "title": "Robot",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1353,7 +1353,7 @@
         "1_2": {
           "action": "com.deckd.voice.megaphone",
           "param": {},
-          "title": "Megafon",
+          "title": "Megaphone",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1367,7 +1367,7 @@
         "2_2": {
           "action": "com.deckd.voice.underwater",
           "param": {},
-          "title": "Unterwasser",
+          "title": "Underwater",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1381,12 +1381,12 @@
       }
     },
     "more-voices": {
-      "name": "Mehr Mods",
+      "name": "More mods",
       "keys": {
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1402,7 +1402,7 @@
         "1_0": {
           "action": "com.deckd.voice.stadium",
           "param": {},
-          "title": "Stadion",
+          "title": "Stadium",
           "font": {
             "Align": "top",
             "Color": 16777215,
@@ -1435,7 +1435,7 @@
         "0_0": {
           "action": "com.ulanzi.ulanzideck.page.back",
           "param": {},
-          "title": "Zurück",
+          "title": "Back",
           "font": {
             "Align": "top",
             "Color": 16777215,

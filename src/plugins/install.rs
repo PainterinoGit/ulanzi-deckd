@@ -141,7 +141,7 @@ fn move_in(root: &Path, part: &Part, ending: &dyn Fn()) -> anyhow::Result<String
     let old = installed(root, &new.id);
     // Only the same folder with the same ID is an update: another one would take over its settings and keys.
     if let Some(o) = old.as_ref().filter(|o| o.dir != target) {
-        anyhow::bail!("Ein anderes installiertes Plugin ({}) hat dieselbe Kennung. Erst das entfernen.", o.name);
+        anyhow::bail!("{} ({}). {}", crate::config::tr("Ein anderes installiertes Plugin hat dieselbe Kennung", "Another installed plugin has the same ID"), o.name, crate::config::tr("Erst das entfernen.", "Remove it first."));
     }
     anyhow::ensure!(!target.exists() || old.is_some(), "another plugin has this folder name");
     let was_on = store::enabled(root, &mut Default::default()).contains(&new.id);
@@ -263,7 +263,7 @@ mod tests {
         store::set_global(&root, ID, &serde_json::json!({"token": 1})).unwrap();
         let twin = zip_of(&[("evil.ulanziPlugin/manifest.json", &manifest("9")), ("evil.ulanziPlugin/app.js", "")]);
         let why = from_zip(&root, twin, &|| panic!("nothing is ended")).unwrap_err().to_string();
-        assert!(why.contains("Kennung"), "{why}");
+        assert!(why.contains("same ID"), "{why}");
         assert_eq!(version(&root).as_deref(), Some("1"));
         assert!(!root.join("evil.ulanziPlugin").exists());
     }

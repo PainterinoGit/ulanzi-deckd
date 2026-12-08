@@ -74,6 +74,18 @@ impl Default for ClockCfg {
     }
 }
 
+static GERMAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The language of what deckd writes itself (deck, messages): English unless the window was set to "de".
+pub fn set_language(language: &str) {
+    GERMAN.store(language == "de", std::sync::atomic::Ordering::Relaxed);
+}
+
+// shortcut: the action previews are built once, so they follow a language switch only after a restart.
+pub fn tr(de: &'static str, en: &'static str) -> &'static str {
+    if GERMAN.load(std::sync::atomic::Ordering::Relaxed) { de } else { en }
+}
+
 /// Missing file: defaults. Broken file: defaults plus a warning (deckd must still start).
 pub fn load(path: &std::path::Path) -> Config {
     match std::fs::read_to_string(path) {

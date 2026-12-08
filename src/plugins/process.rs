@@ -118,7 +118,7 @@ impl Process {
         use std::process::Stdio;
         let mut command = std::process::Command::new(node);
         command.arg(&plugin.code)
-            .args(["127.0.0.1", &port.to_string(), "de"])
+            .args(["127.0.0.1", &port.to_string(), crate::config::tr("de", "en")])
             .current_dir(&plugin.dir)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         Process::command(command)

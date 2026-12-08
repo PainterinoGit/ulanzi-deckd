@@ -29,6 +29,7 @@ export function status(over: Record<string, any> = {}) {
     profile: { discord_keys: 3, obs_keys: 2, clip_key: true, folders: ["Dashboard", "System"], ...over.profile },
     autostart: false,
     detailed_log: false,
+    language: "de",
     config: { clock_folder: "Dashboard", discord_output_devices: [], twitch_client_id: "", ...over.config },
     ...over.top,
   };

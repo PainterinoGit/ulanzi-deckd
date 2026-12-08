@@ -4,7 +4,7 @@ use crate::device::KeyView;
 /// Windows mute key: green speaker + "AN" / red speaker with cross + "STUMM".
 /// Shapes only (like Ulanzi's own SVGs); the state word is the key title, drawn by the device.
 pub fn mute_view(muted: bool, font: &serde_json::Value) -> KeyView {
-    let (c, label) = if muted { ("#ef4444", "STUMM") } else { ("#22c55e", "AN") };
+    let (c, label) = if muted { ("#ef4444", crate::config::tr("STUMM", "MUTED")) } else { ("#22c55e", crate::config::tr("AN", "ON")) };
     let speaker = r##"<path d="M52 82 H76 L104 58 V138 L76 114 H52 Z" fill="#ffffff"/>"##;
     let mark = if muted {
         r##"<path d="M120 80 L152 112 M152 80 L120 112" stroke="#ffffff" stroke-width="10" stroke-linecap="round"/>"##
@@ -37,9 +37,9 @@ pub fn claude_view(def: &crate::profile::KeyDef, v: &crate::claude::View) -> Key
             match v.sessions.get(slot.saturating_sub(1)) {
                 Some(s) => {
                     let (c, symbol, word) = match s.state {
-                        State::Working => (CLAY, r#"<path d="M98 108 V160 M72 134 H124 M80 116 L116 152 M116 116 L80 152"/>"#, "arbeitet"),
-                        State::Waiting => ("#f59e0b", r#"<path d="M82 118 Q98 100 114 118 Q120 132 98 142 V148 M98 164 V166"/>"#, "wartet"),
-                        State::Done => ("#22c55e", r#"<path d="M70 134 L90 154 L128 114"/>"#, "fertig"),
+                        State::Working => (CLAY, r#"<path d="M98 108 V160 M72 134 H124 M80 116 L116 152 M116 116 L80 152"/>"#, crate::config::tr("arbeitet", "working")),
+                        State::Waiting => ("#f59e0b", r#"<path d="M82 118 Q98 100 114 118 Q120 132 98 142 V148 M98 164 V166"/>"#, crate::config::tr("wartet", "waiting")),
+                        State::Done => ("#22c55e", r#"<path d="M70 134 L90 154 L128 114"/>"#, crate::config::tr("fertig", "done")),
                     };
                     (c, symbol, format!("{}\n{word}", short(&s.name, 10)), None)
                 }
@@ -55,19 +55,19 @@ pub fn claude_view(def: &crate::profile::KeyDef, v: &crate::claude::View) -> Key
                     let colour = if allow { "#22c55e" } else { "#ef4444" };
                     (colour, symbol, format!("{}{more}\n{}", short(&r.tool, 9), short(&r.detail, 12)), None)
                 }
-                None => (GREY, symbol, if allow { "Erlauben" } else { "Ablehnen" }.to_string(), None),
+                None => (GREY, symbol, if allow { crate::config::tr("Erlauben", "Allow") } else { crate::config::tr("Ablehnen", "Deny") }.to_string(), None),
             }
         }
         _ => {
             let week = def.param["window"] == "seven_day";
-            let (usage, name) = if week { (v.seven_day, "Woche") } else { (v.five_hour, "5 h") };
+            let (usage, name) = if week { (v.seven_day, crate::config::tr("Woche", "Week")) } else { (v.five_hour, "5 h") };
             match usage {
                 Some(u) => {
                     let m = u.minutes_left;
                     let left = match m {
                         0..60 => format!("{m} min"),
                         60..2880 => format!("{} h {} m", m / 60, m % 60),
-                        _ => format!("{} Tage", m / 1440),
+                        _ => format!("{} {}", m / 1440, crate::config::tr("Tage", "days")),
                     };
                     let colour = if u.percent >= 90 { "#ef4444" } else if u.percent >= 70 { "#f59e0b" } else { CLAY };
                     (colour, "", format!("{name} {} %\n{left}", u.percent), Some(u.percent))
@@ -120,7 +120,7 @@ pub fn voice_view(kind: &str, s: &crate::voice::State, font: &serde_json::Value)
 <g stroke="{ink}" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round">{symbol}</g>
 </svg>"##
     );
-    let text = Mod::from_id(kind).map(|m| m.name()).or_else(|| SWITCHES.iter().find(|(id, _)| *id == kind).map(|(_, n)| *n));
+    let text = Mod::from_id(kind).map(|m| m.name()).or_else(|| SWITCHES.iter().find(|(id, _, _)| *id == kind).map(|(_, de, en)| crate::config::tr(de, en)));
     KeyView { text: text.unwrap_or_default().into(), font: font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
 }
 
@@ -166,7 +166,7 @@ pub fn timer_view(live: bool, title: &str, time: &str, font: &serde_json::Value)
 
 /// OBS mic key: microphone shape, green "AN" / red "STUMM" (title), same frame as the mute key.
 pub fn mic_view(muted: bool, font: &serde_json::Value) -> KeyView {
-    let (c, label) = if muted { ("#ef4444", "STUMM") } else { ("#22c55e", "AN") };
+    let (c, label) = if muted { ("#ef4444", crate::config::tr("STUMM", "MUTED")) } else { ("#22c55e", crate::config::tr("AN", "ON")) };
     let slash = if muted { r##"<path d="M58 58 L138 138" stroke="#ffffff" stroke-width="10" stroke-linecap="round"/>"## } else { "" };
     let svg = format!(
         r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -207,8 +207,8 @@ mod tests {
                 assert!(s.contains(GREY) && !s.contains("#22c55e") && !s.contains("#a855f7") && !s.contains("#ef4444"), "{kind}: {s}");
             }
         }
-        assert_eq!(voice_view("demon", &ready, &serde_json::json!({})).text, "Dämon");
-        assert_eq!(voice_view("chat", &ready, &serde_json::json!({})).text, "Sounds in Voicechat");
+        assert_eq!(voice_view("demon", &ready, &serde_json::json!({})).text, "Demon");
+        assert_eq!(voice_view("chat", &ready, &serde_json::json!({})).text, "Sounds in voice chat");
     }
 
     #[test]
@@ -227,8 +227,8 @@ mod tests {
     fn mute_view_shows_state() {
         let v = |m| mute_view(m, &serde_json::json!({}));
         let svg = |m| String::from_utf8(v(m).icon.unwrap().1).unwrap();
-        assert_eq!(v(true).text, "STUMM");
-        assert_eq!(v(false).text, "AN");
+        assert_eq!(v(true).text, "MUTED");
+        assert_eq!(v(false).text, "ON");
         assert!(svg(true).contains("#ef4444") && svg(false).contains("#22c55e"));
     }
 

@@ -65,16 +65,16 @@ impl VoicePanel {
         let is_known = |m: &str| known.iter().any(|(id, _)| id == m);
         if let Some(m) = v["microphone"].as_str() {
             if !is_known(m) {
-                return Ok(Err("Dieses Mikrofon gibt es nicht (oder es ist das virtuelle Kabel)."));
+                return Ok(Err(crate::config::tr("Dieses Mikrofon gibt es nicht (oder es ist das virtuelle Kabel).", "This microphone does not exist (or it is the virtual cable).")));
             }
             c.voice.microphone = m.to_string();
         }
         if let Some(on) = v["enabled"].as_bool() {
             if on && !is_known(&c.voice.microphone) {
-                return Ok(Err("Erst ein Mikrofon wählen."));
+                return Ok(Err(crate::config::tr("Erst ein Mikrofon wählen.", "Choose a microphone first.")));
             }
             if on && find_cable(self.devices.as_ref()).is_none() {
-                return Ok(Err("VB-CABLE ist nicht installiert."));
+                return Ok(Err(crate::config::tr("VB-CABLE ist nicht installiert.", "VB-CABLE is not installed.")));
             }
             if on && let Some(cable) = find_cable(self.devices.as_ref()) {
                 cable::configure(self.devices.as_ref(), &cable);

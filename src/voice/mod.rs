@@ -66,15 +66,15 @@ impl Mod {
 
     fn texts(self) -> (&'static str, &'static str) {
         match self {
-            Mod::Demon => ("demon", "Dämon"),
+            Mod::Demon => ("demon", crate::config::tr("Dämon", "Demon")),
             Mod::Chipmunk => ("chipmunk", "Chipmunk"),
-            Mod::High => ("high", "Hohe Stimme"),
-            Mod::Robot => ("robot", "Roboter"),
+            Mod::High => ("high", crate::config::tr("Hohe Stimme", "High voice")),
+            Mod::Robot => ("robot", crate::config::tr("Roboter", "Robot")),
             Mod::Vocoder => ("vocoder", "Vocoder"),
             Mod::Alien => ("alien", "Alien"),
-            Mod::Megaphone => ("megaphone", "Megafon"),
-            Mod::Underwater => ("underwater", "Unterwasser"),
-            Mod::Stadium => ("stadium", "Stadion"),
+            Mod::Megaphone => ("megaphone", crate::config::tr("Megafon", "Megaphone")),
+            Mod::Underwater => ("underwater", crate::config::tr("Unterwasser", "Underwater")),
+            Mod::Stadium => ("stadium", crate::config::tr("Stadion", "Stadium")),
             Mod::Echo => ("echo", "Echo"),
         }
     }
@@ -95,8 +95,8 @@ impl Mod {
 /// Start of every voice changer key's action.
 pub const ACTION: &str = "com.deckd.voice.";
 
-/// The keys besides the mods: id and name.
-pub const SWITCHES: [(&str, &str); 4] = [("normal", "Normal"), ("mute", "Mikro stumm"), ("monitor", "Mich hören"), ("chat", "Sounds in Voicechat")];
+/// The keys besides the mods: id, German and English name.
+pub const SWITCHES: [(&str, &str, &str); 4] = [("normal", "Normal", "Normal"), ("mute", "Mikro stumm", "Mic mute"), ("monitor", "Mich hören", "Hear myself"), ("chat", "Sounds in Voicechat", "Sounds in voice chat")];
 
 /// What the keys ask of the voice changer.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -58,7 +58,7 @@ impl PluginPages {
         let port = *ports.first().ok_or("notrunning")?;
         shown.server.allow(&ports);
         let slot = key.to_string();
-        let query = [("address", "127.0.0.1"), ("port", &port.to_string()), ("uuid", action), ("key", &slot), ("actionid", &proto::actionid(page, &slot)), ("language", "de")];
+        let query = [("address", "127.0.0.1"), ("port", &port.to_string()), ("uuid", action), ("key", &slot), ("actionid", &proto::actionid(page, &slot)), ("language", crate::config::tr("de", "en"))];
         let url = shown.server.url(&shown.file, &query).ok_or("nopage")?;
         self.shown = Some(shown);
         Ok(url)
@@ -132,7 +132,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         let id = crate::plugins::proto::actionid("page", "0_0");
-        assert_eq!(url, format!("{origin}/demo.ulanziPlugin/ui/one.html?address=127.0.0.1&port=4711&uuid={ONE}&key=0_0&actionid={id}&language=de"));
+        assert_eq!(url, format!("{origin}/demo.ulanziPlugin/ui/one.html?address=127.0.0.1&port=4711&uuid={ONE}&key=0_0&actionid={id}&language=en"));
         assert_eq!(body(p.open("page", "0_0", ONE))["url"], url.as_str(), "asked again: the same page");
         assert_ne!(body(p.open("page", "1_0", ONE))["url"], url.as_str(), "another key, another page");
         p.close();

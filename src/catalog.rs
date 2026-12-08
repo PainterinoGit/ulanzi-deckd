@@ -321,7 +321,7 @@ mod tests {
             assert_eq!(a.drawn.is_some(), drawn, "{}", a.id);
         }
         let mute = catalog().iter().find(|a| a.id.ends_with("sysmon.mute")).unwrap().drawn.as_ref().unwrap();
-        assert_eq!(mute.title, "AN", "as on the deck while the sound is on");
+        assert_eq!(mute.title, "ON", "as on the deck while the sound is on");
         assert!(mute.icon.starts_with("data:image/svg+xml;base64,"));
     }
 

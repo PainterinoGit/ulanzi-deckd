@@ -289,7 +289,7 @@ impl Api {
             ("POST", "/api/language") => match parsed().as_ref().and_then(|v| v["language"].as_str()).filter(|l| LANGUAGES.contains(l)) {
                 Some(l) => std::fs::create_dir_all(&self.paths.deckd_dir)
                     .and_then(|()| std::fs::write(self.paths.deckd_dir.join(LANGUAGE_FILE), l))
-                    .map(|()| json!({"language": l})).map_err(Into::into),
+                    .map(|()| { crate::config::set_language(l); json!({"language": l}) }).map_err(Into::into),
                 None => return (400, json!({"error": "unknown language"}).to_string()),
             },
             ("POST", "/api/ulanzi/quit") => Ok(json!({"quit": (self.quit_ulanzi)()})),
@@ -402,7 +402,7 @@ impl Api {
             "autostart": crate::install::is_installed(&self.paths.run_key),
             "detailed_log": crate::log::detailed(),
             "language": std::fs::read_to_string(self.paths.deckd_dir.join(LANGUAGE_FILE)).ok()
-                .map(|l| l.trim().to_string()).filter(|l| LANGUAGES.contains(&l.as_str())).unwrap_or_else(|| "de".into()),
+                .map(|l| l.trim().to_string()).filter(|l| LANGUAGES.contains(&l.as_str())).unwrap_or_else(|| "en".into()),
             "config": {
                 "clock_folder": c.clock.folder,
                 "discord_output_devices": c.discord.output_devices,
@@ -1011,7 +1011,7 @@ mod tests {
         assert_eq!(json(api.handle("GET", "/api/profiles", b"")).1, v);
         assert_eq!(api.handle("POST", "/api/profiles/delete", br#"{"id":""}"#).0, 400, "the one in use stays");
         assert_eq!(api.handle("POST", "/api/profiles/nothing", b"").0, 404);
-        assert_eq!(json(api.handle("GET", "/api/status", b"")).1["language"], "de");
+        assert_eq!(json(api.handle("GET", "/api/status", b"")).1["language"], "en");
         assert_eq!(api.handle("POST", "/api/language", br#"{"language":"xx"}"#).0, 400);
         assert_eq!(api.handle("POST", "/api/language", br#"{"language":"en"}"#).0, 200);
         assert_eq!(json(api.handle("GET", "/api/status", b"")).1["language"], "en");

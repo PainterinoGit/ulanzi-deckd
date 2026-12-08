@@ -28,5 +28,5 @@ export default defineConfig(({ mode }) => ({
   // One HTML file: the exe embeds it, and the page loads nothing else.
   build: { target: "es2022", modulePreload: { polyfill: false }, reportCompressedSize: false },
   resolve: mode === "test" ? { conditions: ["browser"] } : undefined,
-  test: { environment: "jsdom", restoreMocks: true },
+  test: { environment: "jsdom", restoreMocks: true, setupFiles: ["tests/setup.ts"] },
 }));

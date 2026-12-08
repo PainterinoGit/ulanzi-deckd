@@ -109,6 +109,7 @@ fn main() -> anyhow::Result<()> {
         tracing::info!("deckd already running, exiting");
         return Ok(());
     }
+    config::set_language(std::fs::read_to_string(deckd_dir()?.join("language.txt")).unwrap_or_default().trim());
     let status = status::Shared::default();
     let _ = STATUS.set(status.clone());
     status.lock().expect("status lock").setup_pending = !deckd_dir()?.join(setup::SETUP_DONE).exists();

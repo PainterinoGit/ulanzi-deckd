@@ -82,7 +82,7 @@ impl Browser {
         let name = plugin.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let pages = PageServer::run(&plugin.dir, name.strip_suffix(".ulanziPlugin").unwrap_or(&name))?;
         let relative = plugin.code.strip_prefix(&plugin.dir)?.to_string_lossy().into_owned();
-        let url = pages.url(&relative, &[("address", "127.0.0.1"), ("port", &port.to_string()), ("language", "de")])
+        let url = pages.url(&relative, &[("address", "127.0.0.1"), ("port", &port.to_string()), ("language", crate::config::tr("de", "en"))])
             .ok_or_else(|| anyhow::anyhow!("the plugin's page is missing"))?;
         let helper = match self.running.upgrade().filter(|h| !h.borrow_mut().exited()) {
             Some(helper) => helper,
@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(seen.started.get(), 1);
         let url = seen.lines.borrow()[0]["url"].as_str().unwrap().to_string();
         let web = first.web().unwrap();
-        assert!(url.starts_with(&web.origin) && url.ends_with("/a.b.c.a.ulanziPlugin/plugin/app.html?address=127.0.0.1&port=5&language=de"), "{url}");
+        assert!(url.starts_with(&web.origin) && url.ends_with("/a.b.c.a.ulanziPlugin/plugin/app.html?address=127.0.0.1&port=5&language=en"), "{url}");
         assert!(web.origin.contains(".localhost:") && web.origin != second.web().unwrap().origin, "one origin per plugin");
         assert!((web.member)(7) && !(web.member)(8));
         assert_eq!((first.pid(), first.shared_memory(), first.memory()), (7, Some(99), 0));

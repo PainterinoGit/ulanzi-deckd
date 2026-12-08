@@ -187,7 +187,8 @@ impl ObsState {
 
 /// "03.12.2026 Do", as Ulanzi Studio writes the date for the display. `weekday`: 0 = Sunday.
 fn date_line(year: u16, month: u16, day: u16, weekday: u16) -> String {
-    let name = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][weekday as usize % 7];
+    let days = crate::config::tr("So Mo Di Mi Do Fr Sa", "Sun Mon Tue Wed Thu Fri Sat");
+    let name = days.split(' ').nth(weekday as usize % 7).unwrap_or_default();
     format!("{day:02}.{month:02}.{year} {name}")
 }
 
@@ -1092,7 +1093,7 @@ mod tests {
         feed(&mut r, &mock, &mut os, vec![InputMute { uuid: "fc448a95-e7e9-4a84-8372-06a82c42d30f".into(), name: "Mic".into(), muted: true }]);
         let up = mock.borrow().updated.last().cloned().unwrap();
         assert_eq!(up.len(), 1);
-        assert_eq!((up[0].0, up[0].1.text.as_str()), (MIC, "STUMM"));
+        assert_eq!((up[0].0, up[0].1.text.as_str()), (MIC, "MUTED"));
     }
 
     #[test]
@@ -1224,7 +1225,7 @@ mod tests {
         let (mut r, mock, _) = setup();
         run_os(&mut r, &mock, &mut MuteOs::default(), 1);
         let shown = &mock.borrow().shown[0];
-        assert_eq!(shown.iter().find(|(id, _)| *id == TON).unwrap().1.text, "AN");
+        assert_eq!(shown.iter().find(|(id, _)| *id == TON).unwrap().1.text, "ON");
     }
 
     #[test]
@@ -1236,7 +1237,7 @@ mod tests {
         run_os(&mut r, &mock, &mut os, 1);
         let m = mock.borrow();
         assert!(os.muted.get());
-        assert_eq!(m.updated.last().unwrap()[0].1.text, "STUMM");
+        assert_eq!(m.updated.last().unwrap()[0].1.text, "MUTED");
     }
 
     #[test]
@@ -1247,7 +1248,7 @@ mod tests {
         os.muted.set(true); // muted with the keyboard
         std::thread::sleep(MUTE_POLL + Duration::from_millis(50));
         run_os(&mut r, &mock, &mut os, 1);
-        assert_eq!(mock.borrow().updated.last().unwrap()[0].1.text, "STUMM");
+        assert_eq!(mock.borrow().updated.last().unwrap()[0].1.text, "MUTED");
     }
 
     #[test]
@@ -1306,7 +1307,7 @@ mod tests {
 
     #[test]
     fn date_line_looks_like_ulanzis() {
-        assert_eq!(date_line(2026, 12, 3, 4), "03.12.2026 Do");
+        assert_eq!(date_line(2026, 12, 3, 4), "03.12.2026 Thu");
     }
 
     #[derive(Default)]

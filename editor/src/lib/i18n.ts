@@ -3,7 +3,7 @@ import type { Action } from "./doc";
 import { EN, WORDS } from "./i18n.en";
 
 export type Language = "de" | "en";
-let lang: Language = "de";
+let lang: Language = "en";
 let changed: (l: Language) => void = () => {};
 export const language = () => lang;
 export const onLanguage = (f: (l: Language) => void) => void (changed = f);

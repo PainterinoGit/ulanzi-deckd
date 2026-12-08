@@ -116,7 +116,7 @@ impl PluginPanel {
     /// Err holds the reason for a 400.
     pub fn enable(&self, id: &str, on: bool) -> anyhow::Result<Result<(), &'static str>> {
         if !self.known(id) {
-            return Ok(Err("Dieses Plugin ist nicht installiert."));
+            return Ok(Err(crate::config::tr("Dieses Plugin ist nicht installiert.", "This plugin is not installed.")));
         }
         store::set_enabled(&self.root, id, on)?;
         (self.ask)(true);
@@ -125,7 +125,7 @@ impl PluginPanel {
 
     pub fn remove(&self, id: &str) -> anyhow::Result<Result<(), &'static str>> {
         if !self.known(id) {
-            return Ok(Err("Dieses Plugin ist nicht installiert."));
+            return Ok(Err(crate::config::tr("Dieses Plugin ist nicht installiert.", "This plugin is not installed.")));
         }
         // Off and ended first: a running plugin holds its folder.
         store::set_enabled(&self.root, id, false)?;
@@ -151,7 +151,7 @@ impl PluginPanel {
     /// Copies one plugin of Ulanzi Studio.
     pub fn copy(&self, id: &str) -> anyhow::Result<Result<(), &'static str>> {
         let Some(theirs) = found(&self.ulanzi).into_iter().find(|p| p.id == id) else {
-            return Ok(Err("Dieses Plugin gibt es in Ulanzi Studio nicht."));
+            return Ok(Err(crate::config::tr("Dieses Plugin gibt es in Ulanzi Studio nicht.", "Ulanzi Studio does not have this plugin.")));
         };
         install::from_folder(&self.root, &theirs.dir, &Self::ending(&self.ask))?;
         (self.ask)(true);
@@ -177,7 +177,7 @@ impl PluginPanel {
         {
             let mut job = locked(&self.job);
             if job.running {
-                return Err("Es wird schon etwas heruntergeladen.");
+                return Err(crate::config::tr("Es wird schon etwas heruntergeladen.", "A download is already running."));
             }
             *job = Job { source: "node".into(), id: "node".into(), running: true, error: None };
         }
@@ -197,11 +197,11 @@ impl PluginPanel {
     /// Installs an entry of the list just shown; nothing else can be asked for.
     pub fn install(&self, source: &str, id: &str) -> Result<(), &'static str> {
         let entry = locked(&self.list).entries.iter().find(|e| e.source == source && e.id == id).cloned()
-            .ok_or("Das steht nicht im Katalog.")?;
+            .ok_or(crate::config::tr("Das steht nicht im Katalog.", "That is not in the catalog."))?;
         {
             let mut job = locked(&self.job);
             if job.running {
-                return Err("Es wird schon etwas heruntergeladen.");
+                return Err(crate::config::tr("Es wird schon etwas heruntergeladen.", "A download is already running."));
             }
             *job = Job { source: source.to_string(), id: id.to_string(), running: true, error: None };
         }
@@ -299,7 +299,7 @@ mod tests {
         let (p, asked) = panel("panel", offline());
         plugin_at(&p.ulanzi.join("p.ulanziPlugin"));
         assert_eq!(p.view()["ulanzi"][0]["id"], ID);
-        assert_eq!(p.copy("other").unwrap(), Err("Dieses Plugin gibt es in Ulanzi Studio nicht."));
+        assert_eq!(p.copy("other").unwrap(), Err("Ulanzi Studio does not have this plugin."));
         p.copy(ID).unwrap().unwrap();
         let v = answered(&p);
         assert_eq!((&v["installed"][0]["enabled"], &v["installed"][0]["memory"], &v["installed"][0]["actions"]), (&json!(false), &json!(7), &json!(1)));
@@ -342,7 +342,7 @@ mod tests {
             }
         });
         let (p, _) = panel("panel-install", market::Market::with(format!("{base}/u"), format!("{base}/c"), |u| u.starts_with("http://127.0.0.1:")));
-        assert_eq!(p.install("ulanzi", "x"), Err("Das steht nicht im Katalog."));
+        assert_eq!(p.install("ulanzi", "x"), Err("That is not in the catalog."));
         locked(&p.list).entries = vec![market::Entry { source: "ulanzi", id: "x".into(), folder: None, name: "X".into(), author: String::new(),
             description: String::new(), version: String::new(), size: String::new(), url: format!("{base}/x.zip") }];
         p.install("ulanzi", "x").unwrap();
