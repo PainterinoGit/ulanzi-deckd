@@ -13,7 +13,7 @@ pub fn find_node(configured: &str, path_var: &str, ulanzi: &[PathBuf]) -> Option
 
 /// Where else there may be a Node.js: Ulanzi Studio's, then the one deckd downloaded.
 pub fn ulanzi_nodes() -> Vec<PathBuf> {
-    ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(|v| std::env::var_os(v))
+    ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(std::env::var_os)
         .map(|d| PathBuf::from(d).join(r"Ulanzi Studio\nodejs\node.exe")).chain(super::node::own()).collect()
 }
 
@@ -323,7 +323,7 @@ mod tests {
             setTimeout(() => fs.writeFileSync("pids", `${process.pid} ${c.pid} ${process.argv.slice(2).join(",")}`), 200);
             setInterval(() => {}, 1000);
         "#).unwrap();
-        let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), dir: dir.clone(), code: dir.join("app.js"), actions: vec![], private_api: false, html: false, problem: None };
+        let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), dir: dir.clone(), code: dir.join("app.js"), actions: vec![], html: false, problem: None };
         let mut p = Process::spawn(&node, &plugin, 4711).unwrap();
         let since = Instant::now();
         let text = loop {

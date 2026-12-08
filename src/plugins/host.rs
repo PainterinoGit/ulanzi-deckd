@@ -569,7 +569,7 @@ impl Host {
     }
 
     /// One message of the open settings page: it speaks for its own key only.
-    fn from_page(&mut self, msg: Msg, now: Instant, out: &mut Poll) {
+    fn page_message(&mut self, msg: Msg, now: Instant, out: &mut Poll) {
         let Some(s) = self.editing.clone() else { return };
         let own = |ctx: &Ctx| ctx.fits(&s.ctx);
         match msg {
@@ -629,7 +629,7 @@ impl Host {
         let mut newest: HashMap<String, (String, Entry)> = HashMap::new();
         for (from, msg) in self.server.as_ref().map(Server::poll).unwrap_or_default() {
             let From::Plugin(plugin) = from else {
-                self.from_page(msg, now, &mut out);
+                self.page_message(msg, now, &mut out);
                 continue;
             };
             match msg {

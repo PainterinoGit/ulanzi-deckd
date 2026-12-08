@@ -407,11 +407,10 @@ mod obs_live {
     fn call(ws: &mut Ws, kind: &str, data: Value) -> Value {
         ws.send(tungstenite::Message::text(proto::request("x", kind, data).to_string())).unwrap();
         loop {
-            if let Ok(Some(m)) = read(ws) {
-                if m["op"] == 7 {
+            if let Ok(Some(m)) = read(ws)
+                && m["op"] == 7 {
                     return m["d"].clone();
                 }
-            }
         }
     }
 

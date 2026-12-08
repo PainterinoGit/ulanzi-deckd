@@ -45,7 +45,6 @@ fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
         version: text(&m["Version"]),
         code: code.unwrap_or_default(),
         actions,
-        private_api: m["PrivateAPI"] == true,
         problem: problem.map(str::to_string),
         html,
         id,
@@ -179,7 +178,7 @@ mod tests {
         let all = scan(Path::new(FIXTURES), &mut Default::default());
         assert_eq!(all.len(), 1);
         let p = &all[0];
-        assert_eq!((p.id.as_str(), p.name.as_str(), p.version.as_str(), p.private_api), ("dev.deckd.test.demo", "Demo", "1.0.0", false));
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.version.as_str()), ("dev.deckd.test.demo", "Demo", "1.0.0"));
         assert_eq!(p.problem, None);
         assert!(p.code.ends_with("plugin/app.js") && p.code.is_file());
         assert_eq!(p.actions[0].uuid, "dev.deckd.test.demo.one");
@@ -200,7 +199,6 @@ mod tests {
         let all = scan(&root, &mut Default::default());
         assert_eq!(all.iter().map(|p| (p.id.as_str(), p.problem.is_some())).collect::<Vec<_>>(),
             [("a.b.c.a", true), ("a.b.c.b", true), ("a.b.c.c", true), ("a.b.c.d", false)]);
-        assert!(all[3].private_api);
     }
 
     #[test]

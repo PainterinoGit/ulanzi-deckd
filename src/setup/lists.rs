@@ -14,9 +14,12 @@ pub struct Devices {
 
 pub type DiscordDevices = Arc<Mutex<Devices>>;
 
+/// Audio devices as (id, name).
+type AudioList = Box<dyn Fn() -> anyhow::Result<Vec<(String, String)>> + Send>;
+
 pub struct Lists {
     pub obs: ConnectInfo,
-    pub audio: Box<dyn Fn() -> anyhow::Result<Vec<(String, String)>> + Send>,
+    pub audio: AudioList,
     pub discord: DiscordDevices,
 }
 

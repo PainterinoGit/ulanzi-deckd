@@ -184,7 +184,7 @@ mod tests {
         tracing::subscriber::with_default(sub, || {
             for action in ["com.ulanzi.ulanzideck.page.folder", "com.ulanzi.ulanzideck.obsstudio.nothing", "com.ulanzi.ulanzideck.system.hotkey", "x.unknown"] {
                 let key = KeyDef { action: action.into(), param: serde_json::json!({}), title: "SecretTitle".into(), font: serde_json::json!({}), icons: vec![] };
-                press(&key, &mut Navigator::new("a".into()), &mut FakeOs::default(), &|_| false);
+                press(&key, &mut Navigator::new("a"), &mut FakeOs::default(), &|_| false);
             }
         });
         let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
@@ -298,7 +298,7 @@ mod tests {
     fn voice_keys_send_their_command() {
         use crate::voice::{Cmd, Mod};
         let mut os = FakeOs::default();
-        let mut nav = Navigator::new("a".into());
+        let mut nav = Navigator::new("a");
         for (kind, want) in [("demon", Cmd::Toggle(Mod::Demon)), ("echo", Cmd::Toggle(Mod::Echo)), ("normal", Cmd::Normal),
                              ("mute", Cmd::ToggleMute), ("monitor", Cmd::ToggleMonitor), ("chat", Cmd::ToggleChat)] {
             let out = press(&key(&format!("com.deckd.voice.{kind}"), json!({})), &mut nav, &mut os, &|_| true);

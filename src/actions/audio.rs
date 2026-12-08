@@ -148,7 +148,8 @@ pub fn get_mute() -> anyhow::Result<bool> {
 }
 
 pub fn set_mute(muted: bool) -> anyhow::Result<()> {
-    Ok(unsafe { volume()?.SetMute(muted, std::ptr::null())? })
+    unsafe { volume()?.SetMute(muted, std::ptr::null())? };
+    Ok(())
 }
 
 #[cfg(test)]

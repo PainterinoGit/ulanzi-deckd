@@ -210,8 +210,7 @@ pub mod tests {
 
     fn noted(d: &Fake, tag: &str) -> VoiceCfg {
         let path = crate::profile::testutil::temp(tag).join("deckd.toml");
-        let mut c = crate::config::Config::default();
-        c.voice = cfg(MIC.0);
+        let c = crate::config::Config { voice: cfg(MIC.0), ..Default::default() };
         c.save(&path).unwrap();
         crate::voice::note_communications(d, &path);
         crate::config::load(&path).voice

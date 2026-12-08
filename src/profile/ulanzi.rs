@@ -16,11 +16,10 @@ fn name_pages(pages: &mut HashMap<String, Page>, start: &str) {
     ids.sort();
     let mut titles = HashMap::new();
     for k in ids.iter().flat_map(|id| pages[id].keys.values()) {
-        if k.action == "com.ulanzi.ulanzideck.page.folder" && !k.title.is_empty() {
-            if let Some(target) = k.param["ProfileUUID"].as_str() {
+        if k.action == "com.ulanzi.ulanzideck.page.folder" && !k.title.is_empty()
+            && let Some(target) = k.param["ProfileUUID"].as_str() {
                 titles.entry(target.to_string()).or_insert_with(|| k.title.clone());
             }
-        }
     }
     titles.insert(start.to_string(), "Main".to_string());
     let mut unnamed = 0;

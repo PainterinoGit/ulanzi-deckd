@@ -129,11 +129,10 @@ fn show_menu(hwnd: HWND) {
         SetForegroundWindow(hwnd);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, std::ptr::null());
         DestroyMenu(menu);
-        if chosen > 0 {
-            if let Some((Some(cmd), _, _)) = items.get(chosen as usize - 1) {
+        if chosen > 0
+            && let Some((Some(cmd), _, _)) = items.get(chosen as usize - 1) {
                 let _ = tx.send(*cmd);
             }
-        }
     }
 }
 

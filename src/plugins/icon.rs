@@ -89,10 +89,13 @@ struct Queue {
     closed: bool,
 }
 
+/// A drawn picture as (file type, bytes).
+type Drawn = Option<(String, Vec<u8>)>;
+
 /// Draws on its own thread: a slow picture must not stop the deck.
 pub struct Painter {
     queue: Arc<(Mutex<Queue>, Condvar)>,
-    done: Receiver<(Job, Option<(String, Vec<u8>)>)>,
+    done: Receiver<(Job, Drawn)>,
 }
 
 impl Painter {
@@ -129,7 +132,7 @@ impl Painter {
         self.queue.1.notify_one();
     }
 
-    pub fn done(&self) -> Vec<(Job, Option<(String, Vec<u8>)>)> {
+    pub fn done(&self) -> Vec<(Job, Drawn)> {
         self.done.try_iter().collect()
     }
 }

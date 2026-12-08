@@ -354,18 +354,16 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
     let mine = |link: &Option<(usize, Sender<String>)>| link.as_ref().is_some_and(|(s, _)| *s == serial);
     match &from {
         From::Plugin(id) => {
-            if let Some(slot) = shared.plugins().get_mut(id) {
-                if mine(&slot.link) {
+            if let Some(slot) = shared.plugins().get_mut(id)
+                && mine(&slot.link) {
                     slot.link = None;
                 }
-            }
         }
         From::Page => {
-            if let Some(slot) = shared.page().as_mut() {
-                if mine(&slot.link) {
+            if let Some(slot) = shared.page().as_mut()
+                && mine(&slot.link) {
                     slot.link = None;
                 }
-            }
         }
     }
 }
@@ -386,11 +384,10 @@ fn exchange(ws: &mut tungstenite::WebSocket<TcpStream>, from: &From, serial: usi
         }
         match ws.read() {
             Ok(m) => {
-                if let Some(msg) = m.to_text().ok().and_then(proto::parse) {
-                    if incoming.send((from.clone(), serial, msg)).is_err() {
+                if let Some(msg) = m.to_text().ok().and_then(proto::parse)
+                    && incoming.send((from.clone(), serial, msg)).is_err() {
                         return;
                     }
-                }
             }
             Err(tungstenite::Error::Io(e)) if matches!(e.kind(), WouldBlock | TimedOut) => {}
             Err(_) => return,

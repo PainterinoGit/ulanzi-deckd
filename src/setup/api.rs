@@ -74,6 +74,9 @@ impl Default for Logins {
 const LANGUAGE_FILE: &str = "language.txt";
 const LANGUAGES: [&str; 2] = ["de", "en"];
 
+type PickFile = Box<dyn FnMut(&str) -> anyhow::Result<Option<PathBuf>> + Send>;
+type PressKey = Box<dyn FnMut(&str, crate::key::KeyId) + Send>;
+
 pub struct Api {
     /// Shows deckd.log.
     pub open_log: Box<dyn FnMut() -> anyhow::Result<()> + Send>,
@@ -92,9 +95,9 @@ pub struct Api {
     pub online: super::online::Online,
     pub lists: super::lists::Lists,
     /// The native file chooser (replaced in tests).
-    pub pick: Box<dyn FnMut(&str) -> anyhow::Result<Option<PathBuf>> + Send>,
+    pub pick: PickFile,
     /// "Test: press key": hands a key (page, place) to the deck loop.
-    pub press: Box<dyn FnMut(&str, crate::key::KeyId) + Send>,
+    pub press: PressKey,
     /// Settings pages of plugins.
     pub plugin_pages: crate::setup::plugin_page::PluginPages,
     pub plugins: crate::setup::plugins::PluginPanel,

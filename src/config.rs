@@ -2,7 +2,7 @@
 use serde::Deserialize;
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub discord: DiscordCfg,
@@ -71,12 +71,6 @@ pub struct ClockCfg {
 impl Default for ClockCfg {
     fn default() -> Self {
         ClockCfg { folder: "Dashboard".into() }
-    }
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Config { discord: DiscordCfg::default(), clock: ClockCfg::default(), twitch: TwitchCfg::default(), log: LogCfg::default(), plugins: PluginsCfg::default(), voice: VoiceCfg::default() }
     }
 }
 
@@ -198,8 +192,7 @@ mod tests {
         assert!(unknown_keys("[voice]\nenabled = true\nmicrophone = \"x\"").is_empty());
         assert!(!Config::default().voice.enabled);
         let path = std::env::temp_dir().join(format!("deckd-cfg-voice-{}.toml", std::process::id()));
-        let mut c = Config::default();
-        c.voice = VoiceCfg { enabled: true, microphone: "{0.0.1.00000000}.{m}".into(), playback_before: "{0.0.0.00000000}.{s}".into(), communications: "{c}".into(), playback_communications_before: "{p}".into() };
+        let c = Config { voice: VoiceCfg { enabled: true, microphone: "{0.0.1.00000000}.{m}".into(), playback_before: "{0.0.0.00000000}.{s}".into(), communications: "{c}".into(), playback_communications_before: "{p}".into() }, ..Default::default() };
         c.save(&path).unwrap();
         assert_eq!(load(&path), c);
         let _ = std::fs::remove_file(path);

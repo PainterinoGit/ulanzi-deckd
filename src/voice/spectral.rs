@@ -153,8 +153,8 @@ impl Bins {
         re[LIFTER..=N - LIFTER].fill(0.0);
         im.fill(0.0);
         fft(re, im, false);
-        for k in 0..=HALF {
-            self.shape[k] = re[k].exp();
+        for (shape, x) in self.shape.iter_mut().zip(&re[..=HALF]) {
+            *shape = x.exp();
         }
     }
 

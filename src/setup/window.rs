@@ -39,11 +39,10 @@ impl Window {
     /// Shows `view` of the page at `url` in the window: the living one, else a new one. False: no window, use
     /// the browser.
     pub fn show(&mut self, url: &str, view: &str, spawn: &dyn Fn() -> std::io::Result<Box<dyn Proc>>, wait: Duration) -> bool {
-        if let Some((p, shown)) = &mut self.open {
-            if shown == url && !p.exited() && p.send(&format!("show {view}")) {
+        if let Some((p, shown)) = &mut self.open
+            && shown == url && !p.exited() && p.send(&format!("show {view}")) {
                 return true;
             }
-        }
         // Dead, or showing the address of a server that no longer exists: gone at once, never two windows.
         if let Some((mut p, _)) = self.open.take() {
             p.kill();

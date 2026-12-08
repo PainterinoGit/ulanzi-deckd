@@ -13,8 +13,6 @@ pub mod store;
 
 use std::path::{Path, PathBuf};
 
-/// Name, version and `private_api` are for the Plugins view (slice 3).
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Plugin {
     pub id: String,
@@ -24,15 +22,12 @@ pub struct Plugin {
     /// Program file; inside `dir` unless `problem` says otherwise.
     pub code: PathBuf,
     pub actions: Vec<Action>,
-    /// Uses Ulanzi's private interface: may not work here.
-    pub private_api: bool,
     /// A web page instead of a Node program: runs in the shared browser.
     pub html: bool,
     /// Why deckd cannot run it.
     pub problem: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Action {
     pub uuid: String,
@@ -90,6 +85,11 @@ pub fn logged(f: impl FnOnce()) -> String {
     String::from_utf8_lossy(&LOG.take().unwrap_or_default()).into_owned()
 }
 
+/// Actions deckd does itself stay with deckd.
+pub(crate) fn native(action: &str) -> bool {
+    crate::catalog::catalog().iter().any(|a| a.id == action)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,9 +112,4 @@ mod tests {
         assert!(inside(&dir, "in/own.png").is_some(), "a link within the folder is fine");
         assert!(inside(&dir, "assets/not-there.png").is_some());
     }
-}
-
-/// Actions deckd does itself stay with deckd.
-pub(crate) fn native(action: &str) -> bool {
-    crate::catalog::catalog().iter().any(|a| a.id == action)
 }

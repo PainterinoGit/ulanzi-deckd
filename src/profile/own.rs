@@ -152,11 +152,10 @@ fn remove_leftovers(deckd_dir: &Path, older_than: std::time::Duration) {
         let name = e.file_name().to_string_lossy().into_owned();
         let ours = name.strip_prefix(&prefix).is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()));
         let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > older_than);
-        if ours && old && e.path().is_dir() {
-            if let Err(err) = std::fs::remove_dir_all(e.path()) {
+        if ours && old && e.path().is_dir()
+            && let Err(err) = std::fs::remove_dir_all(e.path()) {
                 tracing::warn!("leftover {} not deleted: {err}", e.path().display());
             }
-        }
     }
 }
 
@@ -242,11 +241,10 @@ fn swap(tmp: &Path, deckd_dir: &Path, rename: Rename) -> anyhow::Result<Option<P
         rename(&target, b).map_err(|e| anyhow::anyhow!("old profile not moved away ({e}); close programs that show {}", target.display()))?;
     }
     if let Err(e) = rename(tmp, &target) {
-        if let Some(b) = &backup {
-            if let Err(back) = rename(b, &target) {
+        if let Some(b) = &backup
+            && let Err(back) = rename(b, &target) {
                 anyhow::bail!("new profile not moved into place ({e}) and the old one not moved back ({back}); it is in {} – rename that folder to {DIR}", b.display());
             }
-        }
         anyhow::bail!("new profile not moved into place: {e}");
     }
     Ok(backup)
@@ -330,11 +328,10 @@ pub fn load_with_fallback(dir: &Path) -> anyhow::Result<(Profile, Option<anyhow:
     match load_file(dir, &dir.join(FILE)) {
         Ok((p, text)) => {
             let copy = dir.join(LAST_GOOD);
-            if std::fs::read_to_string(&copy).ok().as_deref() != Some(text.as_str()) {
-                if let Err(e) = std::fs::write(copy, text) {
+            if std::fs::read_to_string(&copy).ok().as_deref() != Some(text.as_str())
+                && let Err(e) = std::fs::write(copy, text) {
                     tracing::warn!("last good profile not saved: {e}");
                 }
-            }
             Ok((p, None))
         }
         Err(e) => match load_file(dir, &dir.join(LAST_GOOD)) {

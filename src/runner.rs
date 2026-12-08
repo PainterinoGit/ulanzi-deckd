@@ -647,8 +647,8 @@ impl Runner {
         if self.standby_sent.is_none() {
             self.standby_sent = self.standby_marker.as_ref().and_then(|m| std::fs::read_to_string(m).ok());
         }
-        if !name.is_empty() && self.standby_sent.as_deref() != Some(name.as_str()) {
-            if let Some((_, jpg)) = picture(&self.profile.screen.standby_picture) {
+        if !name.is_empty() && self.standby_sent.as_deref() != Some(name.as_str())
+            && let Some((_, jpg)) = picture(&self.profile.screen.standby_picture) {
                 deck.set_standby_picture(&jpg)?;
                 if let Some(m) = &self.standby_marker {
                     let _ = std::fs::write(m, &name);
@@ -656,7 +656,6 @@ impl Runner {
                 self.standby_sent = Some(name);
                 tracing::info!("standby picture sent to the deck");
             }
-        }
         Ok(())
     }
 
@@ -1374,11 +1373,13 @@ mod tests {
     const PLUGIN: &str = "dev.deckd.test.demo.one";
     const PK: KeyId = KeyId { col: 4, row: 2 };
 
+    type Shown = (Vec<String>, Vec<(KeyId, String)>);
+
     /// Stands in for the plugin host: one plugin key at `PK`.
     #[derive(Default)]
     struct PluginOs {
         locked: bool,
-        shows: Vec<(Vec<String>, Vec<(KeyId, String)>)>,
+        shows: Vec<Shown>,
         presses: Vec<(KeyId, bool)>,
         pending: Vec<(KeyId, String, KeyView)>,
         opened: usize,

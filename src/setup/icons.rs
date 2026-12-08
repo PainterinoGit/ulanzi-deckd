@@ -35,7 +35,7 @@ fn local(target: &str) -> bool {
 
 fn urls_are_local(css: &str) -> bool {
     let lower = css.to_ascii_lowercase();
-    !lower.contains("@import") && lower.match_indices("url(").all(|(i, _)| local(&css[i + 4..].split(')').next().unwrap_or_default()))
+    !lower.contains("@import") && lower.match_indices("url(").all(|(i, _)| local(css[i + 4..].split(')').next().unwrap_or_default()))
 }
 
 /// CSS escapes and character references could hide a url(.
@@ -173,8 +173,11 @@ fn local_name(name: &str) -> String {
     name.rsplit(':').next().unwrap_or_default().to_ascii_lowercase()
 }
 
+/// Name, attributes, self-closing, bytes used.
+pub(super) type Tag = (String, Vec<(String, String)>, bool, usize);
+
 /// Reads a start tag behind its `<`: name, attributes, self-closing, bytes used. Attributes must be quoted.
-pub(super) fn tag(s: &str) -> Option<(String, Vec<(String, String)>, bool, usize)> {
+pub(super) fn tag(s: &str) -> Option<Tag> {
     let name_end = s.find(|c: char| c.is_whitespace() || c == '/' || c == '>')?;
     let name = &s[..name_end];
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || ":-_.".contains(c)) {
@@ -323,11 +326,10 @@ pub fn remove_unused(profile_dir: &Path) {
     for e in std::fs::read_dir(profile_dir.join("icons")).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().to_lowercase();
         let ours = name.split_once('.').is_some_and(|(stem, _)| stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit()));
-        if ours && !keep.contains(&name) {
-            if let Err(err) = std::fs::remove_file(e.path()) {
+        if ours && !keep.contains(&name)
+            && let Err(err) = std::fs::remove_file(e.path()) {
                 tracing::debug!("unused icon not deleted: {err}");
             }
-        }
     }
 }
 
