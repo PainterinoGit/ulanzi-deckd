@@ -117,10 +117,10 @@
   function grab(e: PointerEvent, page: string) {
     if (e.button !== 0) return;
     e.preventDefault();
-    (e.currentTarget as HTMLElement).focus();
     store.open(page);
     note = picked = "";
     drag = { kind: "card", page, x: e.clientX, y: e.clientY, from: places[page] };
+    (e.currentTarget as HTMLElement).focus({ preventScroll: true });
   }
 
   function grabSurface(e: PointerEvent) {
@@ -194,7 +194,7 @@
           onclick={() => store.open(id)} ondblclick={() => onopen(id)}
           onpointerenter={() => (pointed = id)} onpointerleave={() => (pointed = "")} onfocusin={() => (pointed = id)} onfocusout={() => (pointed = "")}>
           <div class="head">
-            <button type="button" class="card-name" onpointerdown={(e) => grab(e, id)} onkeydown={(e) => nudge(e, id)} onfocus={() => reveal(id)}>{page.name || id.slice(0, 8)}</button>
+            <button type="button" class="card-name" onpointerdown={(e) => grab(e, id)} onkeydown={(e) => nudge(e, id)} onfocus={() => drag || reveal(id)}>{page.name || id.slice(0, 8)}</button>
             {#if id === doc.start_page}<span class="tag">{t("startTag")}</span>{/if}
           </div>
           <div class="minis">

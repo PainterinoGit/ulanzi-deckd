@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App.svelte";
+import { readFileSync } from "node:fs";
 import { resetSession } from "../src/lib/api.svelte";
 import { service, status } from "./fake";
 import { action, profileFile } from "./sample";
@@ -310,6 +311,25 @@ describe("page canvas view", () => {
     await settle();
     expect(line("main:2_2")).toBeNull();
     expect(spot()).toBe(before);
+  });
+
+  it("never scrolls or pans the surface for a pressed card", async () => {
+    await canvas();
+    const surface = $(".surface");
+    Object.defineProperties(surface, { clientWidth: { value: 100 }, clientHeight: { value: 100 } }); // card sticks out
+    const view = () => $(".world").getAttribute("style");
+    const name = $('[data-card="sub"] .card-name');
+    const focus = vi.spyOn(name, "focus");
+    const before = view();
+    await fireEvent.pointerDown(name, { button: 0, buttons: 1 });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(view()).toBe(before);
+    await fireEvent.pointerUp(window);
+    name.blur();
+    name.focus(); // keyboard
+    await settle();
+    expect(view()).not.toBe(before);
+    expect(readFileSync("src/app.css", "utf8")).toMatch(/\.surface \{[^}]*overflow: clip/); // `hidden` can still be scrolled by focus
   });
 
   it("says that a used key stays as it is", async () => {

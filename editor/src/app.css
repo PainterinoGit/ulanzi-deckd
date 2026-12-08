@@ -178,7 +178,7 @@
   .board { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s4); overflow: hidden; }
   .board .grow { flex: 1; }
   button.tool { min-height: 36px; padding: 4px var(--s3); font-size: 14px; }
-  .surface { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #05070d; border: 1px solid var(--line); border-radius: var(--radius); cursor: grab; user-select: none; touch-action: none; }
+  .surface { position: relative; flex: 1; min-height: 0; overflow: clip; background: #05070d; border: 1px solid var(--line); border-radius: var(--radius); cursor: grab; user-select: none; touch-action: none; }
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .lines { position: absolute; overflow: visible; }
   .lines path { fill: none; }
