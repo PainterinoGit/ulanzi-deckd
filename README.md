@@ -2,14 +2,29 @@
 
 <img src="assets/banner.png" alt="deckd — Lightweight Ulanzi D200 controller for Windows" width="100%" />
 
-<p>
-  <strong>Run your Ulanzi D200 stream deck on Windows without Ulanzi Studio in the background.</strong><br />
-  ~10 MB RAM · Native key editor · Live OBS, Discord &amp; Twitch integration · Ulanzi JS plugins
-</p>
+<h3>A lightweight daemon, rebuilt in Rust, that runs your Ulanzi D200 in place of Ulanzi Studio.</h3>
+
+<table>
+  <tr>
+    <th>Ulanzi Studio</th>
+    <th>deckd</th>
+  </tr>
+  <tr>
+    <td align="center">800+ MB of RAM</td>
+    <td align="center"><strong>~10 MB of RAM</strong></td>
+  </tr>
+</table>
 
 <p>
-  <a href="#install"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 / 11" /></a>
-  <a href="https://github.com/PainterinoGit/ulanzi-deckd/releases"><img src="https://img.shields.io/badge/version-0.3.0-22c55e?style=flat-square" alt="Version 0.3.0" /></a>
+  Native key editor · Live OBS, Discord &amp; Twitch integration · Voice changer · Claude Code keys · Ulanzi JS plugins (optional)
+</p>
+<sub>RAM from our own tests. Plugins use extra memory.</sub>
+
+<p>
+  <a href="https://github.com/PainterinoGit/ulanzi-deckd/releases/latest"><img src="https://img.shields.io/github/v/release/PainterinoGit/ulanzi-deckd?style=flat-square&color=22c55e" alt="Latest release" /></a>
+  <a href="https://github.com/PainterinoGit/ulanzi-deckd/releases"><img src="https://img.shields.io/github/downloads/PainterinoGit/ulanzi-deckd/total?style=flat-square&color=22c55e" alt="Downloads" /></a>
+  <a href="https://github.com/PainterinoGit/ulanzi-deckd/stargazers"><img src="https://img.shields.io/github/stars/PainterinoGit/ulanzi-deckd?style=flat-square&color=eab308" alt="GitHub stars" /></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6?style=flat-square" alt="Windows 10 / 11" /></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-334155?style=flat-square" alt="License: MIT OR Apache-2.0" /></a>
   <a href="https://ko-fi.com/painterino"><img src="https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white" alt="Support on Ko-fi" /></a>
 </p>
@@ -20,8 +35,15 @@
   <a href="#edit-keys">Key Editor</a> ·
   <a href="#voice-changer">Voice changer</a> ·
   <a href="#plugins-early">Plugins</a> ·
+  <a href="#claude-code">Claude Code</a> ·
+  <a href="#troubleshooting--bug-reports">Bug reports</a> ·
   <a href="#support">Support</a>
 </p>
+
+<p>
+  <a href="docs/media/demo.mp4"><img src="docs/media/demo.webp" alt="Video: 800+ MB of RAM for Ulanzi Studio against about 10 MB for deckd, then the deck's Stream, Voice changer and AI pages and the built-in key editor" width="100%" /></a>
+</p>
+<sub><a href="docs/media/demo.mp4">Watch with sound</a> · Keys and editor come from the real editor with the default profile; the deck is a drawing.</sub>
 
 </div>
 
@@ -29,11 +51,23 @@
 
 ## Why deckd?
 
-Keep designing your keys in **Ulanzi Studio**, or switch over to **deckd's built-in editor** completely. When Ulanzi Studio closes, `deckd` takes over your deck with the same profile — using roughly **10 MB of RAM** instead of the several hundred MB Ulanzi Studio and its plugins require.
+Keep designing your keys in **Ulanzi Studio**, or switch over to **deckd's built-in editor** completely. When Ulanzi Studio closes, `deckd` takes over your deck with the same profile — using roughly **10 MB of RAM** instead of the 800+ MB Ulanzi Studio and its plugins took in our tests.
 
 Open Ulanzi Studio again at any time: `deckd` automatically hands the deck back and picks up your changes when the editor closes.
 
 > **Unofficial.** `deckd` is not made by, affiliated with, or endorsed by Ulanzi. It never writes firmware; always use Ulanzi Studio for firmware updates.
+
+---
+
+## Quick start
+
+1. Download `deckd.exe` from the [latest release](https://github.com/PainterinoGit/ulanzi-deckd/releases/latest).
+2. Quit Ulanzi Studio and double-click `deckd.exe`.
+3. Follow the setup window. Then change your keys with tray icon → **Open Editor**.
+
+Details: [Install](#install).
+
+> **Language:** deckd starts in English. For German, open **Keys** → **Settings** (bottom left) → **Language** → **Deutsch**.
 
 ---
 
@@ -95,7 +129,7 @@ The tray icon indicates whether the deck is connected. Right-click (or left-clic
 - **Open Ulanzi Studio** — hands the deck back and launches Ulanzi Studio
 - **Start with Windows** / **Quit**
 
-Everything else is in the editor: **Keys** → **Einstellungen** (bottom left) holds the language (German / English), your profiles (switch, new as a copy, rename, delete, take over from Ulanzi Studio), **Start with Windows**, detailed logging, the log and the bug report. The tray menu stays English.
+Everything else is in the editor: **Keys** → **Settings** (bottom left) holds the language (German / English), your profiles (switch, new as a copy, rename, delete, take over from Ulanzi Studio), **Start with Windows**, detailed logging, the log and the bug report. The tray menu stays English.
 
 Logs are stored at `%LOCALAPPDATA%\deckd\deckd.log`.
 
@@ -130,6 +164,9 @@ deckd --import-profile   # copy active Ulanzi profile to %APPDATA%\deckd\profile
 ## Edit keys
 
 Tray icon → **Open Editor** opens the built-in editor (after taking over your profile):
+
+<img src="docs/media/editor.png" alt="The deckd key editor: page list, 13-key grid with clock display, and the settings of the selected key" width="100%" />
+
 - **13-key grid, pages & folders:** drag keys to move or swap (`Ctrl` to copy), drag or click an action to add it, double-click a folder to open it. Changes save immediately and appear on the deck within a few seconds (`Ctrl+Z` undoes while the window is open).
 - **Live dropdowns:** OBS scenes and sources, Windows audio outputs, and Discord devices are populated automatically while those apps are running.
 - **Device settings:** adjust brightness, clock display, standby (immediate on Windows lock), and display background directly in the editor.
@@ -146,7 +183,7 @@ It needs **VB-CABLE**, a virtual audio cable by VB-Audio ([www.vb-cable.com](htt
 
 1. Open **Set up …** and keep the **Voicechanger** section open: deckd notes your current speakers and microphone.
 2. Download VB-CABLE for Windows from VB-Audio, unpack the whole ZIP, right-click `VBCABLE_Setup_x64.exe` → **Run as administrator** → **Install Driver**. Restart Windows if asked.
-3. deckd detects the cable, gives your speakers and microphone back and sets the cable up. Then choose your microphone, switch the voice changer on and let **Seite „Voicechanger“ anlegen** create the keys.
+3. deckd detects the cable, gives your speakers and microphone back and sets the cable up. Then choose your microphone, switch the voice changer on and let **Create page “Voicechanger”** create the keys.
 
 **The default microphone:** while the voice changer is on, deckd makes `CABLE Output` the Windows default microphone and puts yours back when it ends (quit, restart, update, log-off; a small second `deckd.exe` covers crashes and Task Manager). In Discord, OBS and games choose the **Default** microphone. A program set to a fixed device keeps it; one set to `CABLE Output` hears nothing while deckd is not running. After a power loss or blue screen the next start of deckd puts things right.
 
@@ -160,7 +197,7 @@ It needs **VB-CABLE**, a virtual audio cable by VB-Audio ([www.vb-cable.com](htt
 
 Keys for [Claude Code](https://code.claude.com): one per session (working, waiting, done), **Allow** and **Deny** for its permission requests, and your 5-hour and weekly usage. The default profile has them on the AI page.
 
-Open the editor, go to a page with Claude keys (the AI page) and press **Verbinden** below the grid. deckd adds its own hooks to Claude Code's `settings.json` and puts itself in front of your status line; both keep what was there, and a backup is written first (`settings.json.deckd-backup`). Claude Code is pointed at deckd's installed copy (`%LOCALAPPDATA%\deckd\deckd.exe`), which Connect creates or updates. **Trennen** takes the entries out again. Sessions that were already running pick the change up after a restart.
+Open the editor, go to a page with Claude keys (the AI page) and press **Connect** below the grid. deckd adds its own hooks to Claude Code's `settings.json` and puts itself in front of your status line; both keep what was there, and a backup is written first (`settings.json.deckd-backup`). Claude Code is pointed at deckd's installed copy (`%LOCALAPPDATA%\deckd\deckd.exe`), which Connect creates or updates. **Disconnect** takes the entries out again. Sessions that were already running pick the change up after a restart.
 
 - Allow means *once*. If you do not press a key, the prompt on screen works as usual; answering there clears the deck.
 - A press within 0.7 s of a new request is ignored. With several requests the keys show the oldest and how many wait.
@@ -172,7 +209,7 @@ Open the editor, go to a page with Claude keys (the AI page) and press **Verbind
 
 ## Make deckd independent of Ulanzi Studio
 
-Take your profile over once via **Take over profile** on the setup page, **Einstellungen** → **Profil übernehmen (Ulanzi)** in the editor, or `deckd --import-profile`.
+Take your profile over once via **Take over profile** on the setup page, **Settings** in the editor, or `deckd --import-profile`.
 
 `deckd` copies the active Ulanzi profile and all used icons into `%APPDATA%\deckd\profile\` (`profile.json` + `icons\`). From then on it uses only this folder — Ulanzi Studio can even be uninstalled. Ulanzi's own files are never modified.
 
@@ -239,7 +276,7 @@ The Ulanzi catalogue is read from the undocumented list Ulanzi Studio uses; it m
 
 ## Troubleshooting & Bug Reports
 
-Open the log first (**Einstellungen** → **Log öffnen**, or `%LOCALAPPDATA%\deckd\deckd.log`); every key press that does nothing is logged with the reason.
+Open the log first (**Settings** → **Open log**, or `%LOCALAPPDATA%\deckd\deckd.log`); every key press that does nothing is logged with the reason.
 
 <details>
 <summary><strong>Common issues</strong></summary>
@@ -258,9 +295,9 @@ Open the log first (**Einstellungen** → **Log öffnen**, or `%LOCALAPPDATA%\de
 <details>
 <summary><strong>Reporting a bug</strong></summary>
 
-1. If the issue is intermittent, enable **Detailed logging** first (**Einstellungen** → *Ausführliches Log*) and reproduce it.
-2. **Einstellungen** → **Fehlerbericht erstellen** (or the button on the setup page). `deckd` creates `deckd-bugreport-<date>-<time>.zip` on your Desktop, reveals it in Explorer, and opens the GitHub issue form.
-3. Describe what happened and attach the zip.
+1. If the issue is intermittent, enable **Detailed logging** first (**Settings** → *Detailed log*) and reproduce it.
+2. **Settings** → **Create bug report** (or the button on the setup page). `deckd` creates `deckd-bugreport-<date>-<time>.zip` on your Desktop, reveals it in Explorer, and opens the GitHub issue form.
+3. Describe what happened and attach the zip to the [bug report form](https://github.com/PainterinoGit/ulanzi-deckd/issues/new?template=bug_report.yml).
 
 Your Windows username, PC name, folders, profile name, tokens, and secrets are automatically redacted/excluded. Nothing is sent automatically — you can inspect the zip before attaching it.
 
@@ -292,6 +329,12 @@ On macOS? Check out [ulanzi-deck-open](https://github.com/edufalcao/ulanzi-deck-
 
 ---
 
+## Contributing
+
+Bugs: use the [bug report form](https://github.com/PainterinoGit/ulanzi-deckd/issues/new?template=bug_report.yml). Ideas and other Ulanzi models: [open an issue](https://github.com/PainterinoGit/ulanzi-deckd/issues). Pull requests are welcome; run `cargo test` first.
+
+---
+
 ## Build
 
 ```powershell
@@ -314,7 +357,7 @@ The USB protocol is documented in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Support
 
-If `deckd` saves you RAM, keeps your stream setup snappy, or replaces bloatware on your desk, consider supporting its development:
+If `deckd` saves you RAM, keeps your stream setup snappy, or replaces bloatware on your desk, consider supporting its development. A star helps others find it, too.
 
 <a href="https://ko-fi.com/painterino"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee%20on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support deckd on Ko-fi" /></a>
 

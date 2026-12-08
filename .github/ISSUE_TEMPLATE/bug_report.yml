@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks! Please create a bug report zip first: tray icon → **Create bug report …**
-        (switch on *Detailed logging* before reproducing the problem if you can).
+        Thanks! Please create a bug report zip first: editor → **Keys** → **Settings** → **Create bug report**
+        (switch on *Detailed log* before reproducing the problem if you can).
   - type: textarea
     id: what
     attributes:
