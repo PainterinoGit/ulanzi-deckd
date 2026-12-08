@@ -126,6 +126,11 @@ pub fn close_when_page_dies(view: &wry::WebView) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Page list, canvas and inspector side by side; smaller screens keep a rim and room for the taskbar.
+fn window_size(screen: (f64, f64)) -> (f64, f64) {
+    ((screen.0 * 0.95).min(1600.0).round(), (screen.1 * 0.9).min(1000.0).round())
+}
+
 /// Runs the window until it is closed. Exit code 2: no window or no WebView2, the service uses the browser.
 pub fn run() -> ! {
     let code = open().map_or_else(|_| 2, |never| match never {});
@@ -150,14 +155,26 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
     let events = EventLoopBuilder::<Line>::with_user_event().build();
     use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows};
     let icon = |px| tao::window::Icon::from_resource(ICON, Some(tao::dpi::PhysicalSize::new(px, px))).ok();
+    let screen = events.primary_monitor();
+    let room = screen.as_ref().map_or((1920.0, 1080.0), |m| {
+        let size = m.size().to_logical::<f64>(m.scale_factor());
+        (size.width, size.height)
+    });
+    let size = window_size(room);
     // Hidden until the web view stands: without WebView2 no empty window flashes before the browser opens.
     let window = tao::window::WindowBuilder::new()
         .with_title("deckd")
-        .with_inner_size(tao::dpi::LogicalSize::new(1180.0, 820.0))
+        .with_inner_size(tao::dpi::LogicalSize::new(size.0, size.1))
         .with_visible(false)
         .with_window_icon(icon(32))
         .with_taskbar_icon(icon(256))
         .build(&events)?;
+    // A window this large would hang off the screen at Windows' default place.
+    if let Some(m) = screen {
+        let (all, own) = (m.size(), window.outer_size());
+        let middle = |all: u32, own: u32| all.saturating_sub(own) as i32 / 2;
+        window.set_outer_position(tao::dpi::PhysicalPosition::new(m.position().x + middle(all.width, own.width), m.position().y + middle(all.height, own.height)));
+    }
     let mut context = WebContext::new(Some(data));
     let from_page = events.create_proxy();
     let (inside, popup) = (origin.clone(), origin);
@@ -271,6 +288,13 @@ fn open() -> anyhow::Result<std::convert::Infallible> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_is_large_but_fits_the_screen() {
+        assert_eq!(window_size((2560.0, 1440.0)), (1600.0, 1000.0));
+        assert_eq!(window_size((1920.0, 1080.0)), (1600.0, 972.0));
+        assert_eq!(window_size((1280.0, 720.0)), (1216.0, 648.0));
+    }
 
     #[test]
     fn lines() {

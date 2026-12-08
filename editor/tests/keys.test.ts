@@ -240,6 +240,19 @@ describe("page canvas", () => {
     expect($('.inspector [data-slot="0_0"]')).not.toBeNull();
   });
 
+  it("opens with every card in view", async () => {
+    const size = (name: "clientWidth" | "clientHeight") => vi.spyOn(HTMLElement.prototype, name, "get").mockReturnValue(300);
+    const spies = [size("clientWidth"), size("clientHeight")];
+    await canvas();
+    expect($(".world").getAttribute("style")).not.toContain("scale(1)"); // two cards side by side need less than that
+    spies.forEach((spy) => spy.mockRestore());
+  });
+
+  it("keeps what is placed absolutely inside its scrolling column", async () => {
+    // Without this a hidden label far down the inspector gives the whole window a second scrollbar.
+    expect(readFileSync("src/app.css", "utf8")).toMatch(/[.]editor > [*] [{][^}]*position: relative/);
+  });
+
   it("moves a card with the arrow keys and saves the place", async () => {
     const p = await canvas();
     await fireEvent.keyDown(name("sub"), { key: "ArrowRight" });

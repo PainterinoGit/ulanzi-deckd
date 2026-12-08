@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { arrange, CARD, layout, link, links, moveCard, type At } from "../lib/canvas";
   import { deleteKey, SLOTS, type Action } from "../lib/doc";
   import { t } from "../lib/i18n";
@@ -100,6 +100,8 @@
     zoom = Math.max(0.2, Math.min(1, (w - 48) / wide, (h - 48) / high));
     pan = [24 - left * zoom, 24 - top * zoom];
   }
+
+  onMount(showAll);
 
   /** A card reached by Tab comes into view. */
   function reveal(page: string) {
