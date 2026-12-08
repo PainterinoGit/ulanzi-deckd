@@ -182,7 +182,7 @@
   .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
   .lines { position: absolute; overflow: visible; }
   .lines path { fill: none; }
-  .lines .line { stroke: currentColor; stroke-width: 2; opacity: .75; }
+  .lines .line { stroke: currentColor; stroke-width: 2; opacity: .75; vector-effect: non-scaling-stroke; }
   .lines .hit { stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; pointer-events: stroke; }
   .lines circle { fill: currentColor; stroke: var(--bg); stroke-width: 2; }
   .lines.dots { pointer-events: none; }

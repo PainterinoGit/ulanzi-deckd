@@ -332,6 +332,36 @@ describe("page canvas view", () => {
     expect(readFileSync("src/app.css", "utf8")).toMatch(/\.surface \{[^}]*overflow: clip/); // `hidden` can still be scrolled by focus
   });
 
+  it("takes one undo for a held arrow key", async () => {
+    await canvas();
+    const name = $('[data-card="sub"] .card-name');
+    const spot = () => $('[data-card="sub"]').getAttribute("style");
+    const before = spot();
+    await fireEvent.keyDown(name, { key: "ArrowRight" });
+    for (let i = 0; i < 3; i++) await fireEvent.keyDown(name, { key: "ArrowRight", repeat: true });
+    await fireEvent.click($("#undo"));
+    await settle();
+    expect(spot()).toBe(before);
+    expect($<HTMLButtonElement>("#save").disabled).toBe(true);
+  });
+
+  it("counts a card put back where it was as no change", async () => {
+    await canvas();
+    await fireEvent.pointerDown($('[data-card="sub"] .card-name'), { button: 0, buttons: 1, clientX: 100, clientY: 100 });
+    await fireEvent.pointerMove(window, { buttons: 1, clientX: 140, clientY: 100 });
+    await fireEvent.pointerMove(window, { buttons: 1, clientX: 100, clientY: 100 });
+    await fireEvent.pointerUp(window);
+    await settle();
+    expect($<HTMLButtonElement>("#save").disabled).toBe(true);
+  });
+
+  it("starts a line at its dot and keeps it visible when zoomed out", async () => {
+    await canvas();
+    const dot = $(".lines.dots circle");
+    expect(line("main:0_0").getAttribute("d")).toMatch(new RegExp(`^M${dot.getAttribute("cx")} ${dot.getAttribute("cy")}C`));
+    expect(readFileSync("src/app.css", "utf8")).toMatch(/[.]lines [.]line [{][^}]*vector-effect: non-scaling-stroke/);
+  });
+
   it("says that a used key stays as it is", async () => {
     await canvas();
     await dragKey(mini("main", "1_0"), $('[data-card="sub"]'));

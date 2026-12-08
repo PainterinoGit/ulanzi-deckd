@@ -36,12 +36,17 @@
     const [column, row] = slot.split("_").map(Number);
     return [places[page][0] + 26 + column * 36, places[page][1] + 52 + row * 36];
   };
+  /** Where a link's line starts: the dot at the key's corner, clear of its picture. */
+  const dotAt = (page: string, slot: string): At => {
+    const [x, y] = keyAt(page, slot);
+    return [x + 12, y + 12];
+  };
   const curve = ([x1, y1]: At, [x2, y2]: At) => {
     const bend = Math.max(60, Math.abs(x2 - x1) / 2);
     return `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
   };
   const lines = $derived(
-    links(doc).map((l, i) => ({ ...l, id: `${l.page}:${l.slot}`, colour: COLOURS[i % COLOURS.length], d: curve(keyAt(l.page, l.slot), [places[l.to][0], places[l.to][1] + 18]) })),
+    links(doc).map((l, i) => ({ ...l, id: `${l.page}:${l.slot}`, colour: COLOURS[i % COLOURS.length], d: curve(dotAt(l.page, l.slot), [places[l.to][0], places[l.to][1] + 18]) })),
   );
   /** Pointing at a card or line brings its lines forward. */
   const near = (l: { id: string; page: string; to: string }) => l.id === pointed || l.page === pointed || l.to === pointed;
@@ -111,7 +116,7 @@
     const by = NUDGE[e.key];
     if (!by) return;
     e.preventDefault();
-    store.change(moveCard(doc, page, [places[page][0] + by[0], places[page][1] + by[1]]));
+    store.change(moveCard(doc, page, [places[page][0] + by[0], places[page][1] + by[1]]), e.repeat);
   }
 
   function grab(e: PointerEvent, page: string) {
@@ -152,7 +157,7 @@
       else if (made.result !== "none") store.change(made.doc);
       if (made.result === "noBack") note = t("linkNoBack", doc.pages[over].name);
     }
-    if (drag?.kind === "card" && drag.to) store.change(moveCard(doc, drag.page, drag.to));
+    if (drag?.kind === "card" && drag.to && String(drag.to.map(Math.round)) !== String(drag.from)) store.change(moveCard(doc, drag.page, drag.to));
     drag = undefined;
   }
 
@@ -213,12 +218,12 @@
       <!-- Over the cards: which key each line starts at. -->
       <svg class="lines dots" width="1" height="1" aria-hidden="true">
         {#each lines as l (l.id)}
-          <circle class:dim={anyNear && !near(l)} style:color={l.colour} cx={keyAt(l.page, l.slot)[0] + 12} cy={keyAt(l.page, l.slot)[1] + 12} r="5" />
+          <circle class:dim={anyNear && !near(l)} style:color={l.colour} cx={dotAt(l.page, l.slot)[0]} cy={dotAt(l.page, l.slot)[1]} r="5" />
         {/each}
-        {#if drag?.kind === "link" && drag.to}<path class="dragging" d={curve(keyAt(drag.page, drag.slot), drag.to)} />{/if}
+        {#if drag?.kind === "link" && drag.to}<path class="dragging" d={curve(dotAt(drag.page, drag.slot), drag.to)} />{/if}
       </svg>
       {#if chosen}
-        {@const from = keyAt(chosen.page, chosen.slot)}
+        {@const from = dotAt(chosen.page, chosen.slot)}
         <button type="button" class="secondary tool" id="unlink" style:left="{(from[0] + places[chosen.to][0]) / 2}px" style:top="{(from[1] + places[chosen.to][1] + 18) / 2}px"
           onpointerdown={(e) => e.stopPropagation()} onclick={unlink}>{t("unlink")}</button>
       {/if}

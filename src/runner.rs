@@ -223,6 +223,10 @@ impl Runner {
             let mut s = self.status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
+        // Card places are the editor's alone: take them first, so that they count as no change.
+        for (id, page) in &mut self.profile.pages {
+            page.at = profile.pages.get(id).map_or(page.at, |new| new.at);
+        }
         // The same again (a plugin's own save read back): nothing to redraw.
         if self.profile == profile {
             return;
@@ -1221,6 +1225,17 @@ mod tests {
         r.nav.back();
         run(&mut r, &mock, &opens, false, 1);
         assert!(r.profile.pages[&start].keys.values().any(|d| d.title == "Apps NEU"));
+    }
+
+    #[test]
+    fn moved_cards_alone_redraw_nothing() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        let mut moved = r.profile.clone();
+        moved.pages.values_mut().for_each(|p| p.at = Some([10, 20]));
+        r.reload(moved);
+        assert!(!r.redraw);
+        assert!(r.profile.pages.values().all(|p| p.at == Some([10, 20])));
     }
 
     #[test]
