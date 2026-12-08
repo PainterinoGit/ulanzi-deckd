@@ -12,6 +12,7 @@
   import DeviceBar from "./DeviceBar.svelte";
   import Grid from "./Grid.svelte";
   import Pages from "./Pages.svelte";
+  import PageSettings from "./PageSettings.svelte";
   import Settings from "./Settings.svelte";
   import Claude from "../setup/Claude.svelte";
 
@@ -21,7 +22,7 @@
   let selected = $state("0_0");
   let copied: Key | undefined;
   let takingOver = $state(false), takeError = $state("");
-  let view = $state<"keys" | "canvas">("keys");
+  let canvas = $state<Canvas>();
 
   onMount(() => {
     const quiet = (p: Promise<unknown>) => p.catch(() => {});
@@ -70,10 +71,10 @@
     // Text fields keep their own copy, paste and undo.
     if (!store.doc || (e.target as Element)?.closest?.("input, textarea, select")) return;
     const letter = e.ctrlKey ? e.key.toLowerCase() : "";
-    // The canvas shows no selected key, so only undo and redo reach the document.
-    if (view === "canvas" && letter !== "z" && letter !== "y") return;
     const here = store.doc.pages[store.page]?.keys[selected];
-    if (e.key === "Delete") store.change(deleteKey(store.doc, store.page, selected));
+    // A picked line goes first; the selected key stays.
+    if (e.key === "Delete" && canvas?.unlink()) {}
+    else if (e.key === "Delete") store.change(deleteKey(store.doc, store.page, selected));
     else if (letter === "c" && here) copied = here;
     else if (letter === "v" && copied) store.change(pasteKey(store.doc, store.page, selected, copied));
     else if (letter === "z") store.undo();
@@ -85,11 +86,12 @@
 
 <svelte:window onkeydown={keyboard} />
 
-{#snippet views()}
-  <div class="views" role="group" aria-label={t("view")}>
-    <button type="button" id="view-keys" aria-current={view === "keys"} onclick={() => (view = "keys")}>{t("tabKeys")}</button>
-    <button type="button" id="view-canvas" aria-current={view === "canvas"} onclick={() => (view = "canvas")}>{t("viewCanvas")}</button>
-  </div>
+{#snippet device()}
+  <details class="device">
+    <summary>{t("deviceMore")}</summary>
+    <DeviceBar {store} />
+  </details>
+  {#if hasClaude}<Claude />{/if}
 {/snippet}
 
 {#snippet history()}
@@ -113,24 +115,16 @@
         <button type="button" class="secondary" id="external-overwrite" onclick={() => store.overwrite()}>{t("overwrite")}</button>
       </div>
     {:else if store.conflict}<p class="note" role="alert">{t("changedElsewhere")}</p>{/if}
-    <div class="editor" class:wide={view === "canvas"}>
+    <div class="editor">
       <Pages {store} />
-      {#if view === "canvas"}
-        <Canvas {store} {catalog} lead={views} tail={history} onopen={(page) => { store.open(page); view = "keys"; }} />
-      {:else}
-      <div class="deck">
-        <div class="toolbar">
-          {@render views()}
-          <h2>{store.doc.pages[store.page]?.name}</h2>
-          {@render history()}
-        </div>
-        <Grid {store} {catalog} bind:selected onadd={add} />
-        <p class="hint refused" role="status">{note}</p>
-        <p class="hint">{t("gridHint")}</p>
-        <DeviceBar {store} />
-        {#if hasClaude}<Claude />{/if}
-      </div>
+      <Canvas bind:this={canvas} {store} {catalog} {selected} tail={history} foot={device} onpick={(page, slot) => { store.open(page); selected = slot; }} />
       <aside class="inspector">
+        <PageSettings {store} />
+        <div class="deck">
+          <Grid {store} {catalog} bind:selected onadd={add} />
+          <p class="hint refused" role="status">{note}</p>
+          <p class="hint">{t("gridHint")}</p>
+        </div>
         {#if selected === SCREEN}
           <ClockPanel {store} />
         {:else if store.doc.pages[store.page]?.keys[selected]}
@@ -139,7 +133,6 @@
           <ActionList {catalog} onadd={(a) => add(selected, a)} />
         {/if}
       </aside>
-      {/if}
     </div>
   {:else if store.source !== undefined}
     <div class="offer">

@@ -223,11 +223,9 @@ describe("plugin settings page", () => {
   });
 });
 
-describe("page canvas view", () => {
+describe("page canvas", () => {
   async function canvas(p = profileFile()) {
     await open(routes(p));
-    await fireEvent.click($("#view-canvas"));
-    await settle();
     return p;
   }
   const name = (page: string) => $<HTMLButtonElement>(`[data-card="${page}"] .card-name`);
@@ -237,9 +235,9 @@ describe("page canvas view", () => {
     expect($('[data-card="main"]')).not.toBeNull();
     expect($('[data-card="sub"]')).not.toBeNull();
     expect($('[data-page="sub"]')).not.toBeNull();
-    expect($('[data-slot="0_0"]')).toBeNull();
     expect(document.querySelectorAll('path[data-link="main:0_0"]')).toHaveLength(1);
-    expect($("#view-canvas").getAttribute("aria-current")).toBe("true");
+    expect($("#view-canvas")).toBeNull(); // one view, no switch
+    expect($('.inspector [data-slot="0_0"]')).not.toBeNull();
   });
 
   it("moves a card with the arrow keys and saves the place", async () => {
@@ -261,18 +259,46 @@ describe("page canvas view", () => {
     expect(p.file.doc.pages.sub.at).toEqual([272, 30]);
   });
 
-  it("never touches a key of the key editor", async () => {
+  it("edits the page of a clicked card on the right", async () => {
     await canvas();
-    for (const init of [{ key: "Delete" }, { key: "c", ctrlKey: true }, { key: "v", ctrlKey: true }]) await fireEvent.keyDown(window, init);
+    await fireEvent.click($('[data-card="sub"]'));
     await settle();
+    expect($<HTMLInputElement>(".inspector #page-name").value).toBe("Sub");
+    expect($('.inspector [data-slot="0_0"]').getAttribute("aria-label")).toBe("Back");
+    expect($(".inspector #page-delete")).not.toBeNull();
+  });
+
+  it("selects a key pressed on a card, without linking or changing anything", async () => {
+    await canvas();
+    const k = $('[data-card="sub"] [data-key="1_0"]');
+    await fireEvent.pointerDown(k, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+    await fireEvent.pointerMove(k, { buttons: 1, clientX: 11, clientY: 10 }); // a shaky hand
+    await fireEvent.pointerUp(k);
+    await settle();
+    expect(key("1_0").getAttribute("aria-pressed")).toBe("true");
+    expect($<HTMLInputElement>("#page-name").value).toBe("Sub");
+    expect(k.classList.contains("picked")).toBe(true);
+    expect($("#canvas-note").textContent).toBe("");
     expect($<HTMLButtonElement>("#save").disabled).toBe(true);
   });
 
-  it("opens a page in the key editor on double click", async () => {
+  it("deletes only the picked link, not the selected key as well", async () => {
     await canvas();
-    await fireEvent.dblClick($('[data-card="sub"]'));
+    await fireEvent.click(key("1_0"));
+    await fireEvent.pointerDown($(".lines .hit"), { button: 0, buttons: 1 });
+    await fireEvent.keyDown(window, { key: "Delete" });
     await settle();
-    expect($('[data-slot="0_0"]').getAttribute("aria-label")).toBe("Back");
+    expect(line("main:0_0")).toBeNull();
+    expect(key("1_0").classList.contains("empty")).toBe(false);
+    // A press outside the canvas drops the picked line.
+    await fireEvent.click($("#undo"));
+    await fireEvent.pointerDown($(".lines .hit"), { button: 0, buttons: 1 });
+    await fireEvent.pointerDown(key("1_0"));
+    await fireEvent.click(key("1_0"));
+    await fireEvent.keyDown(window, { key: "Delete" });
+    await settle();
+    expect(line("main:0_0")).not.toBeNull();
+    expect(key("1_0").classList.contains("empty")).toBe(true);
   });
 
   const mini = (page: string, slot: string) => $(`[data-card="${page}"] [data-key="${slot}"]`);
@@ -306,7 +332,7 @@ describe("page canvas view", () => {
     await dragKey(mini("main", "2_2"), $('[data-card="lone"]'));
     expect(line("main:2_2")).not.toBeNull();
     expect(spot()).toBe(before);
-    await fireEvent.pointerDown(line("main:2_2").parentElement!.querySelector(".hit")!, { button: 0, buttons: 1 });
+    await fireEvent.pointerDown($('.hit[data-hit="main:2_2"]'), { button: 0, buttons: 1 });
     await fireEvent.click($("#unlink"));
     await settle();
     expect(line("main:2_2")).toBeNull();
@@ -360,6 +386,12 @@ describe("page canvas view", () => {
     const dot = $(".lines.dots circle");
     expect(line("main:0_0").getAttribute("d")).toMatch(new RegExp(`^M${dot.getAttribute("cx")} ${dot.getAttribute("cy")}C`));
     expect(readFileSync("src/app.css", "utf8")).toMatch(/[.]lines [.]line [{][^}]*vector-effect: non-scaling-stroke/);
+  });
+
+  it("draws the lines over the cards but leaves the keys under them clickable", async () => {
+    await canvas();
+    expect(line("main:0_0").closest("svg")!.classList.contains("dots")).toBe(true); // the layer after the cards
+    expect($(".hit").closest("svg")!.classList.contains("dots")).toBe(false);
   });
 
   it("says that a used key stays as it is", async () => {
