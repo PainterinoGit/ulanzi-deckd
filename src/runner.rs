@@ -323,9 +323,10 @@ impl Runner {
         if self.front.as_ref() == Some(&front) {
             return Ok(());
         }
+        let name = front.to_lowercase();
         // The start page takes no rule; a program named twice by hand gets the lowest page ID every time.
         let page = self.profile.pages.iter()
-            .filter(|(id, p)| **id != self.profile.start_page && p.apps.iter().any(|a| a.eq_ignore_ascii_case(&front)))
+            .filter(|(id, p)| **id != self.profile.start_page && p.apps.iter().any(|a| a.to_lowercase() == name))
             .map(|(id, _)| id.as_str()).min();
         let changed = self.nav.app(page);
         self.front = Some(front);
@@ -1401,6 +1402,10 @@ mod tests {
         os.front = Some("explorer.exe".into());
         r.step(&mut open, false, &mut os, &time);
         assert_eq!(r.nav.current(), start);
+        r.profile.pages.get_mut(&others[1]).unwrap().apps = vec!["büro.exe".into()];
+        os.front = Some("BÜRO.exe".into());
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(r.nav.current(), others[1], "umlauts too, as in the editor");
     }
 
     #[test]

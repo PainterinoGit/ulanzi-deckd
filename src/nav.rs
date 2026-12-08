@@ -30,6 +30,8 @@ impl Navigator {
         }
         self.stack = stack;
         self.auto = self.auto.take().filter(|(_, page)| exists(page)).map(|(mut home, page)| {
+            // As for the stack: its first entry is the start page, which may be another one now.
+            home.remove(0);
             home.retain(|p| p != start && exists(p));
             home.insert(0, start.to_string());
             (home, page)
@@ -139,6 +141,15 @@ mod tests {
         n.rebase("s", |p| p != "ps");
         assert_eq!(n.current(), "s");
         assert!(!n.app(None));
+    }
+
+    #[test]
+    fn new_start_page_while_in_an_app() {
+        let mut n = Navigator::new("s");
+        n.app(Some("ps"));
+        n.rebase("t", |_| true);
+        n.app(None);
+        assert_eq!(n.current(), "t", "not the old start page above the new one");
     }
 
     #[test]

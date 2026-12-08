@@ -31,9 +31,12 @@ pub fn current() -> Option<String> {
     if window.is_null() { None } else { exe(window) }
 }
 
-/// Windows' own window hosts: not programs anyone would give a page.
-fn offered(name: &str) -> bool {
-    !["TextInputHost.exe", "ApplicationFrameHost.exe"].iter().any(|h| h.eq_ignore_ascii_case(name))
+/// By name, once each, without Windows' own window hosts: not programs anyone would give a page.
+fn tidy(mut found: Vec<String>) -> Vec<String> {
+    found.retain(|n| !["TextInputHost.exe", "ApplicationFrameHost.exe"].iter().any(|h| h.eq_ignore_ascii_case(n)));
+    found.sort_by_key(|n| n.to_lowercase());
+    found.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
+    found
 }
 
 /// Programs with a window on the desktop or the taskbar, by name.
@@ -45,24 +48,21 @@ pub fn open() -> Vec<String> {
             IsWindowVisible(window) != 0 && GetWindowTextLengthW(window) > 0 && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
         };
         if listed {
-            found.extend(exe(window).filter(|n| offered(n)));
+            found.extend(exe(window));
         }
         1
     }
     let mut found: Vec<String> = Vec::new();
     // SAFETY: the callback only runs during this call.
     unsafe { EnumWindows(Some(each), &mut found as *mut Vec<String> as LPARAM) };
-    found.sort_by_key(|n| n.to_ascii_lowercase());
-    found.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    found
+    tidy(found)
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn windows_own_hosts_are_not_offered() {
-        assert!(!super::offered("TextInputHost.exe"));
-        assert!(!super::offered("applicationframehost.exe"));
-        assert!(super::offered("Photoshop.exe"));
+    fn list_without_windows_hosts_sorted_once_each() {
+        let found = ["obs64.exe", "TextInputHost.exe", "Photoshop.exe", "applicationframehost.exe", "OBS64.exe"];
+        assert_eq!(super::tidy(found.map(String::from).to_vec()), ["obs64.exe", "Photoshop.exe"]);
     }
 }
