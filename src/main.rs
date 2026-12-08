@@ -8,6 +8,7 @@ mod config;
 mod device;
 mod discord;
 mod foreground;
+mod gesture;
 mod guard;
 mod install;
 mod key;
