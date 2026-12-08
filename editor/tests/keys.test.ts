@@ -221,3 +221,56 @@ describe("plugin settings page", () => {
     expect(document.body.textContent).toContain("Erst speichern");
   });
 });
+
+describe("page canvas view", () => {
+  async function canvas(p = profileFile()) {
+    await open(routes(p));
+    await fireEvent.click($("#view-canvas"));
+    await settle();
+    return p;
+  }
+  const name = (page: string) => $<HTMLButtonElement>(`[data-card="${page}"] .card-name`);
+
+  it("shows every page as a card with its links, next to the page list", async () => {
+    await canvas();
+    expect($('[data-card="main"]')).not.toBeNull();
+    expect($('[data-card="sub"]')).not.toBeNull();
+    expect($('[data-page="sub"]')).not.toBeNull();
+    expect($('[data-slot="0_0"]')).toBeNull();
+    expect(document.querySelectorAll('path[data-link="main:0_0"]')).toHaveLength(1);
+    expect($("#view-canvas").getAttribute("aria-current")).toBe("true");
+  });
+
+  it("moves a card with the arrow keys and saves the place", async () => {
+    const p = await canvas();
+    await fireEvent.keyDown(name("sub"), { key: "ArrowRight" });
+    await save();
+    expect(p.file.doc.pages.sub.at).toEqual([242, 0]);
+  });
+
+  it("moves a card by dragging its name, and a click alone changes nothing", async () => {
+    const p = await canvas();
+    await fireEvent.pointerDown(name("sub"), { button: 0, buttons: 1, clientX: 100, clientY: 100 });
+    await fireEvent.pointerUp(window, { clientX: 101, clientY: 100 });
+    expect($<HTMLButtonElement>("#save").disabled).toBe(true);
+    await fireEvent.pointerDown(name("sub"), { button: 0, buttons: 1, clientX: 100, clientY: 100 });
+    await fireEvent.pointerMove(window, { buttons: 1, clientX: 140, clientY: 130 });
+    await fireEvent.pointerUp(window, { clientX: 140, clientY: 130 });
+    await save();
+    expect(p.file.doc.pages.sub.at).toEqual([272, 30]);
+  });
+
+  it("never touches a key of the key editor", async () => {
+    await canvas();
+    for (const init of [{ key: "Delete" }, { key: "c", ctrlKey: true }, { key: "v", ctrlKey: true }]) await fireEvent.keyDown(window, init);
+    await settle();
+    expect($<HTMLButtonElement>("#save").disabled).toBe(true);
+  });
+
+  it("opens a page in the key editor on double click", async () => {
+    await canvas();
+    await fireEvent.dblClick($('[data-card="sub"]'));
+    await settle();
+    expect($('[data-slot="0_0"]').getAttribute("aria-label")).toBe("Back");
+  });
+});

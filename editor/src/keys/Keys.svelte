@@ -7,6 +7,7 @@
   import Status from "../lib/Status.svelte";
   import type { Store } from "../lib/store.svelte";
   import ActionList from "./ActionList.svelte";
+  import Canvas from "./Canvas.svelte";
   import ClockPanel from "./ClockPanel.svelte";
   import DeviceBar from "./DeviceBar.svelte";
   import Grid from "./Grid.svelte";
@@ -20,6 +21,7 @@
   let selected = $state("0_0");
   let copied: Key | undefined;
   let takingOver = $state(false), takeError = $state("");
+  let view = $state<"keys" | "canvas">("keys");
 
   onMount(() => {
     const quiet = (p: Promise<unknown>) => p.catch(() => {});
@@ -68,6 +70,8 @@
     // Text fields keep their own copy, paste and undo.
     if (!store.doc || (e.target as Element)?.closest?.("input, textarea, select")) return;
     const letter = e.ctrlKey ? e.key.toLowerCase() : "";
+    // The canvas shows no selected key, so only undo and redo reach the document.
+    if (view === "canvas" && letter !== "z" && letter !== "y") return;
     const here = store.doc.pages[store.page]?.keys[selected];
     if (e.key === "Delete") store.change(deleteKey(store.doc, store.page, selected));
     else if (letter === "c" && here) copied = here;
@@ -80,6 +84,18 @@
 </script>
 
 <svelte:window onkeydown={keyboard} />
+
+{#snippet views()}
+  <div class="views" role="group" aria-label={t("view")}>
+    <button type="button" id="view-keys" aria-current={view === "keys"} onclick={() => (view = "keys")}>{t("tabKeys")}</button>
+    <button type="button" id="view-canvas" aria-current={view === "canvas"} onclick={() => (view = "canvas")}>{t("viewCanvas")}</button>
+  </div>
+{/snippet}
+
+{#snippet history()}
+  <button type="button" class="secondary icon" id="undo" disabled={!store.canUndo} aria-label={t("undo")} title="{t('undo')} ({t('ctrl')}+Z)" onclick={() => store.undo()}><Icon name="undo" /></button>
+  <button type="button" class="secondary icon" id="redo" disabled={!store.canRedo} aria-label={t("redo")} title="{t('redo')} ({t('ctrl')}+Y)" onclick={() => store.redo()}><Icon name="redo" /></button>
+{/snippet}
 
 <fieldset class="plain main" disabled={session.expired}>
   {#if store.source === "ulanzi"}
@@ -97,13 +113,16 @@
         <button type="button" class="secondary" id="external-overwrite" onclick={() => store.overwrite()}>{t("overwrite")}</button>
       </div>
     {:else if store.conflict}<p class="note" role="alert">{t("changedElsewhere")}</p>{/if}
-    <div class="editor">
+    <div class="editor" class:wide={view === "canvas"}>
       <Pages {store} />
+      {#if view === "canvas"}
+        <Canvas {store} {catalog} lead={views} tail={history} onopen={(page) => { store.open(page); view = "keys"; }} />
+      {:else}
       <div class="deck">
         <div class="toolbar">
+          {@render views()}
           <h2>{store.doc.pages[store.page]?.name}</h2>
-          <button type="button" class="secondary icon" id="undo" disabled={!store.canUndo} aria-label={t("undo")} title="{t('undo')} ({t('ctrl')}+Z)" onclick={() => store.undo()}><Icon name="undo" /></button>
-          <button type="button" class="secondary icon" id="redo" disabled={!store.canRedo} aria-label={t("redo")} title="{t('redo')} ({t('ctrl')}+Y)" onclick={() => store.redo()}><Icon name="redo" /></button>
+          {@render history()}
         </div>
         <Grid {store} {catalog} bind:selected onadd={add} />
         <p class="hint refused" role="status">{note}</p>
@@ -120,6 +139,7 @@
           <ActionList {catalog} onadd={(a) => add(selected, a)} />
         {/if}
       </aside>
+      {/if}
     </div>
   {:else if store.source !== undefined}
     <div class="offer">

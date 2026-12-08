@@ -20,6 +20,7 @@ export const EN: Record<string, string> = {
   deletePage: "Delete page …", deletePageAsk: "Delete this page and the folder keys that open it?", delete: "Delete",
   undo: "Undo", redo: "Redo", saving: "Saving …", saved: "Saved ✓", emptyKey: "Empty key",
   changedElsewhere: "profile.json was changed elsewhere – the new content is shown.",
+  view: "View", viewCanvas: "Canvas", arrange: "Arrange", zoomIn: "Zoom in", zoomOut: "Zoom out", zoomAll: "Show all", startTag: "Start",
   gridHint: "Drag moves (Ctrl: copies) · double click opens a folder · Del deletes · Ctrl+C, V, Z, S", ctrl: "Ctrl",
   title: "Setup", intro: "Everything deckd needs, from top to bottom. OBS, Discord and Twitch appear only if your profile has such keys.",
   progress: "Ready", progressOf: "{0} of {1}", again: "Log in again", recommended: "recommended", optional: "optional", copy: "Copy", copied: "Copied",

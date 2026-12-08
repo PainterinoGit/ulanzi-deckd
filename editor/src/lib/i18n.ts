@@ -33,6 +33,7 @@ export const T: Record<string, string> = {
     deletePage: "Seite löschen …", deletePageAsk: "Diese Seite und die Ordnertasten, die sie öffnen, löschen?", delete: "Löschen",
     undo: "Rückgängig", redo: "Wiederholen", saving: "Speichert …", saved: "Gespeichert ✓", emptyKey: "Leere Taste",
     changedElsewhere: "profile.json wurde anderswo geändert – der neue Inhalt wird angezeigt.",
+    view: "Ansicht", viewCanvas: "Canvas", arrange: "Anordnen", zoomIn: "Vergrößern", zoomOut: "Verkleinern", zoomAll: "Alles zeigen", startTag: "Start",
     gridHint: "Ziehen verschiebt (Strg: kopiert) · Doppelklick öffnet Ordner · Entf löscht · Strg+C, V, Z, S", ctrl: "Strg",
     title: "Einrichtung", intro: "Alles, was deckd braucht, von oben nach unten. OBS, Discord und Twitch erscheinen nur, wenn dein Ulanzi-Profil solche Tasten hat.",
     progress: "Bereit", progressOf: "{0} von {1}", again: "Erneut anmelden", recommended: "empfohlen", optional: "optional", copy: "Kopieren", copied: "Kopiert",

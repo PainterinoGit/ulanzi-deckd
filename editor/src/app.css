@@ -170,6 +170,35 @@
   .deck > * { width: 100%; max-width: 640px; }
   .toolbar { display: flex; gap: var(--s2); align-items: center; }
   .toolbar h2 { margin: 0 auto 0 0; font-size: 18px; }
+  .views { display: flex; gap: var(--s1); background: var(--card); padding: var(--s1); border-radius: 10px; }
+  .views button { min-height: 32px; padding: 2px var(--s3); font-size: 14px; background: transparent; color: var(--text-dim); }
+  .views button[aria-current="true"] { background: var(--muted); color: var(--text); }
+  /* Page canvas: the page list stays, the surface takes the rest. */
+  .editor.wide { grid-template-columns: 216px minmax(0, 1fr); }
+  .board { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s4); overflow: hidden; }
+  .board .grow { flex: 1; }
+  button.tool { min-height: 36px; padding: 4px var(--s3); font-size: 14px; }
+  .surface { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #05070d; border: 1px solid var(--line); border-radius: var(--radius); cursor: grab; user-select: none; touch-action: none; }
+  .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .lines { position: absolute; overflow: visible; }
+  .lines path { fill: none; }
+  .lines .line { stroke: currentColor; stroke-width: 2; opacity: .75; }
+  .lines .hit { stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; pointer-events: stroke; }
+  .lines circle { fill: currentColor; stroke: var(--bg); stroke-width: 2; }
+  .lines.dots { pointer-events: none; }
+  .lines .near .line { opacity: 1; stroke-width: 3.5; }
+  .lines .dim { opacity: .2; }
+  .lines { left: 0; top: 0; }
+  /* Sizes here match the line ends computed in Canvas.svelte. */
+  .card { position: absolute; width: 196px; height: 150px; background: var(--card); border-radius: var(--radius); box-shadow: 0 0 0 1px var(--line-strong); cursor: default; }
+  .card.selected { box-shadow: 0 0 0 2px var(--accent); }
+  .card .head { display: flex; gap: var(--s2); align-items: center; height: 36px; padding: 0 10px; }
+  button.card-name { flex: 1; min-width: 0; min-height: 32px; padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; color: var(--text); font-size: 14px; cursor: move; }
+  button.card-name:active { transform: none; }
+  .minis { display: grid; grid-template-columns: repeat(5, 32px); grid-auto-rows: 32px; gap: 4px; padding: 0 10px; }
+  .mini { display: grid; place-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text-dim); font-size: 11px; cursor: crosshair; }
+  .mini.empty { border-style: dashed; background: transparent; }
+  .mini img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
   .grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s3); background: #05070d; padding: var(--s4); border-radius: 18px; border: 1px solid var(--line); }
   .key { position: relative; aspect-ratio: 1; min-height: 0; padding: 4px; overflow: hidden; background: var(--card); color: var(--text); border: 2px solid var(--line); border-radius: 12px; font-weight: 500; }
   .key.empty { background: transparent; border-style: dashed; }
