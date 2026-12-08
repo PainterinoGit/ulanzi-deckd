@@ -49,11 +49,13 @@
     {@const drawn = drawnBy(k?.action)}
     {@const picture = drawn?.icon ?? icons[k?.icons?.[0] ?? ""]}
     {@const title = drawn?.title ?? k?.title}
+    {@const more = [k?.double && t("pressDouble"), k?.long && t("pressLong")].filter(Boolean)}
     <button type="button" class="key" class:selected={selected === slot} class:empty={!k} data-slot={slot}
-      aria-pressed={selected === slot} aria-label={k ? title || name(k.action) : t("emptyKey")}
+      aria-pressed={selected === slot} aria-label={k ? [title || name(k.action), ...more].join(", ") : t("emptyKey")}
       draggable={k ? "true" : "false"} ondragstart={(e) => e.dataTransfer?.setData("text/plain", `key:${slot}`)}
       ondragover={(e) => e.preventDefault()} ondrop={(e) => drop(e, slot)}
       onclick={() => (selected = slot)} ondblclick={() => follow(slot)}>
+      {#if more.length}<span class="more" aria-hidden="true"></span>{/if}
       {#if k}
         {#if picture}<img src={picture} alt="" />{:else}<span class="kind">{name(k.action)}</span>{/if}
         {#if look.ShowTitle !== false && title}
