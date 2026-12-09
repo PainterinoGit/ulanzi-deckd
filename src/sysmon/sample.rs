@@ -20,6 +20,8 @@ pub struct Metrics {
     pub top: Vec<(String, f64)>,
     /// (title, artist) of what plays now.
     pub playing: Option<super::extras::Playing>,
+    /// Wanted device batteries by instance id: (name, percent).
+    pub devices: std::collections::HashMap<String, (String, f64)>,
 }
 
 /// CPU load in % from two (idle, total) samples; None for the first sample or no elapsed time.
@@ -125,6 +127,9 @@ impl Sampler {
         }
         if wants.top {
             m.top = self.extras.top();
+        }
+        if !wants.devices.is_empty() {
+            m.devices = self.extras.device_batteries(&wants.devices);
         }
         if wants.playing {
             m.playing = self.extras.playing();

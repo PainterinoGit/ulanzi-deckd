@@ -54,11 +54,13 @@ pub struct Item {
     pub zones: Vec<String>,
     /// Timer length in minutes (0 = 5).
     pub minutes: u32,
+    /// Battery: instance id of the device; empty = this PC.
+    pub device: String,
 }
 
 impl From<Widget> for Item {
     fn from(kind: Widget) -> Self {
-        Item { kind, target: String::new(), zones: Vec::new(), minutes: 0 }
+        Item { kind, target: String::new(), zones: Vec::new(), minutes: 0, device: String::new() }
     }
 }
 
@@ -66,21 +68,21 @@ impl From<Widget> for Item {
 #[serde(untagged)]
 enum Raw {
     Kind(Widget),
-    Full { kind: Widget, #[serde(default)] target: String, #[serde(default)] zones: Vec<String>, #[serde(default)] minutes: u32 },
+    Full { kind: Widget, #[serde(default)] target: String, #[serde(default)] zones: Vec<String>, #[serde(default)] minutes: u32, #[serde(default, skip_serializing_if = "String::is_empty")] device: String },
 }
 
 impl From<Raw> for Item {
     fn from(r: Raw) -> Self {
         match r {
             Raw::Kind(kind) => kind.into(),
-            Raw::Full { kind, target, zones, minutes } => Item { kind, target, zones, minutes },
+            Raw::Full { kind, target, zones, minutes, device } => Item { kind, target, zones, minutes, device },
         }
     }
 }
 
 impl From<Item> for Raw {
     fn from(i: Item) -> Self {
-        if i.target.is_empty() && i.zones.is_empty() && i.minutes == 0 { Raw::Kind(i.kind) } else { Raw::Full { kind: i.kind, target: i.target, zones: i.zones, minutes: i.minutes } }
+        if i.target.is_empty() && i.zones.is_empty() && i.minutes == 0 && i.device.is_empty() { Raw::Kind(i.kind) } else { Raw::Full { kind: i.kind, target: i.target, zones: i.zones, minutes: i.minutes, device: i.device } }
     }
 }
 
@@ -185,11 +187,15 @@ fn fit_at(x: u16, y: u16, size: u16, fill: &str, s: &str, maxw: u16) -> String {
 }
 
 /// Label, value and bar fill (0 to 1; none = no bar) of the widgets that read the sampler.
-fn rows(kind: Widget, m: &crate::sysmon::sample::Metrics) -> Vec<(String, String, Option<f64>)> {
+fn rows(kind: Widget, dev: &str, m: &crate::sysmon::sample::Metrics) -> Vec<(String, String, Option<f64>)> {
     use crate::config::tr;
     let dash = || "-".to_string();
     let pct = |v: Option<f64>| v.map_or_else(dash, |v| format!("{v:.0}%"));
     match kind {
+        Widget::Battery if !dev.is_empty() => match m.devices.get(dev) {
+            Some((name, v)) => vec![(name.chars().take(14).collect(), format!("{v:.0}%"), Some(v / 100.0))],
+            None => vec![(tr("Gerät nicht gefunden", "Device not found").into(), String::new(), None)],
+        },
         Widget::Battery if m.battery.is_none() => vec![(tr("Kein Akku", "No battery").into(), String::new(), None)],
         Widget::Battery => vec![(tr("Akku", "Battery").into(), pct(m.battery) + if m.charging { tr(" lädt", " charging") } else { "" }, m.battery.map(|v| v / 100.0))],
         Widget::Volume => vec![(tr("Ton", "Volume").into(), if m.muted { tr("Stumm", "Muted").into() } else { pct(m.volume) }, (!m.muted).then_some(m.volume).flatten().map(|v| v / 100.0))],
@@ -211,8 +217,8 @@ fn cover_image(kind: Widget, m: &crate::sysmon::sample::Metrics, x: u16, y: u16,
     Some(format!(r##"<clipPath id="cv"><rect x="{x}" y="{y}" width="{side}" height="{side}" rx="10"/></clipPath><image x="{x}" y="{y}" width="{side}" height="{side}" preserveAspectRatio="xMidYMid slice" clip-path="url(#cv)" href="{c}"/>"##))
 }
 
-fn gauges_narrow(kind: Widget, m: &crate::sysmon::sample::Metrics) -> String {
-    let rows = rows(kind, m);
+fn gauges_narrow(kind: Widget, dev: &str, m: &crate::sysmon::sample::Metrics) -> String {
+    let rows = rows(kind, dev, m);
     if let Some(img) = cover_image(kind, m, 38, 14, 120) {
         return img + &rows.iter().enumerate().map(|(i, (label, ..))| fit(if i == 0 { 154 } else { 180 }, if i == 0 { 22 } else { 18 }, if i == 0 { "#ffffff" } else { ACCENT }, label, 176)).collect::<String>();
     }
@@ -231,8 +237,8 @@ fn gauges_narrow(kind: Widget, m: &crate::sysmon::sample::Metrics) -> String {
     }).collect()
 }
 
-fn gauges_wide(kind: Widget, m: &crate::sysmon::sample::Metrics) -> String {
-    let rows = rows(kind, m);
+fn gauges_wide(kind: Widget, dev: &str, m: &crate::sysmon::sample::Metrics) -> String {
+    let rows = rows(kind, dev, m);
     if let Some(img) = cover_image(kind, m, 14, 14, 168) {
         return img + &rows.iter().enumerate().map(|(i, (label, ..))| fit_at(321, if i == 0 { 100 } else { 146 }, if i == 0 { 34 } else { 26 }, if i == 0 { "#ffffff" } else { ACCENT }, label, 240)).collect::<String>();
     }
@@ -282,7 +288,7 @@ fn narrow(item: &Item, now: Now, load: &crate::sysmon::sample::Metrics, live: Li
             let top = 98 - step * (rows.len() as u16).saturating_sub(1) / 2;
             rows.iter().enumerate().map(|(i, (name, time))| fit(top + step * i as u16 - 6, 22, ACCENT, name, 176) + &fit(top + step * i as u16 + 24, 34, "#ffffff", time, 176)).collect()
         }
-        k @ (Widget::Battery | Widget::Volume | Widget::Latency | Widget::Top | Widget::Temps | Widget::Playing) => gauges_narrow(k, load),
+        k @ (Widget::Battery | Widget::Volume | Widget::Latency | Widget::Top | Widget::Temps | Widget::Playing) => gauges_narrow(k, &item.device, load),
         Widget::System => [("CPU", load.cpu), ("RAM", load.ram), ("GPU", load.gpu)].iter().enumerate().map(|(i, (name, v))| {
             let y = 46 + 58 * i as u16;
             let w = (v.unwrap_or(0.0).clamp(0.0, 100.0) * 1.5) as u16;
@@ -310,7 +316,7 @@ fn wide(item: &Item, now: Now, load: &crate::sysmon::sample::Metrics, live: Live
         Widget::Moon => moon(now),
         Widget::Countdown => countdown(&item.target, now),
         Widget::World => world(&item.zones, now),
-        k @ (Widget::Battery | Widget::Volume | Widget::Latency | Widget::Top | Widget::Temps | Widget::Playing) => gauges_wide(k, load),
+        k @ (Widget::Battery | Widget::Volume | Widget::Latency | Widget::Top | Widget::Temps | Widget::Playing) => gauges_wide(k, &item.device, load),
         Widget::System => system(load),
         Widget::Timer => timer(item.minutes, live),
         Widget::Stopwatch => big(&clock_hms(live.elapsed.as_secs()), if live.running { ACCENT } else { "#ffffff" }),
@@ -565,6 +571,16 @@ mod tests {
     }
 
     #[test]
+    fn battery_shows_the_chosen_device_or_says_it_is_gone() {
+        let mut m = crate::sysmon::sample::Metrics::default();
+        m.devices.insert("BT\\1".into(), ("Maus".into(), 42.0));
+        assert_eq!(rows(Widget::Battery, "BT\\1", &m)[0].1, "42%");
+        assert_eq!(rows(Widget::Battery, "BT\\2", &m)[0].0, "Device not found");
+        let item = Item { device: "BT\\1".into(), ..Item::from(Widget::Battery) };
+        assert_eq!(serde_json::from_str::<Item>(&serde_json::to_string(&item).unwrap()).unwrap(), item);
+    }
+
+    #[test]
     fn words_round_to_five_minutes_and_move_on_the_hour() {
         crate::config::set_language("en");
         assert_eq!(words(at(10, 0)), "ten o'clock");
@@ -670,22 +686,22 @@ mod tests {
     fn sampler_widgets_show_their_value_or_a_dash() {
         crate::config::set_language("en");
         let m = crate::sysmon::sample::Metrics { battery: Some(85.0), charging: true, volume: Some(40.0), muted: true, latency: Some(23.4), top: vec![("chrome".into(), 12.0)], playing: Some(crate::sysmon::extras::Playing { title: "Song".into(), artist: "Band".into(), cover: None }), ..Default::default() };
-        assert_eq!(rows(Widget::Battery, &m)[0].1, "85% charging");
-        assert_eq!(rows(Widget::Volume, &m)[0].1, "Muted");
-        assert_eq!(rows(Widget::Latency, &m)[0].1, "23 ms");
-        assert_eq!(rows(Widget::Top, &m)[0].0, "chrome");
-        assert_eq!(rows(Widget::Playing, &m).len(), 2);
+        assert_eq!(rows(Widget::Battery, "", &m)[0].1, "85% charging");
+        assert_eq!(rows(Widget::Volume, "", &m)[0].1, "Muted");
+        assert_eq!(rows(Widget::Latency, "", &m)[0].1, "23 ms");
+        assert_eq!(rows(Widget::Top, "", &m)[0].0, "chrome");
+        assert_eq!(rows(Widget::Playing, "", &m).len(), 2);
         let none = crate::sysmon::sample::Metrics::default();
-        assert_eq!(rows(Widget::Battery, &none)[0].0, "No battery");
-        assert_eq!(rows(Widget::Temps, &none)[0].1, "-");
+        assert_eq!(rows(Widget::Battery, "", &none)[0].0, "No battery");
+        assert_eq!(rows(Widget::Temps, "", &none)[0].1, "-");
     }
 
     #[test]
     fn a_cover_is_drawn_only_from_an_image_address() {
         let play = |cover: &str| crate::sysmon::sample::Metrics { playing: Some(crate::sysmon::extras::Playing { title: "T".into(), artist: "A".into(), cover: Some(std::sync::Arc::new(cover.into())) }), ..Default::default() };
-        assert!(gauges_narrow(Widget::Playing, &play("data:image/png;base64,AAAA")).contains("<image"));
-        assert!(gauges_wide(Widget::Playing, &play("data:image/png;base64,AAAA")).contains("<image"));
-        assert!(!gauges_narrow(Widget::Playing, &play("http://x/y\"/><script>")).contains("<image"));
+        assert!(gauges_narrow(Widget::Playing, "", &play("data:image/png;base64,AAAA")).contains("<image"));
+        assert!(gauges_wide(Widget::Playing, "", &play("data:image/png;base64,AAAA")).contains("<image"));
+        assert!(!gauges_narrow(Widget::Playing, "", &play("http://x/y\"/><script>")).contains("<image"));
     }
 
     #[test]

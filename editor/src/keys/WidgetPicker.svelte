@@ -2,6 +2,7 @@
   // The list of widgets with the options of each kind; used by the wide display and by widget keys.
   import type { WidgetItem } from "../lib/doc";
   import { t } from "../lib/i18n";
+  import { api } from "../lib/api.svelte";
 
   let { value, onchange }: { value: (string | WidgetItem)[]; onchange: (list: (string | WidgetItem)[]) => void } = $props();
   // The library: kinds by group, so it stays easy to scan as it grows.
@@ -16,7 +17,7 @@
   const items = $derived((value ?? []).map((x): WidgetItem => (typeof x === "string" ? { kind: x } : x)));
   const has = (w: string) => items.some((x) => x.kind === w);
   // A kind without options is saved as its bare name, as older deckd versions wrote it.
-  const save = (list: WidgetItem[]) => onchange(list.map((x) => (x.target || x.zones?.length || x.minutes ? x : x.kind)));
+  const save = (list: WidgetItem[]) => onchange(list.map((x) => (x.target || x.zones?.length || x.minutes || x.device ? x : x.kind)));
   const toggle = (w: string) => save(has(w) ? items.filter((x) => x.kind !== w) : [...items, { kind: w }]);
   const edit = (w: string, patch: Partial<WidgetItem>) => save(items.map((x) => (x.kind === w ? { ...x, ...patch } : x)));
   const item = (w: string) => items.find((x) => x.kind === w);
@@ -24,6 +25,15 @@
   const CITIES: [string, number][] = [["Honolulu", -10], ["Anchorage", -9], ["Los Angeles", -8], ["Denver", -7], ["Chicago", -6], ["New York", -5], ["São Paulo", -3], ["Reykjavik", 0], ["London", 0], ["Berlin", 1], ["Paris", 1], ["Rom", 1], ["Athen", 2], ["Kairo", 2], ["Istanbul", 3], ["Moskau", 3], ["Dubai", 4], ["Delhi", 5.5], ["Bangkok", 7], ["Singapur", 8], ["Peking", 8], ["Tokio", 9], ["Seoul", 9], ["Sydney", 10], ["Auckland", 12]];
   const zones = $derived(item("world")?.zones ?? []);
   const addZone = (c: string) => c && zones.length < 3 && edit("world", { zones: [...zones, c] });
+  // Devices Windows knows a battery level of (Bluetooth mouse, headset, controller); loaded when the battery widget is on.
+  let devices: { value: string; label: string }[] = $state([]);
+  let asked = false;
+  $effect(() => {
+    if (has("battery") && !asked) {
+      asked = true;
+      api("GET", "/api/editor/list/batteries").then((r) => (devices = r.data?.items ?? [])).catch(() => {});
+    }
+  });
   const left = $derived(CITIES.filter(([n, o]) => !zones.includes(`${n} ${o}`)));
 </script>
 
@@ -47,6 +57,15 @@
 {#if has("countdown")}
   <div class="field"><label for="w-target">{t("countdownTarget")}</label>
     <input id="w-target" type="datetime-local" value={(item("countdown")?.target ?? "").replace(" ", "T")} onchange={(e) => edit("countdown", { target: e.currentTarget.value.replace("T", " ") })} /></div>
+{/if}
+{#if has("battery")}
+  <div class="field"><label for="w-device">{t("batteryOf")}</label>
+    <select id="w-device" value={item("battery")?.device ?? ""} onchange={(e) => edit("battery", { device: e.currentTarget.value })}>
+      <option value="">{t("batteryPc")}</option>
+      {#each devices as d}<option value={d.value}>{d.label}</option>{/each}
+      {#if item("battery")?.device && !devices.some((d) => d.value === item("battery")?.device)}<option value={item("battery")?.device}>{item("battery")?.device}</option>{/if}
+    </select>
+    {#if !devices.length}<small>{t("batteryNone")}</small>{/if}</div>
 {/if}
 {#if has("timer")}
   <div class="field"><label for="w-minutes">{t("timerMinutes")}</label>

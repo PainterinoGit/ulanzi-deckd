@@ -82,6 +82,7 @@ impl Lists {
             }
             "obs.sceneitems" => ("obs", nested(&self.obs, "GetSceneList", "sceneName", "GetSceneItemList", "sceneName", scene_items)),
             "obs.filters" => ("obs", nested(&self.obs, "GetInputList", "inputName", "GetSourceFilterList", "sourceName", input_filters)),
+            "batteries" => ("batteries", Ok(crate::sysmon::extras::battery_devices().iter().map(|(id, name, v)| item(id, &format!("{name} ({v} %)"))).collect())),
             "apps" => ("apps", Ok(crate::foreground::open().iter().map(|n| item(n, n)).collect())),
             "audio.outputs" => ("audio", (self.audio)().map(|l| pairs(&l))),
             "discord.inputs" | "discord.outputs" => {

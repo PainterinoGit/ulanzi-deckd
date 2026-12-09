@@ -637,21 +637,21 @@ impl Runner {
     fn tick_dashboard(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
         // What is on screen decides what is sampled; the slow values (ping, programs, media) only when shown.
         let mut wants = crate::sysmon::extras::Wants::default();
-        let mut shown = |w: crate::widgets::Widget| { wants.add(w); w.needs_metrics() };
+        let mut shown = |w: &crate::widgets::Item| { wants.add(w); w.kind.needs_metrics() };
         let mut on_page = false;
         if let Some(p) = self.profile.pages.get(self.nav.current()) {
             for k in p.keys.values() {
                 on_page |= k.action.starts_with(SYSMON) && k.action != MUTE_ACTION;
                 if k.action == crate::widgets::ACTION {
                     for w in crate::widgets::items_of(&k.param) {
-                        on_page |= shown(w.kind);
+                        on_page |= shown(&w);
                     }
                 }
             }
         }
         let on_display = self.profile.clock.view == crate::profile::ClockView::Stats;
         let on_widget = self.profile.clock.view == crate::profile::ClockView::Widgets && !self.asleep
-            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| shown(w.kind));
+            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| shown(w));
         if !(on_page || on_display || on_widget) || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
             return Ok(());
         }

@@ -6,17 +6,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Which of the slow values a widget on screen needs; nothing is asked for that nobody shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wants {
     pub latency: bool,
     pub top: bool,
     pub playing: bool,
+    /// Instance ids of the devices whose battery is on screen.
+    pub devices: Vec<String>,
 }
 
 impl Wants {
-    pub fn add(&mut self, kind: crate::widgets::Widget) {
+    pub fn add(&mut self, item: &crate::widgets::Item) {
         use crate::widgets::Widget;
-        match kind {
+        if item.kind == Widget::Battery && !item.device.is_empty() && !self.devices.contains(&item.device) {
+            self.devices.push(item.device.clone());
+        }
+        match item.kind {
             Widget::Latency => self.latency = true,
             Widget::Top => self.top = true,
             Widget::Playing => self.playing = true,
@@ -44,6 +49,48 @@ pub fn battery() -> Option<(f64, bool)> {
     Some((f64::from(s.BatteryLifePercent), s.ACLineStatus == 1))
 }
 
+/// Devices that report a battery level to Windows (Bluetooth mice, headsets, controllers): (instance id, name, percent).
+/// One entry per name: a Bluetooth device often shows up as several nodes.
+pub fn battery_devices() -> Vec<(String, String, u8)> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
+    use windows_sys::Win32::Foundation::DEVPROPKEY;
+    use windows_sys::core::GUID;
+    const BATTERY: DEVPROPKEY = DEVPROPKEY { fmtid: GUID { data1: 0x104EA319, data2: 0x6EE2, data3: 0x4701, data4: [0xBD, 0x47, 0x8D, 0xDB, 0xF4, 0x25, 0xBB, 0xE5] }, pid: 2 };
+    const FRIENDLY: DEVPROPKEY = DEVPROPKEY { fmtid: GUID { data1: 0xA45C254E, data2: 0xDF1C, data3: 0x4EFD, data4: [0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0] }, pid: 14 };
+    const DESC: DEVPROPKEY = DEVPROPKEY { fmtid: GUID { data1: 0xA45C254E, data2: 0xDF1C, data3: 0x4EFD, data4: [0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0] }, pid: 2 };
+    let set = unsafe { SetupDiGetClassDevsW(std::ptr::null(), std::ptr::null(), std::ptr::null_mut(), DIGCF_PRESENT | DIGCF_ALLCLASSES) };
+    if set as isize == -1 {
+        return Vec::new();
+    }
+    let mut out: Vec<(String, String, u8)> = Vec::new();
+    let mut data: SP_DEVINFO_DATA = unsafe { std::mem::zeroed() };
+    data.cbSize = std::mem::size_of::<SP_DEVINFO_DATA>() as u32;
+    let mut i = 0;
+    while unsafe { SetupDiEnumDeviceInfo(set, i, &mut data) } != 0 {
+        i += 1;
+        let (mut kind, mut got) = (0u32, 0u32);
+        let mut level = [0u8; 1];
+        if unsafe { SetupDiGetDevicePropertyW(set, &data, &BATTERY, &mut kind, level.as_mut_ptr(), 1, &mut got, 0) } == 0 || level[0] > 100 {
+            continue;
+        }
+        let text = |key: &DEVPROPKEY| {
+            let mut buf = [0u16; 256];
+            let (mut kind, mut got) = (0u32, 0u32);
+            let ok = unsafe { SetupDiGetDevicePropertyW(set, &data, key, &mut kind, buf.as_mut_ptr().cast(), 512, &mut got, 0) } != 0;
+            ok.then(|| String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())])).filter(|s| !s.is_empty())
+        };
+        let Some(name) = text(&FRIENDLY).or_else(|| text(&DESC)) else { continue };
+        let mut id = [0u16; 400];
+        if unsafe { SetupDiGetDeviceInstanceIdW(set, &data, id.as_mut_ptr(), 400, std::ptr::null_mut()) } == 0 || out.iter().any(|(_, n, _)| *n == name) {
+            continue;
+        }
+        out.push((String::from_utf16_lossy(&id[..id.iter().position(|&c| c == 0).unwrap_or(id.len())]), name, level[0]));
+    }
+    unsafe { SetupDiDestroyDeviceInfoList(set) };
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+
 /// (percent, muted) of the default playback device.
 pub fn volume() -> Option<(f64, bool)> {
     crate::actions::audio::get_volume().ok()
@@ -56,6 +103,7 @@ pub struct Extras {
     playing: Arc<Mutex<Option<Playing>>>,
     /// Smoothed load per program, so the order does not jump from one second to the next.
     top_avg: HashMap<String, f64>,
+    devices: Option<(Instant, Vec<(String, String, u8)>)>,
     playing_busy: Arc<AtomicBool>,
     cpu_seen: HashMap<u32, (u64, Instant)>,
 }
@@ -77,6 +125,15 @@ impl Extras {
             });
         }
         Some(self.ping.load(Ordering::Acquire)).filter(|&v| v != NO_PING).map(f64::from)
+    }
+
+    /// The batteries of the wanted devices; Windows is asked again after half a minute at the earliest.
+    pub fn device_batteries(&mut self, wanted: &[String]) -> HashMap<String, (String, f64)> {
+        if self.devices.as_ref().is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_secs(30)) {
+            self.devices = Some((Instant::now(), battery_devices()));
+        }
+        let all = self.devices.as_ref().map_or(&[][..], |d| &d.1);
+        all.iter().filter(|(id, ..)| wanted.contains(id)).map(|(id, name, v)| (id.clone(), (name.clone(), f64::from(*v)))).collect()
     }
 
     pub fn playing(&mut self) -> Option<Playing> {
