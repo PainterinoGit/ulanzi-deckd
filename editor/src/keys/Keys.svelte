@@ -9,7 +9,6 @@
   import ActionList from "./ActionList.svelte";
   import Canvas from "./Canvas.svelte";
   import ClockPanel from "./ClockPanel.svelte";
-  import DeviceBar from "./DeviceBar.svelte";
   import Grid from "./Grid.svelte";
   import Pages from "./Pages.svelte";
   import PageSettings from "./PageSettings.svelte";
@@ -87,10 +86,6 @@
 <svelte:window onkeydown={keyboard} />
 
 {#snippet device()}
-  <details class="device">
-    <summary>{t("deviceMore")}</summary>
-    <DeviceBar {store} />
-  </details>
   {#if hasClaude}<Claude />{/if}
 {/snippet}
 

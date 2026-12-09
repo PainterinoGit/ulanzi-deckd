@@ -182,6 +182,12 @@
   .page-settings .exe { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pages summary { cursor: pointer; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 14px; }
   .pages details .item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pages li { display: flex; align-items: stretch; }
+  .pages .guides { display: flex; flex: none; padding-left: 10px; }
+  .pages .guides i { position: relative; width: 14px; }
+  .pages .guides i.on::before, .pages .guides i.elbow::before { content: ""; position: absolute; left: 6px; top: -1px; bottom: -1px; border-left: 1px solid var(--line-strong); }
+  .pages .guides i.elbow.last::before { bottom: 50%; }
+  .pages .guides i.elbow::after { content: ""; position: absolute; left: 6px; right: 0; top: 50%; border-top: 1px solid var(--line-strong); }
   .item { width: 100%; min-height: 36px; padding: 6px 10px; text-align: left; background: transparent; color: var(--text-dim); font-weight: 500; font-size: 14px; border: 1px solid transparent; }
   .item:hover { background: var(--card); color: var(--text); }
   .item.selected { background: var(--muted); color: var(--text); }
@@ -208,6 +214,12 @@
   .lines .hit { stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; pointer-events: stroke; }
   .lines circle { fill: currentColor; stroke: var(--bg); stroke-width: 2; }
   .lines.dots { pointer-events: none; }
+  .lines .grip { pointer-events: all; cursor: grab; }
+  .lines .grip.fixed { cursor: pointer; }
+  .lines .grip:hover { stroke-width: 3; }
+  .lines .docked { fill: none; stroke: var(--link); stroke-width: 2; pointer-events: none; }
+  .mini.snap { outline: 2px solid var(--link); outline-offset: 2px; background: color-mix(in srgb, var(--link) 18%, transparent); }
+  .mini.clock { grid-column: span 2; font-size: 11px; }
   .lines .near .line { opacity: 1; stroke-width: 3.5; }
   .lines .dim { opacity: .2; }
   .lines { left: 0; top: 0; }
@@ -256,8 +268,6 @@
   .inspector .key .kind, .inspector .key .title { font-size: 10px; }
   .named { display: flex; gap: var(--s2); }
   .named input { flex: 1; min-width: 0; }
-  .device > summary { cursor: pointer; color: var(--text-dim); font-size: 14px; }
-  .device[open] > .devicebar { margin-top: var(--s2); max-height: 240px; overflow: auto; }
   #app-add > summary { min-height: 40px; display: flex; align-items: center; justify-content: center; list-style: none; border: 1px solid var(--line-strong); border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 14px; }
   .mini.picked { outline: 2px solid var(--accent); outline-offset: 1px; }
   .inspector { border-left: 1px solid var(--line); background: var(--card); padding: var(--s4); }

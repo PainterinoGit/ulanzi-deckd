@@ -43,9 +43,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("device settings in the keys view", () => {
-  it("has brightness and standby under the deck", async () => {
+describe("device settings in the app settings", () => {
+  it("has brightness and standby in the settings", async () => {
     const s = await open({ brightness: 55 });
+    expect($("#brightness")).toBeNull();
+    await click("#app-settings");
     expect($<HTMLInputElement>("#brightness").value).toBe("55");
     expect($<HTMLSelectElement>("#standby").value).toBe("0");
     expect($("#clock-view")).toBeNull();

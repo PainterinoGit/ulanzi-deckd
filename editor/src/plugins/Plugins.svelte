@@ -11,6 +11,7 @@
   let v = $state.raw<View | null>(null);
   let list = $state.raw<{ loading: boolean; entries: Entry[]; failed: string[] } | null>(null);
   let problem = $state(""), busy = $state(false);
+  let tab = $state<"discover" | "installed">("discover");
   let ask = $state<{ text: string; yes: string; run: () => void } | null>(null);
 
   async function look() {
@@ -56,7 +57,6 @@
   const mine = (e: Entry) => v?.installed.find((p) => p.id === e.id || p.folder === e.folder || p.folder === e.id);
   const mb = (bytes: number) => Math.round(bytes / 1048576);
   const total = $derived((v?.installed.reduce((sum, p) => sum + (p.memory ?? 0), 0) ?? 0) + (v?.browser ?? 0));
-  const copyable = $derived(v?.ulanzi.filter((u) => !v!.installed.some((p) => p.id === u.id)) ?? []);
   const working = (e: Entry) => v?.job.running && v.job.source === e.source && v.job.id === e.id;
 </script>
 
@@ -82,7 +82,12 @@
     <div class="step plain"><p class="st wait">{t("pluginNoWebview")}</p></div>
   {/if}
 
-  <section class="step plain" id="installed">
+  <div class="tabs2" role="tablist">
+    <button type="button" role="tab" class="secondary" id="tab-discover" aria-selected={tab === "discover"} onclick={() => (tab = "discover")}>{t("pluginDiscover")}</button>
+    <button type="button" role="tab" class="secondary" id="tab-installed" aria-selected={tab === "installed"} onclick={() => (tab = "installed")}>{t("pluginInstalled")}{#if v?.installed.length} ({v.installed.length}){/if}</button>
+  </div>
+
+  <section class="step plain" id="installed" hidden={tab !== "installed"}>
     <h2>{t("pluginInstalled")}</h2>
     {#if total}<p class="hint" id="memory">{t("pluginTotal", mb(total))}{#if v?.browser} · {t("pluginBrowser", mb(v.browser))}{/if}</p>{/if}
     {#if v && !v.installed.length}<p class="hint">{t("pluginNone")}</p>{/if}
@@ -105,18 +110,9 @@
       </div>
     {/each}
     <div class="row"><button type="button" class="secondary" id="plugin-file" disabled={busy} onclick={() => send("file")}>{t("pluginFile")}</button></div>
-    {#if copyable.length}
-      <div id="from-ulanzi">
-        <h3>{t("pluginFromUlanzi")}</h3>
-        {#each copyable as u (u.id)}
-          <div class="plugin"><div class="grow">{u.name || u.id} <span class="hint">{u.version}</span></div>
-            <button type="button" class="secondary" disabled={busy} onclick={() => send("copy", { id: u.id })}>{t("pluginCopy")}</button></div>
-        {/each}
-      </div>
-    {/if}
   </section>
 
-  <section class="step plain" id="discover">
+  <section class="step plain" id="discover" hidden={tab !== "discover"}>
     <h2>{t("pluginDiscover")}</h2>
     <p class="hint">{t("pluginSources")}</p>
     {#if !list || list.loading}<p class="st wait">{t("pluginListLoading")}</p>{/if}

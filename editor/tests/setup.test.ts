@@ -92,6 +92,20 @@ describe("setup", () => {
     expect($("#import-st").textContent).toContain("Übernommen: 7 Seiten, 40 Tasten, 12 Icons.");
   });
 
+  it("takes Ulanzi Studio's plugins over here, only those deckd does not have", async () => {
+    const s = service({
+      "GET /api/status": status({ status: { profile_source: "own" } }),
+      "GET /api/plugins": { installed: [{ id: "a.b" }], ulanzi: [{ id: "u.v", name: "Sysmon", version: "2" }, { id: "a.b", name: "Alpha", version: "1" }] },
+      "POST /api/plugins/copy": {},
+    });
+    await open();
+    expect($("#from-ulanzi").textContent).toContain("Sysmon");
+    expect($("#from-ulanzi").textContent).not.toContain("Alpha");
+    await fireEvent.click($("#from-ulanzi button"));
+    await settle();
+    expect(s.posts("/api/plugins/copy")[0].body).toEqual({ id: "u.v" });
+  });
+
   it("sends chosen devices and Twitch ID with Done", async () => {
     const s = service({
       "GET /api/status": status({ config: { twitch_client_id: "abc" } }),

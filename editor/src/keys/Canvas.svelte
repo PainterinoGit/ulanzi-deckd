@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, type Snippet } from "svelte";
-  import { arrange, CARD, layout, link, links, moveCard, unlink as cut, type At } from "../lib/canvas";
-  import { FOLDER, SLOTS, type Action } from "../lib/doc";
+  import { api } from "../lib/api.svelte";
+  import { arrange, CARD, clockTarget, layout, link, links, moveCard, moveLink, retarget, setClock, unlink as cut, type At } from "../lib/canvas";
+  import { FOLDER, SCREEN, SLOTS, type Action } from "../lib/doc";
   import { t } from "../lib/i18n";
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
@@ -13,7 +14,14 @@
   type Drag =
     | { kind: "card"; page: string; x: number; y: number; from: At; to?: At }
     | { kind: "pan"; x: number; y: number; from: At }
-    | { kind: "link"; page: string; slot: string; x: number; y: number; to?: At; over?: string; ok?: boolean };
+    | { kind: "link"; page: string; slot: string; x: number; y: number; to?: At; over?: string; ok?: boolean }
+    // The start dot of a line, moved onto another key; `snap` is the empty key it would dock to.
+    | { kind: "start"; id: string; page: string; slot: string; to: string; x: number; y: number; at?: At; snap?: { page: string; slot: string } }
+    // The end of a line, moved onto another card.
+    | { kind: "end"; id: string; page: string; slot: string; from: string; x: number; y: number; at?: At; over?: string; ok?: boolean };
+
+  /** How close, in card pixels, the pointer must come to an empty key for the line's start to dock to it. */
+  const SNAP = 26;
 
   let surface = $state<HTMLElement>();
   let pan = $state.raw<At>([24, 24]);
@@ -22,6 +30,9 @@
   let pointed = $state("");
   let picked = $state("");
   let note = $state("");
+  /** deckd.toml's clock folder, which counts until the profile names one. */
+  let fallback = $state("");
+  onMount(() => void api("GET", "/api/status").then((r) => (fallback = r.data.config?.clock_folder ?? "")).catch(() => {}));
 
   const doc = $derived(store.doc!);
   const places = $derived.by(() => {
@@ -34,13 +45,16 @@
   /** The centre of a key on its card (keys 32 px, 4 px apart, 10 px in, below a 36 px head). */
   const keyAt = (page: string, slot: string): At => {
     const [column, row] = slot.split("_").map(Number);
-    return [places[page][0] + 26 + column * 36, places[page][1] + 52 + row * 36];
+    // The wide display covers two places.
+    return [places[page][0] + 26 + (slot === SCREEN ? 3.5 : column) * 36, places[page][1] + 52 + row * 36];
   };
   /** Where a link's line starts: the dot at the key's corner, clear of its picture. */
   const dotAt = (page: string, slot: string): At => {
     const [x, y] = keyAt(page, slot);
     return [x + 12, y + 12];
   };
+  /** Where a line ends: the left edge of the page's card, by its name. */
+  const endAt = (to: string): At => [places[to][0], places[to][1] + 18];
   const curve = ([x1, y1]: At, [x2, y2]: At) => {
     const bend = Math.max(60, Math.abs(x2 - x1) / 2);
     return `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
@@ -50,14 +64,31 @@
     const key = doc.pages[l.page].keys[l.slot];
     return key.action === FOLDER && key.param?.ProfileUUID === l.to ? `${l.page}:${l.slot}` : `${l.page}:${l.slot}:${l.to}`;
   };
+  const clockTo = $derived(clockTarget(doc, fallback));
   const lines = $derived(
-    links(doc).map((l, i) => ({ ...l, id: lineId(l), colour: COLOURS[i % COLOURS.length], d: curve(dotAt(l.page, l.slot), [places[l.to][0], places[l.to][1] + 18]) })),
+    [
+      ...links(doc).map((l) => ({ ...l, id: lineId(l), own: doc.pages[l.page].keys[l.slot].action === FOLDER && doc.pages[l.page].keys[l.slot].param?.ProfileUUID === l.to })),
+      ...(clockTo && doc.pages[doc.start_page] ? [{ page: doc.start_page, slot: SCREEN, to: clockTo, id: "clock", own: false }] : []),
+    ].map((l, i) => ({ ...l, colour: COLOURS[i % COLOURS.length], d: curve(dotAt(l.page, l.slot), endAt(l.to)) })),
   );
   /** Pointing at a card or line brings its lines forward. */
   const near = (l: { id: string; page: string; to: string }) => l.id === pointed || l.page === pointed || l.to === pointed;
   const anyNear = $derived(lines.some(near));
 
   const chosen = $derived(lines.find((l) => l.id === picked));
+  /** The empty key (or the line's own) nearest to a point, if one is close enough to dock to. */
+  function nearestKey(at: At, own: { page: string; slot: string }) {
+    let best: { page: string; slot: string } | undefined;
+    let far = SNAP;
+    for (const page of Object.keys(doc.pages))
+      for (const slot of SLOTS) {
+        if (doc.pages[page].keys[slot] && !(page === own.page && slot === own.slot)) continue;
+        const [x, y] = keyAt(page, slot);
+        const d = Math.hypot(at[0] - x, at[1] - y);
+        if (d < far) [far, best] = [d, { page, slot }];
+      }
+    return best;
+  }
   /** The profile with every card place saved: a new or removed link must not shuffle the cards. */
   const kept = () => moveCard(doc, store.page, places[store.page]);
   /** Removes the picked line; false when no line is picked. */
@@ -85,6 +116,17 @@
     (e.target as Element).releasePointerCapture?.(e.pointerId);
     note = picked = "";
     drag = { kind: "link", page, slot, x: e.clientX, y: e.clientY };
+  }
+
+  /** The start (`end` false) or end dot of a line: press and drag it onto another key or card; a plain press picks the line. */
+  function grabDot(e: PointerEvent, l: (typeof lines)[number], end: boolean) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    note = "";
+    picked = l.id;
+    const base = { id: l.id, page: l.page, slot: l.slot, x: e.clientX, y: e.clientY };
+    drag = end ? { kind: "end", ...base, from: l.to } : { kind: "start", ...base, to: l.to };
   }
 
   const action = (id: string) => catalog.find((a) => a.id === id);
@@ -152,8 +194,16 @@
     if (drag.kind === "link") {
       if (!drag.to && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) <= 3) return;
       const over = cardUnder(e);
-      const ok = over === drag.over ? drag.ok : !!over && ["linked", "noBack"].includes(link(doc, drag.page, drag.slot, over, "").result);
+      const ok = over === drag.over ? drag.ok : !!over && (drag.slot === SCREEN || ["linked", "noBack"].includes(link(doc, drag.page, drag.slot, over, "").result));
       return void (drag = { ...drag, to: inWorld(e), over, ok });
+    }
+    if (drag.kind === "start" || drag.kind === "end") {
+      if (!drag.at && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) <= 3) return;
+      const at = inWorld(e);
+      if (drag.kind === "start") return void (drag = { ...drag, at, snap: nearestKey(at, drag) });
+      const over = cardUnder(e);
+      const ok = over === drag.over ? drag.ok : !!over && (drag.id === "clock" ? over !== drag.from : retarget(doc, drag.page, drag.slot, drag.from, over, "").result !== "none");
+      return void (drag = { ...drag, at, over, ok });
     }
     const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
     if (drag.kind === "pan") pan = [drag.from[0] + dx, drag.from[1] + dy];
@@ -162,7 +212,19 @@
 
   function release(e: PointerEvent) {
     const over = cardUnder(e);
-    if (drag?.kind === "link" && !drag.to) onpick(drag.page, drag.slot);
+    if ((drag?.kind === "start" || drag?.kind === "end") && !drag.at) picked = drag.id;
+    else if (drag?.kind === "start" && drag.snap) {
+      const moved = moveLink(kept(), drag, drag.snap);
+      if (moved.result === "moved") store.change(moved.doc);
+    } else if (drag?.kind === "end" && over && drag.ok) {
+      if (drag.id === "clock") store.change(setClock(kept(), over));
+      else {
+        const made = retarget(kept(), drag.page, drag.slot, drag.from, over, t("backKey"));
+        if (made.result !== "none") store.change(made.doc);
+        if (made.result === "noBack") note = t("linkNoBack", doc.pages[over].name);
+      }
+    } else if (drag?.kind === "link" && drag.to && drag.slot === SCREEN && over) store.change(setClock(kept(), over));
+    else if (drag?.kind === "link" && !drag.to) onpick(drag.page, drag.slot);
     else if (drag?.kind === "link" && over) {
       const made = link(kept(), drag.page, drag.slot, over, t("backKey"));
       if (made.result === "used") note = t("linkUsed");
@@ -202,7 +264,7 @@
       </svg>
       {#each Object.entries(doc.pages) as [id, page] (id)}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-        <div class="card" role="group" aria-label={page.name} data-card={id} class:selected={store.page === id} class:target={drag?.kind === "link" && drag.over === id && drag.ok}
+        <div class="card" role="group" aria-label={page.name} data-card={id} class:selected={store.page === id} class:target={(drag?.kind === "link" || drag?.kind === "end") && drag.over === id && drag.ok}
           style:left="{places[id][0]}px" style:top="{places[id][1]}px"
           onclick={() => store.open(id)}
           onpointerenter={() => (pointed = id)} onpointerleave={() => (pointed = "")} onfocusin={() => (pointed = id)} onfocusout={() => (pointed = "")}>
@@ -216,22 +278,36 @@
               {@const drawn = action(k?.action ?? "")?.drawn}
               {@const picture = drawn?.icon ?? icons[k?.icons?.[0] ?? ""]}
               {@const label = k ? drawn?.title || k.title || action(k.action)?.name || k.action.split(".").pop()! : t("emptyKey")}
-              <span class="mini" class:empty={!k} class:picked={store.page === id && selected === slot} data-key={slot} role="img" aria-label={label} title={label} onpointerdown={(e) => grabKey(e, id, slot)}>
+              <span class="mini" class:empty={!k} class:picked={store.page === id && selected === slot} class:snap={drag?.kind === "start" && drag.snap?.page === id && drag.snap.slot === slot} data-key={slot} role="img" aria-label={label} title={label} onpointerdown={(e) => grabKey(e, id, slot)}>
                 {#if k}{#if picture}<img src={picture} alt="" draggable="false" />{:else}{label.slice(0, 2)}{/if}{/if}
               </span>
             {/each}
+            {#if id === doc.start_page}
+              <span class="mini clock" class:picked={store.page === id && selected === SCREEN} data-key={SCREEN} role="img" aria-label={t("clock")} title={t("clock")} onpointerdown={(e) => grabKey(e, id, SCREEN)}>{t("clock")}</span>
+            {/if}
           </div>
         </div>
       {/each}
       <!-- Over the cards: the lines and which key each starts at. Presses go through to what is below. -->
       <svg class="lines dots" width="1" height="1" aria-hidden="true">
         {#each lines as l (l.id)}
-          <g class:near={near(l) || picked === l.id} class:dim={anyNear && !near(l)} style:color={l.colour}>
+          {@const moving = (drag?.kind === "start" || drag?.kind === "end") && drag.id === l.id && !!drag.at}
+          <g class:near={near(l) || picked === l.id} class:dim={moving || (anyNear && !near(l))} style:color={l.colour}>
             <path class="line" data-link={l.id} d={l.d} />
-            <circle cx={dotAt(l.page, l.slot)[0]} cy={dotAt(l.page, l.slot)[1]} r="5" />
+            <circle class="grip" class:fixed={!l.own} data-start={l.id} cx={dotAt(l.page, l.slot)[0]} cy={dotAt(l.page, l.slot)[1]} r="5" onpointerdown={(e) => (l.own ? grabDot(e, l, false) : (picked = l.id))} />
+            <circle class="grip" data-end={l.id} cx={endAt(l.to)[0]} cy={endAt(l.to)[1]} r="5" onpointerdown={(e) => grabDot(e, l, true)} />
           </g>
         {/each}
         {#if drag?.kind === "link" && drag.to}<path class="dragging" d={curve(dotAt(drag.page, drag.slot), drag.to)} />{/if}
+        {#if drag?.kind === "start" && drag.at}
+          {@const from = drag.snap ? dotAt(drag.snap.page, drag.snap.slot) : drag.at}
+          <path class="dragging" d={curve(from, endAt(drag.to))} />
+          {#if drag.snap}<circle class="docked" cx={from[0]} cy={from[1]} r="7" />{/if}
+        {/if}
+        {#if drag?.kind === "end" && drag.at}
+          {@const to = drag.over && drag.ok ? endAt(drag.over) : drag.at}
+          <path class="dragging" d={curve(dotAt(drag.page, drag.slot), to)} />
+        {/if}
       </svg>
       {#if chosen}
         {@const from = dotAt(chosen.page, chosen.slot)}

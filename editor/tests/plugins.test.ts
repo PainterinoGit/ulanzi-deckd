@@ -181,12 +181,11 @@ describe("plugins view", () => {
     expect(s.posts("/api/plugins/remove")[0].body).toEqual({ id: "a.b" });
   });
 
-  it("offers Node.js when there is none and Ulanzi Studio's plugins for copying", async () => {
+  it("offers Node.js when there is none, and no longer Ulanzi Studio's plugins for copying", async () => {
     const s = await open(() => view({ node: false, ulanzi: [{ id: "u.v", name: "Sysmon", version: "2" }, { id: "a.b", name: "Alpha", version: "1" }] }));
     await click("#get-node");
     expect(s.posts("/api/plugins/node").length).toBe(1);
-    expect($("#from-ulanzi").textContent).toContain("Sysmon");
-    expect($("#from-ulanzi").textContent).not.toContain("Alpha");
+    expect($("#from-ulanzi")).toBeNull(); // taken over once, in the setup
   });
 
   it("calls a plugin's action group by the plugin's name", () => {

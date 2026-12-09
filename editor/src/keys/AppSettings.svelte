@@ -4,6 +4,7 @@
   import { api, ui } from "../lib/api.svelte";
   import { language, setLanguage, t, type Language } from "../lib/i18n";
   import type { Store } from "../lib/store.svelte";
+  import DeviceBar from "./DeviceBar.svelte";
 
   type Profile = { id: string; name: string };
   let { store }: { store: Store } = $props();
@@ -114,6 +115,12 @@
       </div>
     {/if}
     <div class="row"><button type="button" class="secondary" id="settings-import" disabled={locked} onclick={takeOver}>{t("importGo")} (Ulanzi)</button></div>
+
+    {#if store.doc}
+      <h3>{t("device")}</h3>
+      <DeviceBar {store} />
+      <p class="hint">{t("deviceHint")}</p>
+    {/if}
 
     <h3>{t("autostart")}</h3>
     <label class="switch"><input type="checkbox" id="settings-autostart" role="switch" checked={autostart} onchange={(e) => toggle("/api/autostart", { on: e.currentTarget.checked })}> <span>{t("autostartBox")}</span></label>

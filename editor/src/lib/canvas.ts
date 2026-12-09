@@ -1,6 +1,6 @@
 // Where the page cards sit and which keys link which pages. All of it from the document, nothing measured.
 
-import { BACK, deleteKey, dropExtras, FOLDER, folderTargets, newKey, pageTree, pasteKey, SLOTS, updateKey, type Doc } from "./doc";
+import { BACK, clockPage, deleteKey, dropExtras, FOLDER, folderTargets, newKey, pageTree, pasteKey, SLOTS, updateKey, type Doc } from "./doc";
 
 export type At = [number, number];
 export type Link = { page: string; slot: string; to: string };
@@ -76,10 +76,47 @@ export function link(doc: Doc, page: string, slot: string, to: string, back: str
   const key = doc.pages[page]?.keys[slot];
   if (page === to || !doc.pages[to] || !SLOTS.includes(slot) || (key?.action === FOLDER && key.param?.ProfileUUID === to)) return { doc, result: "none" };
   if (key && key.action !== FOLDER) return { doc, result: "used" };
-  let next = pasteKey(doc, page, slot, key ? { ...key, param: { ...key.param, ProfileUUID: to } } : newKey(doc, FOLDER, doc.pages[to].name, { ProfileUUID: to }));
-  if (to === doc.start_page || Object.values(next.pages[to].keys).some((k) => k.action === BACK)) return { doc: next, result: "linked" };
-  const free = SLOTS.find((s) => !next.pages[to].keys[s]);
-  if (!free) return { doc: next, result: "noBack" };
-  next = pasteKey(next, to, free, newKey(doc, BACK, back, {}));
-  return { doc: next, result: "linked" };
+  const next = pasteKey(doc, page, slot, key ? { ...key, param: { ...key.param, ProfileUUID: to } } : newKey(doc, FOLDER, doc.pages[to].name, { ProfileUUID: to }));
+  return withBack(next, to, back);
 }
+
+/** The page gets a Back key unless it is the start page, has one, or is full. */
+function withBack(doc: Doc, to: string, back: string): { doc: Doc; result: "linked" | "noBack" } {
+  if (to === doc.start_page || Object.values(doc.pages[to].keys).some((k) => k.action === BACK)) return { doc, result: "linked" };
+  const free = SLOTS.find((s) => !doc.pages[to].keys[s]);
+  if (!free) return { doc, result: "noBack" };
+  return { doc: pasteKey(doc, to, free, newKey(doc, BACK, back, {})), result: "linked" };
+}
+
+/** Lets the line that leaves `page`/`slot` for `from` end at `to` instead. */
+export function retarget(doc: Doc, page: string, slot: string, from: string, to: string, back: string): { doc: Doc; result: "linked" | "noBack" | "none" } {
+  const key = doc.pages[page]?.keys[slot];
+  if (!key || page === to || from === to || !doc.pages[to] || folderTargets(key).includes(to)) return { doc, result: "none" };
+  const own = key.action === FOLDER && key.param?.ProfileUUID === from;
+  const next = updateKey(doc, page, slot, (k) => {
+    if (own) {
+      k.param.ProfileUUID = to;
+      if (k.title === doc.pages[from]?.name) k.title = doc.pages[to].name;
+    }
+    for (const press of [k.double, k.long]) if (press?.action === FOLDER && press.param?.ProfileUUID === from) press.param.ProfileUUID = to;
+  });
+  return withBack(next, to, back);
+}
+
+/** Moves a folder key that opens `to` onto an empty key, on any page. "used" when that key is taken. */
+export function moveLink(doc: Doc, from: { page: string; slot: string }, at: { page: string; slot: string }): { doc: Doc; result: "moved" | "used" | "none" } {
+  const key = doc.pages[from.page]?.keys[from.slot];
+  if (!key || !doc.pages[at.page] || !SLOTS.includes(at.slot) || (from.page === at.page && from.slot === at.slot)) return { doc, result: "none" };
+  if (doc.pages[at.page].keys[at.slot]) return { doc, result: "used" };
+  return { doc: pasteKey(deleteKey(doc, from.page, from.slot), at.page, at.slot, key), result: "moved" };
+}
+
+/** The clock opens a folder by its key's title, else by the page's name (as the service does). */
+export function setClock(doc: Doc, to: string): Doc {
+  const key = Object.values(doc.pages).flatMap((p) => Object.values(p.keys)).find((k) => k.action === FOLDER && k.param?.ProfileUUID === to);
+  // shortcut: two folder keys with one title are told apart by the service's first match, not here.
+  return { ...doc, clock_folder: key?.title || doc.pages[to].name };
+}
+
+/** The page the clock display opens; `fallback` is deckd.toml's folder name until the profile names one. */
+export const clockTarget = (doc: Doc, fallback: string) => clockPage(doc, doc.clock_folder || fallback);
