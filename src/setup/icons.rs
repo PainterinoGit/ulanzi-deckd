@@ -17,12 +17,8 @@ pub fn clean(bytes: &[u8], ext: &str) -> anyhow::Result<Vec<u8>> {
         "png" => &[b"\x89PNG\r\n\x1a\n"],
         "jpg" | "jpeg" => &[b"\xff\xd8\xff"],
         "gif" => &[b"GIF87a", b"GIF89a"],
-        "webp" => {
-            anyhow::ensure!(bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP", "the file is not a webp picture");
-            return Ok(bytes.to_vec());
-        }
         "svg" => return Ok(clean_svg(std::str::from_utf8(bytes).context("not a text file")?)?.into_bytes()),
-        _ => anyhow::bail!("only PNG, JPG, GIF, WebP and SVG pictures"),
+        _ => anyhow::bail!("only PNG, JPG, GIF and SVG pictures"),
     };
     anyhow::ensure!(magic.iter().any(|m| bytes.starts_with(m)), "the file is not a {ext} picture");
     Ok(bytes.to_vec())
@@ -246,7 +242,6 @@ pub(super) fn data_url(path: &Path) -> Option<String> {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
-        "webp" => "image/webp",
         "svg" => "image/svg+xml",
         _ => return None,
     };

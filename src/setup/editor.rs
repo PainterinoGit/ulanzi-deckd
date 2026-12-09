@@ -62,16 +62,14 @@ impl Editor {
         if !self.has_profile() {
             return reply(409, json!({"error": "take the profile over first"}));
         }
-        // The background may also be an animation, kept as it came.
-        let kinds: &[(&str, &str)] = match v["kind"].as_str() {
-            Some("standby") => &[("data:image/jpeg;base64,", "jpg")],
-            Some("background") => &[("data:image/png;base64,", "png"), ("data:image/gif;base64,", "gif"), ("data:image/webp;base64,", "webp")],
+        let (prefix, ext) = match v["kind"].as_str() {
+            Some("standby") => ("data:image/jpeg;base64,", "jpg"),
+            Some("background") => ("data:image/png;base64,", "png"),
             _ => return reply(400, json!({"error": "unknown kind of picture"})),
         };
-        let data = v["data"].as_str().unwrap_or_default();
-        let added = kinds.iter().find_map(|(prefix, ext)| data.strip_prefix(prefix).map(|d| (d, *ext))).context("expected a picture")
-            .and_then(|(d, ext)| Ok((base64::engine::general_purpose::STANDARD.decode(d)?, ext)))
-            .and_then(|(bytes, ext)| icons::add_bytes(&self.dir, &bytes, ext));
+        let added = v["data"].as_str().and_then(|d| d.strip_prefix(prefix)).context("expected a picture")
+            .and_then(|d| Ok(base64::engine::general_purpose::STANDARD.decode(d)?))
+            .and_then(|bytes| icons::add_bytes(&self.dir, &bytes, ext));
         match added {
             Ok(icon) => reply(200, json!({"icon": icon})),
             Err(e) => reply(400, json!({"error": format!("{e:#}")})),

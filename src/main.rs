@@ -31,7 +31,6 @@ mod update;
 mod twitch;
 mod voice;
 mod winio;
-mod animation;
 mod widgets;
 mod window;
 

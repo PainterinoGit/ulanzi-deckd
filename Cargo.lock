@@ -557,8 +557,6 @@ dependencies = [
  "anyhow",
  "base64",
  "cpal",
- "gif",
- "image-webp",
  "imagesize",
  "nvml-wrapper",
  "resvg",
