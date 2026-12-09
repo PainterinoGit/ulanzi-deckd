@@ -33,7 +33,7 @@ struct File {
     #[serde(default)]
     clock_folder: String,
     #[serde(default)]
-    widgets: Vec<crate::widgets::Widget>,
+    widgets: Vec<crate::widgets::Item>,
     #[serde(default)]
     page_press: bool,
     font: Value,

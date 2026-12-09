@@ -422,8 +422,8 @@ impl Runner {
             return None;
         }
         let list = &self.profile.screen.widgets;
-        let w = *list.get(self.widget_at % list.len().max(1))?;
-        Some(crate::widgets::view(w, crate::widgets::Now::local(), &self.profile.font))
+        let w = list.get(self.widget_at % list.len().max(1))?;
+        Some(crate::widgets::view(w, crate::widgets::Now::local(), &self.profile.font, &self.metrics))
     }
 
     /// Widgets show the time: send the display's picture when it differs from the one the deck has.
@@ -462,7 +462,9 @@ impl Runner {
         let on_page = self.profile.pages.get(self.nav.current())
             .is_some_and(|p| p.keys.values().any(|k| k.action.starts_with(SYSMON) && k.action != MUTE_ACTION));
         let on_display = self.profile.clock.view == crate::profile::ClockView::Stats;
-        if !(on_page || on_display) || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
+        let on_widget = self.profile.clock.view == crate::profile::ClockView::Widgets && !self.asleep
+            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| w.kind == crate::widgets::Widget::System);
+        if !(on_page || on_display || on_widget) || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
             return Ok(());
         }
         let Some(m) = os.sample_metrics() else { return Ok(()) };

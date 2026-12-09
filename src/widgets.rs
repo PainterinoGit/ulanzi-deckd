@@ -15,6 +15,57 @@ pub enum Widget {
     Gradient,
     Wave,
     Aurora,
+    /// Time left until `Item::target`.
+    Countdown,
+    /// The time in the places of `Item::zones`.
+    World,
+    /// CPU, RAM and GPU load.
+    System,
+}
+
+/// One entry of the widget list: a kind plus its options. A bare kind name in the profile stays valid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Raw", into = "Raw")]
+pub struct Item {
+    pub kind: Widget,
+    /// Countdown: "YYYY-MM-DD HH:MM", local time.
+    pub target: String,
+    /// World clocks: "Name +5.5" = name and offset from UTC in hours. Fixed offsets: no daylight saving.
+    pub zones: Vec<String>,
+}
+
+impl From<Widget> for Item {
+    fn from(kind: Widget) -> Self {
+        Item { kind, target: String::new(), zones: Vec::new() }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Raw {
+    Kind(Widget),
+    Full { kind: Widget, #[serde(default)] target: String, #[serde(default)] zones: Vec<String> },
+}
+
+impl From<Raw> for Item {
+    fn from(r: Raw) -> Self {
+        match r {
+            Raw::Kind(kind) => kind.into(),
+            Raw::Full { kind, target, zones } => Item { kind, target, zones },
+        }
+    }
+}
+
+impl From<Item> for Raw {
+    fn from(i: Item) -> Self {
+        if i.target.is_empty() && i.zones.is_empty() { Raw::Kind(i.kind) } else { Raw::Full { kind: i.kind, target: i.target, zones: i.zones } }
+    }
+}
+
+impl Item {
+    pub fn moves(&self) -> bool {
+        self.kind.moves()
+    }
 }
 
 impl Widget {
@@ -35,13 +86,19 @@ pub struct Now {
     pub minute: u16,
     /// Milliseconds into the hour: the clock of the moving widgets (their periods divide an hour).
     pub ms: u32,
+    /// Local time minus UTC in minutes.
+    pub utc_offset: i32,
 }
 
 impl Now {
     pub fn local() -> Self {
         let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
-        Now { year: t.wYear, month: t.wMonth, day: t.wDay, weekday: t.wDayOfWeek, hour: t.wHour, minute: t.wMinute, ms: (t.wMinute as u32 * 60 + t.wSecond as u32) * 1000 + t.wMilliseconds as u32 }
+        let mut tz = unsafe { std::mem::zeroed::<windows_sys::Win32::System::Time::TIME_ZONE_INFORMATION>() };
+        let id = unsafe { windows_sys::Win32::System::Time::GetTimeZoneInformation(&mut tz) };
+        // Bias is UTC minus local; during daylight saving the extra bias applies.
+        let bias = tz.Bias + if id == 2 { tz.DaylightBias } else { tz.StandardBias };
+        Now { utc_offset: -bias, year: t.wYear, month: t.wMonth, day: t.wDay, weekday: t.wDayOfWeek, hour: t.wHour, minute: t.wMinute, ms: (t.wMinute as u32 * 60 + t.wSecond as u32) * 1000 + t.wMilliseconds as u32 }
     }
 }
 
@@ -86,8 +143,8 @@ fn png(svg: &str) -> Option<Vec<u8>> {
     canvas.encode_png().ok()
 }
 
-pub fn view(w: Widget, now: Now, font: &serde_json::Value) -> KeyView {
-    let inner = match w {
+pub fn view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::sysmon::sample::Metrics) -> KeyView {
+    let inner = match item.kind {
         Widget::Calendar => {
             let (day, date) = calendar(now);
             line(229, 84, 40, ACCENT, &day) + &line(229, 146, 56, "#ffffff", &date)
@@ -104,6 +161,9 @@ pub fn view(w: Widget, now: Now, font: &serde_json::Value) -> KeyView {
         Widget::Gradient => gradient(now),
         Widget::Wave => wave(now),
         Widget::Aurora => aurora(now),
+        Widget::Countdown => countdown(&item.target, now),
+        Widget::World => world(&item.zones, now),
+        Widget::System => system(load),
     };
     KeyView { text: String::new(), font: font.clone(), icon: png(&frame(&inner)).map(|b| ("png".into(), b)) }
 }
@@ -224,13 +284,69 @@ fn words(n: Now) -> String {
     }
 }
 
-/// Days since a known new moon (2000-01-06 18:14 UTC), as a part of the 29.53-day cycle: 0 = new, 0.5 = full.
-pub fn moon_phase(n: Now) -> f64 {
-    // Julian day number at noon of the date (Fliegel and Van Flandern).
-    let (y, m, d) = (n.year as i64, n.month as i64, n.day as i64);
+/// Julian day number at noon of the date (Fliegel and Van Flandern).
+fn jdn(y: i64, m: i64, d: i64) -> i64 {
     let a = (14 - m) / 12;
     let (y2, m2) = (y + 4800 - a, m + 12 * a - 3);
-    let jdn = d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045;
+    d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045
+}
+
+/// Minutes from `n` to `target` ("YYYY-MM-DD HH:MM"); None when it does not parse.
+fn minutes_until(target: &str, n: Now) -> Option<i64> {
+    let (date, time) = target.trim().split_once(' ')?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let (h, min) = time.split_once(':')?;
+    let (h, min) = (h.parse::<i64>().ok()?, min.parse::<i64>().ok()?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) || h > 23 || min > 59 {
+        return None;
+    }
+    Some((jdn(y, m, day) - jdn(n.year as i64, n.month as i64, n.day as i64)) * 1440 + h * 60 + min - (n.hour as i64 * 60 + n.minute as i64))
+}
+
+/// Days, hours, minutes left, or what it says when there is no valid or future target.
+fn countdown(target: &str, n: Now) -> String {
+    use crate::config::tr;
+    let (big, small) = match minutes_until(target, n) {
+        None => (tr("Kein Ziel", "No target").to_string(), String::new()),
+        Some(m) if m <= 0 => (tr("Erreicht", "Reached").to_string(), target.to_string()),
+        Some(m) => (
+            format!("{} {}", m / 1440, tr("Tage", "days")),
+            format!("{} h {} min", m % 1440 / 60, m % 60),
+        ),
+    };
+    line(229, 100, 56, "#ffffff", &big) + &line(229, 152, 40, ACCENT, &small)
+}
+
+/// Up to three places, each a name and its time.
+fn world(zones: &[String], n: Now) -> String {
+    let rows: Vec<_> = zones.iter().filter_map(|z| {
+        let (name, off) = z.trim().rsplit_once(' ')?;
+        let off: f64 = off.parse().ok()?;
+        let m = (n.hour as i32 * 60 + n.minute as i32 - n.utc_offset + (off * 60.0).round() as i32).rem_euclid(1440);
+        Some((name.to_string(), format!("{:02}:{:02}", m / 60, m % 60)))
+    }).take(3).collect();
+    let step = 188 / rows.len().max(1) as u16;
+    rows.iter().enumerate().map(|(i, (name, time))| {
+        let y = 8 + step * i as u16 + step / 2 + 14;
+        line(120, y, 34, ACCENT, name) + &line(340, y, 44, "#ffffff", time)
+    }).collect()
+}
+
+/// Bars for CPU, RAM and GPU; a missing value shows as an empty bar.
+fn system(m: &crate::sysmon::sample::Metrics) -> String {
+    [("CPU", m.cpu), ("RAM", m.ram), ("GPU", m.gpu)].iter().enumerate().map(|(i, (name, v))| {
+        let y = 30 + 52 * i as u16;
+        let w = (v.unwrap_or(0.0).clamp(0.0, 100.0) * 3.0) as u16;
+        let pct = v.map_or("-".into(), |v| format!("{v:.0}%"));
+        format!(r##"<rect x="90" y="{y}" width="300" height="24" rx="6" fill="#ffffff" fill-opacity="0.12"/><rect x="90" y="{y}" width="{w}" height="24" rx="6" fill="{ACCENT}"/>"##)
+            + &line(50, y + 22, 24, "#ffffff", name) + &line(425, y + 22, 24, "#ffffff", &pct)
+    }).collect()
+}
+
+/// Days since a known new moon (2000-01-06 18:14 UTC), as a part of the 29.53-day cycle: 0 = new, 0.5 = full.
+pub fn moon_phase(n: Now) -> f64 {
+    let jdn = jdn(n.year as i64, n.month as i64, n.day as i64);
     let days = jdn as f64 - 2451550.1;
     (days / 29.530_588_9).rem_euclid(1.0)
 }
@@ -263,7 +379,7 @@ mod tests {
     use super::*;
 
     fn at(h: u16, m: u16) -> Now {
-        Now { year: 2026, month: 12, day: 9, weekday: 3, hour: h, minute: m, ms: 0 }
+        Now { year: 2026, month: 12, day: 9, weekday: 3, hour: h, minute: m, ms: 0, utc_offset: 60 }
     }
 
     #[test]
@@ -279,8 +395,8 @@ mod tests {
     #[test]
     fn moon_is_new_on_a_known_new_moon_and_full_half_a_cycle_later() {
         // New moon 2026-02-17, full moon 2026-03-03.
-        let new = moon_phase(Now { year: 2026, month: 2, day: 17, weekday: 2, hour: 12, minute: 0, ms: 0 });
-        let full = moon_phase(Now { year: 2026, month: 3, day: 3, weekday: 2, hour: 12, minute: 0, ms: 0 });
+        let new = moon_phase(Now { year: 2026, month: 2, day: 17, weekday: 2, hour: 12, minute: 0, ms: 0, utc_offset: 60 });
+        let full = moon_phase(Now { year: 2026, month: 3, day: 3, weekday: 2, hour: 12, minute: 0, ms: 0, utc_offset: 60 });
         assert!(new < 0.03 || new > 0.97, "{new}");
         assert!((full - 0.5).abs() < 0.04, "{full}");
     }
@@ -288,10 +404,38 @@ mod tests {
     #[test]
     fn every_widget_draws_a_picture_and_a_text() {
         let font = serde_json::Value::Null;
-        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Gradient, Widget::Wave, Widget::Aurora] {
-            let v = view(w, at(10, 15), &font);
+        let mut item = Item::from(Widget::Calendar);
+        item.target = "2026-12-24 18:00".into();
+        item.zones = vec!["Tokyo +9".into(), "New York -5".into()];
+        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Gradient, Widget::Wave, Widget::Aurora, Widget::Countdown, Widget::World, Widget::System] {
+            item.kind = w;
+            let v = view(&item, at(10, 15), &font, &Default::default());
             let (ext, bytes) = v.icon.expect("a picture");
             assert!(ext == "png" && bytes.starts_with(b"\x89PNG"));
         }
+    }
+
+    #[test]
+    fn countdown_counts_across_days_and_rejects_bad_targets() {
+        assert_eq!(minutes_until("2026-12-10 10:00", at(10, 0)), Some(1440));
+        assert_eq!(minutes_until("2026-12-09 09:30", at(10, 0)), Some(-30));
+        assert_eq!(minutes_until("2027-01-01 00:00", at(23, 59)), Some(22 * 24 * 60 + 1));
+        assert_eq!(minutes_until("soon", at(10, 0)), None);
+        assert_eq!(minutes_until("2026-13-01 10:00", at(10, 0)), None);
+    }
+
+    #[test]
+    fn world_clock_applies_offset_and_wraps_midnight() {
+        // Local is UTC+1: 23:30 local = 22:30 UTC = 07:30 in Tokyo (+9).
+        let svg = world(&["Tokyo +9".into()], at(23, 30));
+        assert!(svg.contains("07:30") && svg.contains("Tokyo"), "{svg}");
+    }
+
+    #[test]
+    fn items_read_a_bare_kind_and_write_it_back_bare() {
+        let items: Vec<Item> = serde_json::from_str(r#"["moon", {"kind":"countdown","target":"2026-12-24 18:00"}]"#).unwrap();
+        assert_eq!(items[0], Item::from(Widget::Moon));
+        assert_eq!(items[1].target, "2026-12-24 18:00");
+        assert_eq!(serde_json::to_string(&items).unwrap(), r#"["moon",{"kind":"countdown","target":"2026-12-24 18:00","zones":[]}]"#);
     }
 }
