@@ -4,7 +4,7 @@
 
   let { catalog, onadd }: { catalog: Action[]; onadd: (a: Action) => void } = $props();
   let search = $state("");
-  const found = $derived(catalog.filter((a) => `${a.name} ${groupName(a.group)}`.toLowerCase().includes(search.trim().toLowerCase())));
+  const found = $derived(catalog.filter((a) => a.id !== "com.deckd.widget" && `${a.name} ${groupName(a.group)}`.toLowerCase().includes(search.trim().toLowerCase())));
   const groups = $derived([...new Set(found.map((a) => a.group))]);
 </script>
 

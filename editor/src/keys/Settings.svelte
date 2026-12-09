@@ -135,7 +135,7 @@
       <div class="field"><label for="s-action">{t("action")}</label>
         <select id="s-action" value={key.action} onchange={(e) => setAction(e.currentTarget.value)}>
           {#each groups as g (g)}
-            <optgroup label={groupName(g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER) as a}<option value={a.id}>{a.name}</option>{/each}</optgroup>
+            <optgroup label={groupName(g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER && (a.id !== "com.deckd.widget" || key.action === a.id)) as a}<option value={a.id}>{a.name}</option>{/each}</optgroup>
           {/each}
         </select></div>
     {/if}

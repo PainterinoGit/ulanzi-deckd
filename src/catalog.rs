@@ -91,7 +91,7 @@ pub fn catalog() -> &'static [Action] {
 /// the press and the release themselves.
 pub fn carries_extras(id: &str) -> bool {
     // A widget key uses the long press itself, to show the next widget.
-    !matches!(id, "com.buzs.ulanzideck.discord.pushtotalk" | crate::widgets::ACTION) && catalog().iter().any(|a| a.id == id)
+    id != "com.buzs.ulanzideck.discord.pushtotalk" && !crate::widgets::is_key(id) && catalog().iter().any(|a| a.id == id)
 }
 
 /// May run on a double or long press: it does something, and it is not Claude's Allow or Deny.
@@ -104,6 +104,13 @@ pub fn extra_ok(id: &str) -> bool {
 fn drawn(id: &str) -> Option<Drawn> {
     use base64::Engine;
     let font = Value::Null;
+    if let Some(kind) = id.strip_prefix(crate::widgets::PREFIX) {
+        // A widget looks as it does now, with no measured values yet.
+        let item = crate::widgets::Item::from(serde_json::from_value::<crate::widgets::Widget>(kind.into()).ok()?);
+        let view = crate::widgets::key_view(&item, crate::widgets::Now::local(), &font, &Default::default(), Default::default());
+        let (format, png) = view.icon?;
+        return Some(Drawn { icon: format!("data:image/{format};base64,{}", base64::engine::general_purpose::STANDARD.encode(png)), title: view.text });
+    }
     let view = if id.ends_with("sysmon.mute") {
         crate::live::mute_view(false, &font)
     } else if let Some(kind) = id.strip_prefix(crate::voice::ACTION) {
@@ -128,6 +135,36 @@ fn drawn(id: &str) -> Option<Drawn> {
     };
     let (_, svg) = view.icon?;
     Some(Drawn { icon: format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)), title: view.text })
+}
+
+/// One action per widget kind, in the group of the live displays. Options are flat fields of `param`.
+fn widget_actions() -> Vec<Action> {
+    // Winter-time offsets from UTC, as the widget takes them ("Name +offset").
+    const CITIES: [(&str, &str); 25] = [("Honolulu", "-10"), ("Anchorage", "-9"), ("Los Angeles", "-8"), ("Denver", "-7"), ("Chicago", "-6"), ("New York", "-5"), ("São Paulo", "-3"), ("Reykjavik", "0"), ("London", "0"), ("Berlin", "1"), ("Paris", "1"), ("Rom", "1"), ("Athen", "2"), ("Kairo", "2"), ("Istanbul", "3"), ("Moskau", "3"), ("Dubai", "4"), ("Delhi", "5.5"), ("Bangkok", "7"), ("Singapur", "8"), ("Peking", "8"), ("Tokio", "9"), ("Seoul", "9"), ("Sydney", "10"), ("Auckland", "12")];
+    static ZONES: OnceLock<Vec<(String, &'static str)>> = OnceLock::new();
+    let zones = ZONES.get_or_init(|| CITIES.iter().map(|(n, o)| (format!("{n} {o}"), *n)).collect());
+    let place = |key, label| {
+        let mut options = vec![Opt { value: "", label: "–" }];
+        options.extend(zones.iter().map(|(v, n)| Opt { value: v.as_str(), label: n }));
+        Field { options, ..field(key, label, "choice") }
+    };
+    let kinds: [(&str, &str); 15] = [
+        ("calendar", "Kalender"), ("words", "Uhr in Worten"), ("moon", "Mondphase"), ("countdown", "Countdown"), ("world", "Weltzeituhren"),
+        ("system", "Auslastung"), ("timer", "Timer"), ("stopwatch", "Stoppuhr"), ("counter", "Zähler"), ("battery", "Akku"),
+        ("volume", "Lautstärke"), ("latency", "Ping"), ("top", "Top-Programme"), ("temps", "Temperatur"), ("playing", "Läuft gerade"),
+    ];
+    kinds.iter().map(|&(kind, name)| {
+        let id: &'static str = Box::leak(format!("{}{kind}", crate::widgets::PREFIX).into_boxed_str());
+        let a = Action { display: true, ..action(id, "monitor", name) };
+        match kind {
+            "countdown" => a.with(vec![field("target", "Ziel (JJJJ-MM-TT HH:MM)", "text")], json!({"target": ""}), json!({"target": "2030-01-01 00:00"})),
+            "timer" => a.with(vec![field("minutes", "Dauer in Minuten (Druck startet und stoppt, nochmal Druck setzt zurück)", "number")], json!({"minutes": 5}), json!({"minutes": 5})),
+            "world" => a.with(vec![place("zone1", "Ort 1"), place("zone2", "Ort 2"), place("zone3", "Ort 3")],
+                json!({"zone1": "Berlin 1", "zone2": "", "zone3": ""}), json!({"zone1": "Berlin 1", "zone2": "Tokio 9", "zone3": ""})),
+            "battery" => a.with(vec![list("device", "Akku von (leer = dieser PC)", "batteries", Value::Null)], json!({"device": ""}), json!({"device": ""})),
+            _ => a,
+        }
+    }).collect()
 }
 
 fn build() -> Vec<Action> {
@@ -260,6 +297,7 @@ fn build() -> Vec<Action> {
         json!({"guildId": ""}),
         json!({"guildId": ""}),
     ));
+    v.extend(widget_actions());
     for (id, name) in [
         ("com.ulanzi.ulanzistudio.sysmon.cpu", "CPU-Last"),
         ("com.ulanzi.ulanzistudio.sysmon.ram", "Arbeitsspeicher"),
@@ -369,7 +407,7 @@ mod tests {
 
     #[test]
     fn display_entries_are_the_metrics() {
-        let shown: Vec<&str> = catalog().iter().filter(|a| a.display && a.group != "claude").map(|a| a.id.rsplit('.').next().unwrap()).collect();
+        let shown: Vec<&str> = catalog().iter().filter(|a| a.display && a.group != "claude" && !a.id.starts_with(crate::widgets::PREFIX)).map(|a| a.id.rsplit('.').next().unwrap()).collect();
         assert_eq!(shown, ["cpu", "ram", "gpu", "gputemp", "vram", "netdown", "netup"]);
         for m in shown {
             assert!(crate::sysmon::view::metric_info(m).is_some(), "{m}");

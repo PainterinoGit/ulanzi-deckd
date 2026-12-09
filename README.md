@@ -85,7 +85,7 @@ Details: [Install](#install).
 | **Claude Code** *(deckd's own keys)* | Session status, Allow / Deny for permission requests, 5-hour and weekly usage; see [Claude Code](#claude-code) |
 | **Audio switcher** | Sets the Windows default audio output device |
 | **Dashboard keys** | Live CPU, GPU, RAM, and network stats |
-| **Widgets** | Clock, calendar, timers, counters, battery, volume, ping, top programs, GPU temperature and now playing on keys and the wide display, picked from a searchable library; hold a key to show the next widget |
+| **Widgets** | Clock, calendar, timers, counters, battery, volume, ping, top programs, GPU temperature and now playing as ready-made key actions in the Widgets group (battery of the PC or of a connected Bluetooth device, world clocks, timer …), and as a searchable library for the wide display; older multi-widget keys keep working and hold shows their next widget |
 | **Type text** | Types a fixed text into the focused window |
 | **Action sequence** | One key runs a list of actions with pauses: all in order, one at random, or one per press in turn |
 | **OBS Studio** | Scene, stream, record, pause, replay buffer, chapter markers, and mixer mute via `obs-websocket` 5 (with live state & stream/record timers) |

@@ -308,7 +308,7 @@ impl Runner {
 
     /// The picture of a widget key: the widget it shows now, with its state.
     fn key_widget_view(&self, id: KeyId, def: &crate::profile::KeyDef) -> KeyView {
-        let items = crate::widgets::items_of(&def.param);
+        let items = crate::widgets::items_of_def(def);
         if items.is_empty() {
             return key_view(def, 0);
         }
@@ -321,7 +321,7 @@ impl Runner {
     /// A short press on a widget key acts on the widget (count, start, stop); a hold shows the next widget.
     fn widget_key_up(&mut self, id: KeyId, held: Duration) -> anyhow::Result<()> {
         let Some(def) = self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned() else { return Ok(()) };
-        let items = crate::widgets::items_of(&def.param);
+        let items = crate::widgets::items_of_def(&def);
         if items.is_empty() {
             return Ok(());
         }
@@ -344,7 +344,7 @@ impl Runner {
             return Ok(());
         }
         let keys: Vec<_> = self.profile.pages.get(self.nav.current()).into_iter().flat_map(|p| p.keys.iter())
-            .filter(|(_, d)| d.action == crate::widgets::ACTION).collect();
+            .filter(|(_, d)| crate::widgets::is_key(&d.action)).collect();
         if keys.is_empty() {
             self.kw_shown.clear();
             return Ok(());
@@ -363,7 +363,7 @@ impl Runner {
     }
 
     fn view_at(&self, id: KeyId, def: &crate::profile::KeyDef) -> KeyView {
-        if def.action == crate::widgets::ACTION {
+        if crate::widgets::is_key(&def.action) {
             return self.key_widget_view(id, def);
         }
         match self.plugin_views.get(&(self.nav.current().to_string(), id)) {
@@ -642,8 +642,8 @@ impl Runner {
         if let Some(p) = self.profile.pages.get(self.nav.current()) {
             for k in p.keys.values() {
                 on_page |= k.action.starts_with(SYSMON) && k.action != MUTE_ACTION;
-                if k.action == crate::widgets::ACTION {
-                    for w in crate::widgets::items_of(&k.param) {
+                if crate::widgets::is_key(&k.action) {
+                    for w in crate::widgets::items_of_def(k) {
                         on_page |= shown(&w);
                     }
                 }
@@ -1051,7 +1051,7 @@ impl Runner {
                 // A plugin's key is the plugin's alone.
                 let def = (!os.plugins_press(id, true)).then(|| self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned()).flatten();
                 tracing::debug!("key {id:?} -> {}", def.as_ref().map_or("(empty)", |d| d.action.as_str()));
-                if def.as_ref().is_some_and(|d| d.action == crate::widgets::ACTION) {
+                if def.as_ref().is_some_and(|d| crate::widgets::is_key(&d.action)) {
                     self.kw_down = Some((id, Instant::now()));
                     alive_due = true;
                 } else if let Some(def) = def {

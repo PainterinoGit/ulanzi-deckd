@@ -157,6 +157,25 @@ fn png(svg: &str, width: u32) -> Option<Vec<u8>> {
 /// The key action that shows widgets on a normal key; the widget list is `param["widgets"]`.
 pub const ACTION: &str = "com.deckd.widget";
 
+/// One action per widget kind: `com.deckd.widget.<kind>`, its options flat in `param`.
+pub const PREFIX: &str = "com.deckd.widget.";
+
+pub fn is_key(action: &str) -> bool {
+    action == ACTION || action.starts_with(PREFIX)
+}
+
+/// The widgets of a widget key: the list of the old multi-widget action, or the one kind named by the action.
+pub fn items_of_def(def: &crate::profile::KeyDef) -> Vec<Item> {
+    if def.action == ACTION {
+        return items_of(&def.param);
+    }
+    let Some(kind) = def.action.strip_prefix(PREFIX).and_then(|k| serde_json::from_value(k.into()).ok()) else { return Vec::new() };
+    let p = &def.param;
+    let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+    let zones = ["zone1", "zone2", "zone3"].iter().map(|k| text(k)).filter(|z| !z.is_empty()).collect();
+    vec![Item { kind, target: text("target"), zones, minutes: p["minutes"].as_f64().map_or(0, |m| m.clamp(0.0, 999.0) as u32), device: text("device") }]
+}
+
 /// The widgets a key's settings name; unknown kinds are skipped.
 pub fn items_of(param: &serde_json::Value) -> Vec<Item> {
     param["widgets"].as_array().map(|a| a.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect()).unwrap_or_default()
@@ -568,6 +587,16 @@ mod tests {
 
     fn at(h: u16, m: u16) -> Now {
         Now { year: 2026, month: 12, day: 9, weekday: 3, hour: h, minute: m, utc_offset: 60 }
+    }
+
+    #[test]
+    fn a_widget_action_reads_its_options_from_param() {
+        let key = |action: &str, param: serde_json::Value| crate::profile::KeyDef { action: action.into(), param, title: String::new(), font: serde_json::json!({}), icons: vec![], double: None, long: None };
+        let w = items_of_def(&key("com.deckd.widget.world", serde_json::json!({"zone1": "Berlin 1", "zone2": "", "zone3": "Tokio 9"})));
+        assert_eq!((w[0].kind, w[0].zones.clone()), (Widget::World, vec!["Berlin 1".to_string(), "Tokio 9".to_string()]));
+        assert_eq!(items_of_def(&key("com.deckd.widget.timer", serde_json::json!({"minutes": 12})))[0].minutes, 12);
+        assert!(items_of_def(&key("com.deckd.widget.nonsense", serde_json::json!({}))).is_empty());
+        assert_eq!(items_of_def(&key(ACTION, serde_json::json!({"widgets": ["moon"]})))[0].kind, Widget::Moon);
     }
 
     #[test]
