@@ -140,19 +140,19 @@ fn cover(packed: &[u8]) -> Option<Vec<u8>> {
     quantized_png(&canvas)
 }
 
-/// 256 colours, stored as 8-bit RGBA like every picture the deck has shown so far (it showed black for RGB and indexed PNGs): few distinct colours still compress small.
+/// 256 colours, stored as plain RGB: few distinct colours compress small, and the deck reads RGB (an indexed PNG showed once, then the deck dropped it).
 fn quantized_png(canvas: &resvg::tiny_skia::Pixmap) -> Option<Vec<u8>> {
     let rgba: Vec<u8> = canvas.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), 255] }).collect();
     let nq = color_quant::NeuQuant::new(30, 256, &rgba);
     let map = nq.color_map_rgb();
-    let out_px: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| { let i = nq.index_of(p) * 3; [map[i], map[i + 1], map[i + 2], 255] }).collect();
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| { let i = nq.index_of(p) * 3; [map[i], map[i + 1], map[i + 2]] }).collect();
     let mut out = Vec::new();
     let mut e = png::Encoder::new(&mut out, canvas.width(), canvas.height());
-    e.set_color(png::ColorType::Rgba);
+    e.set_color(png::ColorType::Rgb);
     e.set_depth(png::BitDepth::Eight);
     e.set_compression(png::Compression::High);
     let mut w = e.write_header().ok()?;
-    w.write_image_data(&out_px).ok()?;
+    w.write_image_data(&rgb).ok()?;
     w.finish().ok()?;
     Some(out)
 }
