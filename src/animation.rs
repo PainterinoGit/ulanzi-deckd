@@ -3,9 +3,9 @@ use std::time::Duration;
 
 const W: u32 = 458;
 const H: u32 = 196;
-/// Frames closer than this are dropped (a frame takes the deck about this long to take).
-const MIN_GAP: Duration = Duration::from_millis(120);
-const MAX_FRAMES: usize = 150;
+/// The deck takes a new picture about every 300 ms: closer frames are dropped.
+const MIN_GAP: Duration = Duration::from_millis(250);
+const MAX_FRAMES: usize = 90;
 
 pub struct Frames {
     /// PNG and how long it stays.
@@ -137,24 +137,7 @@ fn cover(packed: &[u8]) -> Option<Vec<u8>> {
     canvas.fill(resvg::tiny_skia::Color::BLACK);
     let paint = PixmapPaint { quality: FilterQuality::Bilinear, ..Default::default() };
     canvas.draw_pixmap(0, 0, src.as_ref(), &paint, Transform::from_row(scale, 0.0, 0.0, scale, tx, ty), None);
-    indexed_png(&canvas)
-}
-
-/// 256 colours instead of millions: a fraction of the bytes to send over the deck's slow link.
-fn indexed_png(canvas: &resvg::tiny_skia::Pixmap) -> Option<Vec<u8>> {
-    let rgba: Vec<u8> = canvas.pixels().iter().flat_map(|p| { let c = p.demultiply(); [c.red(), c.green(), c.blue(), 255] }).collect();
-    let nq = color_quant::NeuQuant::new(30, 256, &rgba);
-    let indices: Vec<u8> = rgba.chunks_exact(4).map(|p| nq.index_of(p) as u8).collect();
-    let mut out = Vec::new();
-    let mut e = png::Encoder::new(&mut out, canvas.width(), canvas.height());
-    e.set_color(png::ColorType::Indexed);
-    e.set_depth(png::BitDepth::Eight);
-    e.set_palette(nq.color_map_rgb());
-    e.set_compression(png::Compression::Fast);
-    let mut w = e.write_header().ok()?;
-    w.write_image_data(&indices).ok()?;
-    w.finish().ok()?;
-    Some(out)
+    canvas.encode_png().ok()
 }
 
 #[cfg(test)]
