@@ -1,6 +1,6 @@
 //! Values the editor offers instead of IDs to type: scenes, sources and audio devices of the running programs.
 
-use crate::obs::client::{ConnectInfo, query};
+use crate::obs::client::{ConnectInfo, query, query_with};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -39,6 +39,39 @@ fn obs_items(name: &str, answer: &Value) -> Vec<Value> {
     }
 }
 
+/// "Scene / Source" entries from the scene list and each scene's items (`lists[i]` answers `scenes[i]`).
+fn scene_items(scenes: &Value, lists: &[Value]) -> Vec<Value> {
+    let names = scenes["scenes"].as_array().into_iter().flatten().filter_map(|s| s["sceneName"].as_str());
+    names.zip(lists).flat_map(|(scene, l)| {
+        l["sceneItems"].as_array().into_iter().flatten().filter_map(move |i| {
+            let (id, source) = (i["sceneItemId"].as_u64()?, i["sourceName"].as_str()?);
+            Some(json!({"value": format!("{scene}/{id}"), "label": format!("{scene} / {source}"),
+                        "sceneName": scene, "sceneItemId": id, "sourceName": source}))
+        })
+    }).collect()
+}
+
+/// "Source / Filter" entries from the input list and each input's filters.
+fn input_filters(inputs: &Value, lists: &[Value]) -> Vec<Value> {
+    let names = inputs["inputs"].as_array().into_iter().flatten().filter_map(|s| s["inputName"].as_str());
+    names.zip(lists).flat_map(|(source, l)| {
+        l["filters"].as_array().into_iter().flatten().filter_map(move |f| {
+            let filter = f["filterName"].as_str()?;
+            Some(json!({"value": format!("{source}/{filter}"), "label": format!("{source} / {filter}"),
+                        "sourceName": source, "filterName": filter}))
+        })
+    }).collect()
+}
+
+/// Asks OBS for a list, then for the parts of each entry, on two short connections.
+fn nested(connect: &ConnectInfo, first: &str, name_key: &str, each: &str, data_key: &str, build: fn(&Value, &[Value]) -> Vec<Value>) -> anyhow::Result<Vec<Value>> {
+    let top = query(connect, &[first])?.remove(0);
+    let key = if first == "GetSceneList" { "scenes" } else { "inputs" };
+    let reqs: Vec<(&str, Value)> = top[key].as_array().into_iter().flatten()
+        .filter_map(|s| s[name_key].as_str()).map(|n| (each, json!({data_key: n}))).collect();
+    Ok(build(&top, &if reqs.is_empty() { vec![] } else { query_with(connect, &reqs)? }))
+}
+
 impl Lists {
     /// `{"items": [...]}`, with `"error": "<program>"` when it cannot be asked; None: no such list.
     pub fn get(&self, name: &str) -> Option<Value> {
@@ -47,6 +80,8 @@ impl Lists {
                 let request = if name == "obs.scenes" { "GetSceneList" } else { "GetInputList" };
                 ("obs", query(&self.obs, &[request]).map(|r| obs_items(name, &r[0])))
             }
+            "obs.sceneitems" => ("obs", nested(&self.obs, "GetSceneList", "sceneName", "GetSceneItemList", "sceneName", scene_items)),
+            "obs.filters" => ("obs", nested(&self.obs, "GetInputList", "inputName", "GetSourceFilterList", "sourceName", input_filters)),
             "apps" => ("apps", Ok(crate::foreground::open().iter().map(|n| item(n, n)).collect())),
             "audio.outputs" => ("audio", (self.audio)().map(|l| pairs(&l))),
             "discord.inputs" | "discord.outputs" => {
@@ -148,7 +183,7 @@ mod tests {
 
     #[test]
     fn unreachable_obs_gives_error_not_500() {
-        for name in ["obs.scenes", "obs.inputs"] {
+        for name in ["obs.scenes", "obs.inputs", "obs.sceneitems", "obs.filters"] {
             assert_eq!(lists().get(name).unwrap(), json!({"items": [], "error": "obs"}), "{name}");
         }
     }
@@ -175,6 +210,19 @@ mod tests {
         assert_eq!(obs_items("obs.scenes", &scenes), [json!({"value": "A", "label": "A"}), json!({"value": "B", "label": "B"})], "OBS lists bottom first");
         let inputs = json!({"inputs": [{"inputName": "Mic", "inputUuid": "u1"}]});
         assert_eq!(obs_items("obs.inputs", &inputs), [json!({"value": "u1", "label": "Mic"})]);
+    }
+
+    #[test]
+    fn scene_items_and_filters_keep_scenes_apart() {
+        let scenes = json!({"scenes": [{"sceneName": "A"}, {"sceneName": "B"}]});
+        let lists = [json!({"sceneItems": [{"sceneItemId": 1, "sourceName": "Cam"}]}), json!({"sceneItems": [{"sceneItemId": 1, "sourceName": "Cam"}]})];
+        let items = scene_items(&scenes, &lists);
+        assert_eq!(items.len(), 2);
+        assert_eq!((&items[0]["value"], &items[1]["value"]), (&json!("A/1"), &json!("B/1")));
+        assert_eq!(items[1]["sceneName"], "B");
+        let inputs = json!({"inputs": [{"inputName": "Cam"}]});
+        let f = input_filters(&inputs, &[json!({"filters": [{"filterName": "Blur"}]})]);
+        assert_eq!((&f[0]["label"], &f[0]["sourceName"], &f[0]["filterName"]), (&json!("Cam / Blur"), &json!("Cam"), &json!("Blur")));
     }
 
     #[test]
