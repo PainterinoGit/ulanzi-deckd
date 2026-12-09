@@ -85,6 +85,6 @@
   .shot { position: relative; max-width: 100%; }
   .shot img { display: block; width: 100%; }
   .grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(3, 1fr); gap: 2%; padding: 2%; pointer-events: none; }
-  .grid i { border: 1.5px solid rgba(255, 255, 255, 0.55); border-radius: 8%; background: rgba(0, 0, 0, 0.18); }
+  .grid i { border: 1.5px solid rgba(255, 255, 255, 0.7); border-radius: 8%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); }
   .grid i.wide { grid-column: span 2; }
 </style>
