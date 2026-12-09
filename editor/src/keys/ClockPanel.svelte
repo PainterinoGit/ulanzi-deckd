@@ -13,12 +13,12 @@
   let fallback = $state("");
   onMount(() => void api("GET", "/api/status").then((r) => (fallback = r.data.config?.clock_folder ?? "")).catch(() => {}));
   const folder = $derived(store.doc?.clock_folder || fallback);
-  const WIDGETS = ["calendar", "words", "moon", "countdown", "world", "system"];
+  const WIDGETS = ["calendar", "words", "moon", "countdown", "world", "system", "timer", "stopwatch", "counter"];
   const kind = (x: string | WidgetItem) => (typeof x === "string" ? x : x.kind);
   const items = $derived((store.doc?.widgets ?? []).map((x): WidgetItem => (typeof x === "string" ? { kind: x } : x)));
   const has = (w: string) => items.some((x) => x.kind === w);
   // A kind without options is saved as its bare name, as older deckd versions wrote it.
-  const save = (list: WidgetItem[]) => store.change({ ...store.doc!, widgets: list.map((x) => (x.target || x.zones?.length ? x : x.kind)) });
+  const save = (list: WidgetItem[]) => store.change({ ...store.doc!, widgets: list.map((x) => (x.target || x.zones?.length || x.minutes ? x : x.kind)) });
   const toggle = (w: string) => save(has(w) ? items.filter((x) => x.kind !== w) : [...items, { kind: w }]);
   const edit = (w: string, patch: Partial<WidgetItem>) => save(items.map((x) => (x.kind === w ? { ...x, ...patch } : x)));
   const item = (w: string) => items.find((x) => x.kind === w);
@@ -48,6 +48,10 @@
   {#if has("countdown")}
     <div class="field"><label for="w-target">{t("countdownTarget")}</label>
       <input id="w-target" type="datetime-local" value={(item("countdown")?.target ?? "").replace(" ", "T")} onchange={(e) => edit("countdown", { target: e.currentTarget.value.replace("T", " ") })} /></div>
+  {/if}
+  {#if has("timer")}
+    <div class="field"><label for="w-minutes">{t("timerMinutes")}</label>
+      <input id="w-minutes" type="number" min="1" max="999" placeholder="5" value={item("timer")?.minutes || ""} onchange={(e) => edit("timer", { minutes: Math.max(0, Math.min(999, Math.round(Number(e.currentTarget.value)) || 0)) })} /></div>
   {/if}
   {#if has("world")}
     <div class="field"><label for="w-zone">{t("worldZones")}</label>

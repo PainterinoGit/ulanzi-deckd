@@ -43,6 +43,8 @@ pub struct Runner {
     widget_at: usize,
     /// When the wide key went down, for telling a hold from a press.
     wide_down: Option<Instant>,
+    /// Stopwatch, timer and counter state per place in the widget list.
+    widget_state: std::collections::HashMap<usize, crate::widgets::State>,
     widget_shown: Option<crate::device::KeyView>,
     /// Timer keys as last drawn by tick_timers (only changed ones are sent).
     timer_shown: Vec<(KeyId, KeyView)>,
@@ -214,7 +216,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_state: Default::default(), widget_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -418,13 +420,14 @@ impl Runner {
         }
         let list = &self.profile.screen.widgets;
         let w = list.get(self.widget_at % list.len().max(1))?;
-        Some(crate::widgets::view(w, crate::widgets::Now::local(), &self.profile.font, &self.metrics))
+        let live = self.widget_state.get(&(self.widget_at % list.len())).map_or_else(Default::default, |s| s.live(Instant::now()));
+        Some(crate::widgets::view(w, crate::widgets::Now::local(), &self.profile.font, &self.metrics, live))
     }
 
     /// Widgets show the time: send the display's picture when it differs from the one the deck has.
-    /// The wide key switches between several widgets.
+    /// The wide key belongs to the widgets: hold for the next one, a short press for the widget or the folder.
     fn widgets_turn(&self) -> bool {
-        self.profile.clock.view == crate::profile::ClockView::Widgets && self.profile.screen.widgets.len() > 1
+        self.profile.clock.view == crate::profile::ClockView::Widgets && !self.profile.screen.widgets.is_empty()
     }
 
     fn tick_widgets(&mut self) -> anyhow::Result<()> {
@@ -863,8 +866,16 @@ impl Runner {
                     if down.elapsed() >= crate::gesture::LONG {
                         self.widget_at = (self.widget_at + 1) % self.profile.screen.widgets.len().max(1);
                         self.tick_widgets()?;
-                    } else if let Some(def) = self.clock_key() {
-                        self.fire(def, os)?;
+                    } else {
+                        let list = &self.profile.screen.widgets;
+                        let at = self.widget_at % list.len().max(1);
+                        if list.get(at).is_some_and(|w| w.kind.takes_press()) {
+                            let kind = list[at].kind;
+                            self.widget_state.entry(at).or_default().press(kind, Instant::now());
+                            self.tick_widgets()?;
+                        } else if let Some(def) = self.clock_key() {
+                            self.fire(def, os)?;
+                        }
                     }
                     alive_due = true;
                 }

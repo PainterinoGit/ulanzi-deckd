@@ -17,6 +17,11 @@ pub enum Widget {
     World,
     /// CPU, RAM and GPU load.
     System,
+    /// Counts down `Item::minutes`; a press starts and stops it.
+    Timer,
+    Stopwatch,
+    /// A press adds one, two quick presses reset.
+    Counter,
 }
 
 /// One entry of the widget list: a kind plus its options. A bare kind name in the profile stays valid.
@@ -28,11 +33,13 @@ pub struct Item {
     pub target: String,
     /// World clocks: "Name +5.5" = name and offset from UTC in hours. Fixed offsets: no daylight saving.
     pub zones: Vec<String>,
+    /// Timer length in minutes (0 = 5).
+    pub minutes: u32,
 }
 
 impl From<Widget> for Item {
     fn from(kind: Widget) -> Self {
-        Item { kind, target: String::new(), zones: Vec::new() }
+        Item { kind, target: String::new(), zones: Vec::new(), minutes: 0 }
     }
 }
 
@@ -40,21 +47,21 @@ impl From<Widget> for Item {
 #[serde(untagged)]
 enum Raw {
     Kind(Widget),
-    Full { kind: Widget, #[serde(default)] target: String, #[serde(default)] zones: Vec<String> },
+    Full { kind: Widget, #[serde(default)] target: String, #[serde(default)] zones: Vec<String>, #[serde(default)] minutes: u32 },
 }
 
 impl From<Raw> for Item {
     fn from(r: Raw) -> Self {
         match r {
             Raw::Kind(kind) => kind.into(),
-            Raw::Full { kind, target, zones } => Item { kind, target, zones },
+            Raw::Full { kind, target, zones, minutes } => Item { kind, target, zones, minutes },
         }
     }
 }
 
 impl From<Item> for Raw {
     fn from(i: Item) -> Self {
-        if i.target.is_empty() && i.zones.is_empty() { Raw::Kind(i.kind) } else { Raw::Full { kind: i.kind, target: i.target, zones: i.zones } }
+        if i.target.is_empty() && i.zones.is_empty() && i.minutes == 0 { Raw::Kind(i.kind) } else { Raw::Full { kind: i.kind, target: i.target, zones: i.zones, minutes: i.minutes } }
     }
 }
 
@@ -124,7 +131,7 @@ fn png(svg: &str) -> Option<Vec<u8>> {
     canvas.encode_png().ok()
 }
 
-pub fn view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::sysmon::sample::Metrics) -> KeyView {
+pub fn view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::sysmon::sample::Metrics, live: Live) -> KeyView {
     let inner = match item.kind {
         Widget::Calendar => {
             let (day, date) = calendar(now);
@@ -142,6 +149,9 @@ pub fn view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::sysmo
         Widget::Countdown => countdown(&item.target, now),
         Widget::World => world(&item.zones, now),
         Widget::System => system(load),
+        Widget::Timer => timer(item.minutes, live),
+        Widget::Stopwatch => big(&clock_hms(live.elapsed.as_secs()), if live.running { ACCENT } else { "#ffffff" }),
+        Widget::Counter => big(&live.count.to_string(), "#ffffff"),
     };
     KeyView { text: String::new(), font: font.clone(), icon: png(&frame(&inner)).map(|b| ("png".into(), b)) }
 }
@@ -199,6 +209,73 @@ fn words(n: Now) -> String {
         (false, 50) => format!("ten to {}", name(next)),
         (false, _) => format!("five to {}", name(next)),
     }
+}
+
+/// What the stateful widgets show: time run so far and the count.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Live {
+    pub elapsed: std::time::Duration,
+    pub running: bool,
+    pub count: u32,
+}
+
+/// Runner-side state of one stateful widget.
+#[derive(Debug, Default)]
+pub struct State {
+    since: Option<std::time::Instant>,
+    acc: std::time::Duration,
+    count: u32,
+    last: Option<std::time::Instant>,
+}
+
+/// Two presses closer than this reset the counter.
+const DOUBLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl State {
+    pub fn live(&self, at: std::time::Instant) -> Live {
+        Live { elapsed: self.acc + self.since.map_or_else(Default::default, |s| at.saturating_duration_since(s)), running: self.since.is_some(), count: self.count }
+    }
+
+    /// A short press. Stopwatch and timer: start, stop, then reset. Counter: add one; a quick second press resets.
+    pub fn press(&mut self, kind: Widget, at: std::time::Instant) {
+        match kind {
+            Widget::Counter => {
+                self.count = if self.last.is_some_and(|l| at.saturating_duration_since(l) < DOUBLE) { 0 } else { self.count + 1 };
+                self.last = Some(at);
+            }
+            Widget::Timer | Widget::Stopwatch => {
+                if let Some(s) = self.since.take() {
+                    self.acc += at.saturating_duration_since(s);
+                } else if self.acc > std::time::Duration::ZERO {
+                    self.acc = Default::default();
+                } else {
+                    self.since = Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Widget {
+    /// Reacts to a short press on the wide key instead of opening the folder.
+    pub fn takes_press(self) -> bool {
+        matches!(self, Widget::Timer | Widget::Stopwatch | Widget::Counter)
+    }
+}
+
+fn clock_hms(secs: u64) -> String {
+    if secs >= 3600 { format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60) } else { format!("{:02}:{:02}", secs / 60, secs % 60) }
+}
+
+fn big(text: &str, fill: &str) -> String {
+    line(229, 132, 84, fill, text)
+}
+
+fn timer(minutes: u32, live: Live) -> String {
+    let total = u64::from(if minutes == 0 { 5 } else { minutes }) * 60;
+    let left = total.saturating_sub(live.elapsed.as_secs());
+    if left == 0 { big(crate::config::tr("Fertig", "Done"), "#f87171") } else { big(&clock_hms(left), if live.running { ACCENT } else { "#ffffff" }) }
 }
 
 /// Julian day number at noon of the date (Fliegel and Van Flandern).
@@ -331,9 +408,9 @@ mod tests {
         let mut item = Item::from(Widget::Calendar);
         item.target = "2026-12-24 18:00".into();
         item.zones = vec!["Tokyo +9".into(), "New York -5".into()];
-        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Countdown, Widget::World, Widget::System] {
+        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Countdown, Widget::World, Widget::System, Widget::Timer, Widget::Stopwatch, Widget::Counter] {
             item.kind = w;
-            let v = view(&item, at(10, 15), &font, &Default::default());
+            let v = view(&item, at(10, 15), &font, &Default::default(), Live::default());
             let (ext, bytes) = v.icon.expect("a picture");
             assert!(ext == "png" && bytes.starts_with(b"\x89PNG"));
         }
@@ -360,7 +437,7 @@ mod tests {
         let items: Vec<Item> = serde_json::from_str(r#"["moon", {"kind":"countdown","target":"2026-12-24 18:00"}]"#).unwrap();
         assert_eq!(items[0], Item::from(Widget::Moon));
         assert_eq!(items[1].target, "2026-12-24 18:00");
-        assert_eq!(serde_json::to_string(&items).unwrap(), r#"["moon",{"kind":"countdown","target":"2026-12-24 18:00","zones":[]}]"#);
+        assert_eq!(serde_json::to_string(&items).unwrap(), r#"["moon",{"kind":"countdown","target":"2026-12-24 18:00","zones":[],"minutes":0}]"#);
     }
 
     #[test]
@@ -370,5 +447,25 @@ mod tests {
         let f: F = serde_json::from_str(r#"["wave", "moon", {"kind":"aurora"}]"#).unwrap();
         assert_eq!(f.0, vec![Item::from(Widget::Moon)]);
         assert_eq!(minutes_until("2026-12-09T11:00", at(10, 0)), Some(60));
+    }
+
+    #[test]
+    fn stopwatch_runs_stops_and_resets_and_the_counter_resets_on_a_double_press() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut s = State::default();
+        s.press(Widget::Stopwatch, t0);
+        assert!(s.live(t0 + Duration::from_secs(5)).running && s.live(t0 + Duration::from_secs(5)).elapsed.as_secs() == 5);
+        s.press(Widget::Stopwatch, t0 + Duration::from_secs(7));
+        assert_eq!(s.live(t0 + Duration::from_secs(60)).elapsed.as_secs(), 7);
+        s.press(Widget::Stopwatch, t0 + Duration::from_secs(61));
+        assert_eq!(s.live(t0 + Duration::from_secs(62)).elapsed.as_secs(), 0);
+        let mut c = State::default();
+        c.press(Widget::Counter, t0);
+        c.press(Widget::Counter, t0 + Duration::from_secs(2));
+        assert_eq!(c.live(t0).count, 2);
+        c.press(Widget::Counter, t0 + Duration::from_millis(2200));
+        assert_eq!(c.live(t0).count, 0);
+        assert_eq!(timer(1, Live { elapsed: Duration::from_secs(61), ..Default::default() }).matches("Done").count() + timer(1, Live { elapsed: Duration::from_secs(61), ..Default::default() }).matches("Fertig").count(), 1);
     }
 }
