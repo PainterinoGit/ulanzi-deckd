@@ -11,9 +11,9 @@ describe("steps editor", () => {
     render(StepsPicker, { value: two, onchange });
     await fireEvent.click(document.getElementById("add-step")!);
     expect(onchange).toHaveBeenLastCalledWith([...two, { action: "", param: {}, wait: 0 }]);
-    await fireEvent.click(document.querySelectorAll<HTMLButtonElement>("button.icon")[1]);
+    await fireEvent.click(document.querySelectorAll<HTMLButtonElement>("button.tool")[1]);
     expect(onchange).toHaveBeenLastCalledWith([two[1], two[0]]);
-    await fireEvent.click(document.querySelectorAll<HTMLButtonElement>("button.icon")[2]);
+    await fireEvent.click(document.querySelectorAll<HTMLButtonElement>("button.tool")[2]);
     expect(onchange).toHaveBeenLastCalledWith([two[1]]);
     const wait = document.querySelector<HTMLInputElement>("input[type=number]")!;
     await fireEvent.change(wait, { target: { value: "1200" } });

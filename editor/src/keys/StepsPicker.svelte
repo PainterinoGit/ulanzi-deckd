@@ -21,11 +21,11 @@
   };
 </script>
 
-<div class="steps">
+<div class="seq">
   {#each value as step, i (i)}
     {@const known = catalog.find((a) => a.id === step.action)}
-    <div class="step panel">
-      <div class="row">
+    <div class="seqstep">
+      <div class="bar">
         <span class="n">{i + 1}</span>
         <select aria-label={t("action")} value={step.action} onchange={(e) => setAction(i, e.currentTarget.value)}>
           <option value="">{t("pauseOnly")}</option>
@@ -34,9 +34,9 @@
             <optgroup label={groupName(g)}>{#each choices.filter((a) => a.group === g) as a}<option value={a.id}>{a.name}</option>{/each}</optgroup>
           {/each}
         </select>
-        <button type="button" class="secondary icon" aria-label={t("moveUp")} disabled={i === 0} onclick={() => move(i, -1)}>↑</button>
-        <button type="button" class="secondary icon" aria-label={t("moveDown")} disabled={i === value.length - 1} onclick={() => move(i, 1)}>↓</button>
-        <button type="button" class="secondary icon" aria-label={t("delete")} onclick={() => onchange(value.filter((_, j) => j !== i))}>✕</button>
+        <button type="button" class="secondary tool" aria-label={t("moveUp")} disabled={i === 0} onclick={() => move(i, -1)}>↑</button>
+        <button type="button" class="secondary tool" aria-label={t("moveDown")} disabled={i === value.length - 1} onclick={() => move(i, 1)}>↓</button>
+        <button type="button" class="secondary tool" aria-label={t("delete")} onclick={() => onchange(value.filter((_, j) => j !== i))}>✕</button>
       </div>
       <label class="wait">{t("waitBefore")}
         <input type="number" min="0" max="600000" step="100" value={step.wait ?? 0} onchange={(e) => put(i, { ...step, wait: Math.max(0, Number(e.currentTarget.value) || 0) })} />
@@ -52,11 +52,13 @@
 </div>
 
 <style>
-  .steps { display: grid; gap: 8px; }
-  .step { display: grid; gap: 6px; padding: 8px; }
-  .row { display: flex; gap: 4px; align-items: center; }
-  .row select { flex: 1; min-width: 0; }
-  .n { opacity: 0.6; min-width: 1.5em; }
-  .wait { display: flex; gap: 8px; align-items: center; }
-  .wait input { width: 6em; }
+  .seq { display: grid; gap: var(--s2); }
+  .seqstep { display: grid; gap: var(--s2); padding: var(--s3); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--muted); }
+  .seqstep :global(.field) { margin: 0; }
+  .bar { display: flex; gap: var(--s1); align-items: center; }
+  .bar select { flex: 1; min-width: 0; }
+  .tool { flex: none; width: 40px; min-width: 0; min-height: 40px; padding: 0; }
+  .n { flex: none; min-width: 1.5em; text-align: center; color: var(--text-dim); font-weight: 600; }
+  .wait { display: flex; gap: var(--s2); align-items: center; font-size: 14px; color: var(--text-dim); }
+  .wait input { width: 7em; }
 </style>

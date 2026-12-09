@@ -34,8 +34,8 @@
       <h4>{t("widgetGroup_" + g)}</h4>
       <div class="cards">
         {#each ws as w}
-          <button type="button" class="card" class:on={has(w)} aria-pressed={has(w)} onclick={() => toggle(w)}>
-            <span class="mark">{has(w) ? "✓" : "+"}</span> {t("widget_" + w)}
+          <button type="button" class="tile" class:on={has(w)} aria-pressed={has(w)} onclick={() => toggle(w)}>
+            <span class="mark" aria-hidden="true">{has(w) ? "✓" : "+"}</span><span class="name">{t("widget_" + w)}</span>
           </button>
         {/each}
       </div>
@@ -67,12 +67,20 @@
 {/if}
 
 <style>
-  .scroll { max-height: 240px; overflow-y: auto; padding-right: 4px; }
-  h4 { margin: 8px 0 4px; font-size: 0.8em; opacity: 0.7; text-transform: uppercase; letter-spacing: 0.05em; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
-  .card { display: flex; gap: 6px; align-items: center; text-align: left; padding: 8px 10px; border: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
-  .card:hover { border-color: color-mix(in srgb, currentColor 55%, transparent); }
-  .card.on { border-color: #38bdf8; background: color-mix(in srgb, #38bdf8 15%, transparent); }
-  .mark { width: 1em; text-align: center; opacity: 0.8; }
-  .none { opacity: 0.6; }
+  .library { display: grid; gap: var(--s2); }
+  .library input[type=search] { width: 100%; min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); font: inherit; }
+  .library input[type=search]::placeholder { color: var(--text-dim); }
+  .library input[type=search]:hover { border-color: var(--text-dim); }
+  .scroll { max-height: 280px; overflow-y: auto; padding: 0 var(--s1) var(--s1) 0; scrollbar-width: thin; }
+  h4 { margin: var(--s3) 0 var(--s2); font-size: 12px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; }
+  h4:first-child { margin-top: 0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: var(--s2); }
+  .tile { display: flex; gap: var(--s2); align-items: center; justify-content: flex-start; min-height: 44px; padding: 0 var(--s3); text-align: left; font-size: 14px; line-height: 1.2;
+          border: 1px solid var(--line-strong); border-radius: 8px; background: var(--muted); color: var(--text); cursor: pointer; transition: border-color .15s ease-out, background-color .15s ease-out; }
+  .tile:hover { border-color: var(--text-dim); }
+  .tile.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--muted)); }
+  .mark { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; font-size: 12px; font-weight: 700; color: var(--text-dim); border: 1px solid var(--line-strong); }
+  .tile.on .mark { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .none { margin: 0; color: var(--text-dim); }
 </style>

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WidgetPicker from "../src/keys/WidgetPicker.svelte";
 
 afterEach(cleanup);
-const card = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button.card")].find((b) => b.textContent?.includes(name))!;
+const card = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button.tile")].find((b) => b.textContent?.includes(name))!;
 
 describe("widget library", () => {
   it("adds a clicked card, removes it on the next click and keeps bare names", async () => {
@@ -19,9 +19,9 @@ describe("widget library", () => {
 
   it("filters by the search text", async () => {
     render(WidgetPicker, { value: [], onchange: vi.fn() });
-    const all = document.querySelectorAll("button.card").length;
+    const all = document.querySelectorAll("button.tile").length;
     await fireEvent.input(document.querySelector("input[type=search]")!, { target: { value: "zzz" } });
-    expect(document.querySelectorAll("button.card").length).toBe(0);
+    expect(document.querySelectorAll("button.tile").length).toBe(0);
     expect(all).toBe(15);
   });
 });
