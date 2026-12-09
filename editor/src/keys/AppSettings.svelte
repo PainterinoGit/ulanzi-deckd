@@ -20,6 +20,9 @@
   // The profile the deck runs: the service lists the active one first with an empty id.
   const active = $derived(profiles.find((p) => p.id === "") ?? profiles[0]);
 
+  let selected = $state("");
+  const chosen = $derived(profiles.find((p) => p.id === selected) ?? active);
+
   const say = (message: string, problem = false) => ((text = message), (bad = problem));
   /** One request; its problem is shown, a gone service is the banner's matter. */
   async function ask(path: string, body: unknown = {}) {
@@ -90,27 +93,27 @@
     <h3>{t("profiles")}</h3>
     {#if store.dirty}<p class="hint">{t("profileDirty")}</p>{/if}
     {#if !profiles.some((p) => p.id === "")}<p class="hint">{t("profilesNone")}</p>{/if}
-    <!-- One profile is always on: the list shows it, a choice switches. Rename and delete act on it. -->
-    {#if active}
+    <!-- The list picks the profile to manage; the one in use is marked and cannot be deleted. -->
+    {#if chosen}
       <div class="field">
         <label for="profile-select">{t("profiles")}</label>
-        <select id="profile-select" disabled={locked} value={active.id}
-          onchange={(e) => { const id = e.currentTarget.value; e.currentTarget.value = active.id; if (id !== active.id) change("switch", { id }); }}>
-          {#each rows as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        <select id="profile-select" bind:value={selected}>
+          {#each rows as p (p.id)}<option value={p.id}>{p.name}{p.id === active?.id ? " ✓" : ""}</option>{/each}
         </select>
       </div>
-      <div class="row" data-profile={active.id}>
-        {#if renaming === active.id}
+      <div class="row" data-profile={chosen.id}>
+        {#if renaming === chosen.id}
           <input type="text" id="profile-renamed" aria-label={t("profileName")} maxlength="60" bind:value={renamed} />
-          <button type="button" id="profile-rename-yes" disabled={locked || !renamed.trim()} onclick={() => change("rename", { id: active.id, name: renamed })}>{t("save")}</button>
+          <button type="button" id="profile-rename-yes" disabled={locked || !renamed.trim()} onclick={() => change("rename", { id: chosen.id, name: renamed })}>{t("save")}</button>
           <button type="button" class="secondary" onclick={() => (renaming = null)}>{t("importNo")}</button>
-        {:else if deleting === active.id}
-          <span>{t("profileDeleteAsk", active.name)}</span>
-          <button type="button" class="danger" id="profile-delete-yes" disabled={locked} onclick={() => change("delete", { id: active.id })}>{t("delete")}</button>
+        {:else if deleting === chosen.id}
+          <span>{t("profileDeleteAsk", chosen.name)}</span>
+          <button type="button" class="danger" id="profile-delete-yes" disabled={locked} onclick={() => change("delete", { id: chosen.id })}>{t("delete")}</button>
           <button type="button" class="secondary" onclick={() => (deleting = null)}>{t("importNo")}</button>
         {:else}
-          <button type="button" class="secondary rename" disabled={locked} onclick={() => ((renaming = active.id), (renamed = active.name))}>{t("profileRename")}</button>
-          {#if active.id !== ""}<button type="button" class="secondary delete" disabled={locked} onclick={() => (deleting = active.id)}>{t("delete")}</button>{/if}
+          {#if chosen.id !== active?.id}<button type="button" class="use" disabled={locked} onclick={() => change("switch", { id: chosen.id })}>{t("profileUse")}</button>{/if}
+          <button type="button" class="secondary rename" disabled={locked} onclick={() => ((renaming = chosen.id), (renamed = chosen.name))}>{t("profileRename")}</button>
+          {#if chosen.id !== active?.id}<button type="button" class="secondary delete" disabled={locked} onclick={() => (deleting = chosen.id)}>{t("delete")}</button>{/if}
         {/if}
       </div>
     {/if}

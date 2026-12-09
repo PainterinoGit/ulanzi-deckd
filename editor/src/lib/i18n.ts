@@ -97,7 +97,7 @@ export const T: Record<string, string> = {
     pluginAllSources: "Alle Quellen", pluginAllCategories: "Alle Kategorien", pluginSort: "Reihenfolge", sortPopular: "Beliebt", sortNew: "Neueste", sortName: "Name",
     pluginChanges: "Neu in dieser Version", pluginPage: "Seite des Plugins öffnen", factSource: "Quelle", factAuthor: "Von", factVersion: "Version", factUpdated: "Stand", factDownloads: "Downloads", factSize: "Größe", factCategory: "Kategorie", factSecurity: "Prüfung des Stores", securityClean: "Keine Funde", securityFindings: "Mit Funden",
     pluginSourceDown: "{0} antwortet nicht.", source_ulanzi: "Ulanzi", source_community: "Community Store",
-    settings: "Einstellungen", language: "Sprache", profiles: "Profile", profileNew: "Neues Profil (Kopie des jetzigen)", profileName: "Name", profileCreate: "Anlegen", profileRename: "Umbenennen", profileDeleteAsk: "„{0}“ löschen?", profileDirty: "Erst die Änderungen speichern oder verwerfen.", profilesNone: "Noch kein deckd-Profil: zuerst das Ulanzi-Profil übernehmen.", logOpen: "Log öffnen",
+    settings: "Einstellungen", language: "Sprache", profiles: "Profile", profileNew: "Neues Profil (Kopie des jetzigen)", profileName: "Name", profileCreate: "Anlegen", profileUse: "Verwenden", profileRename: "Umbenennen", profileDeleteAsk: "„{0}“ löschen?", profileDirty: "Erst die Änderungen speichern oder verwerfen.", profilesNone: "Noch kein deckd-Profil: zuerst das Ulanzi-Profil übernehmen.", logOpen: "Log öffnen",
 };
 
 /** The text for `key`, with {0}, {1} ... replaced. */

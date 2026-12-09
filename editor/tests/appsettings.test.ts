@@ -25,19 +25,20 @@ describe("settings dialog", () => {
     render(AppSettings, { store: store as any });
     await settle();
     expect($<HTMLSelectElement>("#profile-select").value).toBe("");
+    expect($('[data-profile=""] .delete')).toBeNull();
     await fireEvent.change($("#profile-select"), { target: { value: "1" } });
+    await fireEvent.click($('[data-profile="1"] .use'));
     await settle();
     expect(s.posts("/api/profiles/switch")[0].body).toEqual({ id: "1" });
     expect(store.load).toHaveBeenCalled();
-    // The main profile cannot be deleted.
-    expect($('[data-profile=""] .delete')).toBeNull();
   });
 
   it("keeps profiles locked while there are unsaved changes", async () => {
     service({ "GET /api/status": status(), "GET /api/profiles": two });
     render(AppSettings, { store: { dirty: true, saving: false } as any });
     await settle();
-    expect($<HTMLSelectElement>("#profile-select").disabled).toBe(true);
+    await fireEvent.change($("#profile-select"), { target: { value: "1" } });
+    expect($<HTMLButtonElement>('[data-profile="1"] .use').disabled).toBe(true);
     expect($<HTMLButtonElement>("#settings-import").disabled).toBe(true);
   });
 
