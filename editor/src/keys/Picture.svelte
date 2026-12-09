@@ -75,8 +75,8 @@
 </div>
 
 <style>
-  .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); margin: var(--s2) 0 var(--s3); }
-  .theme { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s1); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); cursor: pointer; font: inherit; font-size: 13px; transition: border-color 0.15s ease-out; }
+  .themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); margin: var(--s2) 0 var(--s3); }
+  .theme { width: 100%; min-width: 0; align-items: stretch; text-align: center; display: flex; flex-direction: column; gap: var(--s1); padding: var(--s1); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); cursor: pointer; font: inherit; font-size: 13px; transition: border-color 0.15s ease-out; }
   .theme:hover { border-color: var(--accent); }
   .theme img { width: 100%; aspect-ratio: 1220 / 708; object-fit: cover; border-radius: calc(var(--radius) - 4px); }
   .shot { position: relative; max-width: 100%; }

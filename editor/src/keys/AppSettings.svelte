@@ -97,7 +97,7 @@
     {#if chosen}
       <div class="field">
         <label for="profile-select">{t("profiles")}</label>
-        <select id="profile-select" bind:value={selected}>
+        <select id="profile-select" value={chosen.id} onchange={(e) => (selected = e.currentTarget.value)}>
           {#each rows as p (p.id)}<option value={p.id}>{p.name}{p.id === active?.id ? " ✓" : ""}</option>{/each}
         </select>
       </div>
