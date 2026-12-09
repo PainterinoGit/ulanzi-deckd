@@ -582,7 +582,7 @@ impl Runner {
         let x = &self.metrics;
         match m {
             "cpu" => x.cpu, "ram" => x.ram, "gpu" => x.gpu, "gputemp" => x.gputemp,
-            "vram" => x.vram, "netdown" => x.netdown, "netup" => x.netup, _ => None,
+            "vram" => x.vram, "netdown" => x.netdown, "netup" => x.netup, "battery" => x.battery, _ => None,
         }
     }
 
@@ -659,7 +659,7 @@ impl Runner {
         self.last_sample = Some(Instant::now());
         let before = self.page_views();
         self.metrics = m;
-        for name in ["cpu", "ram", "gpu", "gputemp", "vram", "netdown", "netup"] {
+        for name in ["cpu", "ram", "gpu", "gputemp", "vram", "netdown", "netup", "battery"] {
             if let Some(v) = self.metric(name) {
                 let h = self.history.entry(name.to_string()).or_default();
                 h.push(v);

@@ -268,6 +268,7 @@ fn build() -> Vec<Action> {
         ("com.ulanzi.ulanzistudio.sysmon.vram", "Grafikspeicher"),
         ("com.ulanzi.ulanzistudio.sysmon.netdown", "Download"),
         ("com.ulanzi.ulanzistudio.sysmon.netup", "Upload"),
+        ("com.ulanzi.ulanzistudio.sysmon.battery", "Akku"),
     ] {
         v.push(Action { display: true, ..action(id, "monitor", name) });
     }
@@ -370,7 +371,7 @@ mod tests {
     #[test]
     fn display_entries_are_the_metrics() {
         let shown: Vec<&str> = catalog().iter().filter(|a| a.display && a.group != "claude").map(|a| a.id.rsplit('.').next().unwrap()).collect();
-        assert_eq!(shown, ["cpu", "ram", "gpu", "gputemp", "vram", "netdown", "netup"]);
+        assert_eq!(shown, ["cpu", "ram", "gpu", "gputemp", "vram", "netdown", "netup", "battery"]);
         for m in shown {
             assert!(crate::sysmon::view::metric_info(m).is_some(), "{m}");
         }

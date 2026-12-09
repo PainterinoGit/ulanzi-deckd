@@ -12,6 +12,7 @@ pub fn metric_info(metric: &str) -> Option<(&'static str, &'static str, &'static
         "vram" => ("VRAM", "GB", "#eab308"),
         "netdown" => ("DOWN", "MB/s", "#06b6d4"),
         "netup" => ("UP", "MB/s", "#ec4899"),
+        "battery" => ("BAT", "%", "#22c55e"),
         _ => return None,
     })
 }
