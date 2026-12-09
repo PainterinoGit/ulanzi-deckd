@@ -58,7 +58,16 @@
       {/each}
     </div>
   {/if}
-  {#if used && icons[used]}<img src={icons[used]} alt="" />{/if}
+  {#if used && icons[used]}
+    <div class="shot"><img src={icons[used]} alt="" />
+      {#if kind === "standby"}
+        <!-- The deck's 5 x 3 keys over the picture; the wide display takes the last two of the bottom row. -->
+        <div class="grid" aria-hidden="true">
+          {#each Array(15) as _, i}{#if i !== 14}<i class:wide={i === 13}></i>{/if}{/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
   <input type="file" id="{kind}-file" accept="image/png,image/jpeg" onchange={(e) => choose(e.currentTarget)} />
   {#if used}<button type="button" class="secondary" id="{kind}-remove" onclick={() => store.change({ ...store.doc!, [spec.key]: "" })}>{t("remove")}</button>{/if}
   <p class="hint">{t(spec.hint)}</p>
@@ -70,4 +79,9 @@
   .theme { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s1); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); cursor: pointer; font: inherit; font-size: 13px; transition: border-color 0.15s ease-out; }
   .theme:hover { border-color: var(--accent); }
   .theme img { width: 100%; aspect-ratio: 1220 / 708; object-fit: cover; border-radius: calc(var(--radius) - 4px); }
+  .shot { position: relative; max-width: 100%; }
+  .shot img { display: block; width: 100%; }
+  .grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(3, 1fr); gap: 2%; padding: 2%; pointer-events: none; }
+  .grid i { border: 1.5px solid rgba(255, 255, 255, 0.55); border-radius: 8%; background: rgba(0, 0, 0, 0.18); }
+  .grid i.wide { grid-column: span 2; }
 </style>

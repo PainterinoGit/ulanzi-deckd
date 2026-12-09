@@ -24,15 +24,12 @@ describe("settings dialog", () => {
     const store = { dirty: false, saving: false, load: vi.fn(async () => {}) };
     render(AppSettings, { store: store as any });
     await settle();
-    expect($<HTMLInputElement>('[data-profile=""] .use').checked).toBe(true);
-    // The active one cannot be switched off.
-    await fireEvent.click($('[data-profile=""] .use'));
-    expect($<HTMLInputElement>('[data-profile=""] .use').checked).toBe(true);
-    expect(s.posts("/api/profiles/switch")).toHaveLength(0);
-    await fireEvent.click($('[data-profile="1"] .use'));
+    expect($<HTMLSelectElement>("#profile-select").value).toBe("");
+    await fireEvent.change($("#profile-select"), { target: { value: "1" } });
     await settle();
     expect(s.posts("/api/profiles/switch")[0].body).toEqual({ id: "1" });
     expect(store.load).toHaveBeenCalled();
+    // The main profile cannot be deleted.
     expect($('[data-profile=""] .delete')).toBeNull();
   });
 
@@ -40,7 +37,7 @@ describe("settings dialog", () => {
     service({ "GET /api/status": status(), "GET /api/profiles": two });
     render(AppSettings, { store: { dirty: true, saving: false } as any });
     await settle();
-    expect($<HTMLInputElement>('[data-profile="1"] .use').disabled).toBe(true);
+    expect($<HTMLSelectElement>("#profile-select").disabled).toBe(true);
     expect($<HTMLButtonElement>("#settings-import").disabled).toBe(true);
   });
 
