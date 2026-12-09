@@ -82,10 +82,11 @@ impl Client {
         }
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let host = r.url.split('/').nth(2).unwrap_or_default().to_string();
+            // Host only: the raw URL may hold a password or token (user:pass@, ?key=).
+            let host = r.url.parse::<ureq::http::Uri>().ok().and_then(|u| u.host().map(str::to_string)).unwrap_or_default();
             let (ok, note) = match send(&r) {
                 Ok(code) => ((200..300).contains(&code), code.to_string()),
-                Err(e) => (false, e),
+                Err(_) => (false, "failed".to_string()),
             };
             tracing::debug!("http {} {host}: {note}", r.method);
             let _ = tx.send((r.tag, ok));
