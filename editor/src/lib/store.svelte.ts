@@ -121,9 +121,10 @@ export function createStore() {
     open(id: string) {
       if (doc?.pages[id]) page = id;
     },
-    change(next: Doc) {
+    /** `more` continues the last step (a held key), so one undo takes it all back. */
+    change(next: Doc, more = false) {
       if (!doc || next === doc) return;
-      past = [...past.slice(-99), doc];
+      if (!more || !past.length) past = [...past.slice(-99), doc];
       future = [];
       conflict = false;
       show(next);

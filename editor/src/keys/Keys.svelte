@@ -7,10 +7,11 @@
   import Status from "../lib/Status.svelte";
   import type { Store } from "../lib/store.svelte";
   import ActionList from "./ActionList.svelte";
+  import Canvas from "./Canvas.svelte";
   import ClockPanel from "./ClockPanel.svelte";
-  import DeviceBar from "./DeviceBar.svelte";
   import Grid from "./Grid.svelte";
   import Pages from "./Pages.svelte";
+  import PageSettings from "./PageSettings.svelte";
   import Settings from "./Settings.svelte";
   import Claude from "../setup/Claude.svelte";
 
@@ -20,6 +21,7 @@
   let selected = $state("0_0");
   let copied: Key | undefined;
   let takingOver = $state(false), takeError = $state("");
+  let canvas = $state<Canvas>();
 
   onMount(() => {
     const quiet = (p: Promise<unknown>) => p.catch(() => {});
@@ -69,7 +71,9 @@
     if (!store.doc || (e.target as Element)?.closest?.("input, textarea, select")) return;
     const letter = e.ctrlKey ? e.key.toLowerCase() : "";
     const here = store.doc.pages[store.page]?.keys[selected];
-    if (e.key === "Delete") store.change(deleteKey(store.doc, store.page, selected));
+    // A picked line goes first; the selected key stays.
+    if (e.key === "Delete" && canvas?.unlink()) {}
+    else if (e.key === "Delete") store.change(deleteKey(store.doc, store.page, selected));
     else if (letter === "c" && here) copied = here;
     else if (letter === "v" && copied) store.change(pasteKey(store.doc, store.page, selected, copied));
     else if (letter === "z") store.undo();
@@ -80,6 +84,15 @@
 </script>
 
 <svelte:window onkeydown={keyboard} />
+
+{#snippet device()}
+  {#if hasClaude}<Claude />{/if}
+{/snippet}
+
+{#snippet history()}
+  <button type="button" class="secondary icon" id="undo" disabled={!store.canUndo} aria-label={t("undo")} title="{t('undo')} ({t('ctrl')}+Z)" onclick={() => store.undo()}><Icon name="undo" /></button>
+  <button type="button" class="secondary icon" id="redo" disabled={!store.canRedo} aria-label={t("redo")} title="{t('redo')} ({t('ctrl')}+Y)" onclick={() => store.redo()}><Icon name="redo" /></button>
+{/snippet}
 
 <fieldset class="plain main" disabled={session.expired}>
   {#if store.source === "ulanzi"}
@@ -99,19 +112,14 @@
     {:else if store.conflict}<p class="note" role="alert">{t("changedElsewhere")}</p>{/if}
     <div class="editor">
       <Pages {store} />
-      <div class="deck">
-        <div class="toolbar">
-          <h2>{store.doc.pages[store.page]?.name}</h2>
-          <button type="button" class="secondary icon" id="undo" disabled={!store.canUndo} aria-label={t("undo")} title="{t('undo')} ({t('ctrl')}+Z)" onclick={() => store.undo()}><Icon name="undo" /></button>
-          <button type="button" class="secondary icon" id="redo" disabled={!store.canRedo} aria-label={t("redo")} title="{t('redo')} ({t('ctrl')}+Y)" onclick={() => store.redo()}><Icon name="redo" /></button>
-        </div>
-        <Grid {store} {catalog} bind:selected onadd={add} />
-        <p class="hint refused" role="status">{note}</p>
-        <p class="hint">{t("gridHint")}</p>
-        <DeviceBar {store} />
-        {#if hasClaude}<Claude />{/if}
-      </div>
+      <Canvas bind:this={canvas} {store} {catalog} {selected} tail={history} foot={device} onpick={(page, slot) => { store.open(page); selected = slot; }} />
       <aside class="inspector">
+        <PageSettings {store} />
+        <div class="deck">
+          <Grid {store} {catalog} bind:selected onadd={add} />
+          <p class="hint refused" role="status">{note}</p>
+          <p class="hint">{t("gridHint")}</p>
+        </div>
         {#if selected === SCREEN}
           <ClockPanel {store} />
         {:else if store.doc.pages[store.page]?.keys[selected]}

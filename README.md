@@ -36,6 +36,7 @@
   <a href="#voice-changer">Voice changer</a> ·
   <a href="#plugins-early">Plugins</a> ·
   <a href="#claude-code">Claude Code</a> ·
+  <a href="#ai-assistants-mcp">AI assistants</a> ·
   <a href="#troubleshooting--bug-reports">Bug reports</a> ·
   <a href="#support">Support</a>
 </p>
@@ -76,6 +77,8 @@ Details: [Install](#install).
 | Keys in your Ulanzi profile | Under `deckd` |
 |---|---|
 | **Folders & Back** | Pages and navigation; the clock display opens a dashboard folder of your choice |
+| **Page canvas** *(editor)* | All pages as cards; drag from a key onto a page to link them, and see every link as a line |
+| **Page per app** | The deck shows a page of your choice while a program (e.g. Photoshop) is in front, and returns when you leave it |
 | **Open, Website, Hotkey, Multimedia** | Programs, `.lnk` shortcuts, files, URLs (`steam://`, `discord://`), hotkeys, and media keys |
 | **Sound play / stop** | Plays the audio file; a second press stops it, or (key setting) plays it again on top |
 | **Voice changer** *(deckd's own keys)* | Voice effects on your microphone, and sounds into the voice chat, through [VB-CABLE](#voice-changer) |
@@ -168,6 +171,8 @@ Tray icon → **Open Editor** opens the built-in editor (after taking over your 
 <img src="docs/media/editor.png" alt="The deckd key editor: page list, 13-key grid with clock display, and the settings of the selected key" width="100%" />
 
 - **13-key grid, pages & folders:** drag keys to move or swap (`Ctrl` to copy), drag or click an action to add it, double-click a folder to open it. Changes save immediately and appear on the deck within a few seconds (`Ctrl+Z` undoes while the window is open).
+- **Page canvas** (switch **Keys / Canvas**): drag from a key onto a page to link them (a **Back** key is added when the page has none), click a line and press `Del` to unlink, drag page names to arrange them.
+- **Double and long press:** give a key a second and third action in the tabs **Double** and **Hold**; a dot marks such keys. Only those keys wait a moment before a single press runs.
 - **Live dropdowns:** OBS scenes and sources, Windows audio outputs, and Discord devices are populated automatically while those apps are running.
 - **Device settings:** adjust brightness, clock display, standby (immediate on Windows lock), and display background directly in the editor.
 - **Icons:** use your own images (`PNG`, `JPG`, `GIF`, `SVG`), import `.streamDeckIconPack` / `.zip` packs, link local folders, or search and color **Lucide** (ISC), **Tabler** (MIT), and **Simple Icons** (CC0). Icon sets are fetched from jsDelivr only when you search or download a set.
@@ -207,6 +212,17 @@ Open the editor, go to a page with Claude keys (the AI page) and press **Connect
 
 ---
 
+## AI assistants (MCP)
+
+An assistant that speaks MCP can set up pages and keys for you ("put my OBS scenes on a new page"). It is off until you switch it on under **Setup → AI assistants**, which also shows the command for Claude Code. The assistant starts `deckd.exe --mcp` itself and talks to it over stdin/stdout: no port, no token.
+
+- It can add pages, label keys, set SVG icons, move keys and use the built-in page, audio, media, OBS, Discord, monitor, voice and Claude status actions.
+- Keys for programs, files, links, hotkeys, sounds and plugins are yours: it can move them, but not create, change or delete them, and it does not see their settings. Claude's Allow / Deny keys it cannot even move.
+- Before the first change of a session the profile is copied to `profile.before-mcp.json`.
+- This limits the MCP server only. A program that can already write your files can edit the profile without it.
+
+---
+
 ## Make deckd independent of Ulanzi Studio
 
 Take your profile over once via **Take over profile** on the setup page, **Settings** in the editor, or `deckd --import-profile`.
@@ -238,6 +254,10 @@ folder = "Dashboard"
 # Voice changer (the setup page manages this): on, and the id of your real microphone.
 enabled = false
 microphone = ""
+
+[mcp]
+# AI assistants may read and change pages and keys; keys that start programs stay yours.
+enabled = false
 
 [log]
 # "debug" enables detailed logging on every start (the switch in the settings lasts until restart).

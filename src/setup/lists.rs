@@ -47,6 +47,7 @@ impl Lists {
                 let request = if name == "obs.scenes" { "GetSceneList" } else { "GetInputList" };
                 ("obs", query(&self.obs, &[request]).map(|r| obs_items(name, &r[0])))
             }
+            "apps" => ("apps", Ok(crate::foreground::open().iter().map(|n| item(n, n)).collect())),
             "audio.outputs" => ("audio", (self.audio)().map(|l| pairs(&l))),
             "discord.inputs" | "discord.outputs" => {
                 let d = self.discord.lock().unwrap_or_else(|e| e.into_inner());
@@ -174,5 +175,11 @@ mod tests {
         assert_eq!(obs_items("obs.scenes", &scenes), [json!({"value": "A", "label": "A"}), json!({"value": "B", "label": "B"})], "OBS lists bottom first");
         let inputs = json!({"inputs": [{"inputName": "Mic", "inputUuid": "u1"}]});
         assert_eq!(obs_items("obs.inputs", &inputs), [json!({"value": "u1", "label": "Mic"})]);
+    }
+
+    #[test]
+    fn apps_list_is_offered() {
+        let l = Lists { obs: Box::new(|| None), audio: Box::new(|| Ok(vec![])), discord: Default::default() };
+        assert!(l.get("apps").unwrap()["items"].is_array());
     }
 }

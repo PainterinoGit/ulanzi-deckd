@@ -282,3 +282,59 @@ describe("small things", () => {
     expect(Math.max(...asked.map((c) => c.body.ids.length))).toBeLessThanOrEqual(24);
   });
 });
+
+describe("double and long press tabs", () => {
+  const OPEN = "com.ulanzi.ulanzideck.system.open";
+  async function choose(sel: string, value: string) {
+    await fireEvent.change($(sel), { target: { value } });
+    await settle();
+  }
+  async function tab(id: string) {
+    await fireEvent.click($(`#tab-${id}`));
+    await settle();
+  }
+
+  it("sets an action and its field for a long press, and takes it away again", async () => {
+    const { p } = setup();
+    await open("1_0");
+    const before = { ...main(p, "1_0").param };
+    await tab("long");
+    await choose("#s-extra", OPEN);
+    await save();
+    expect(main(p, "1_0").long).toEqual({ action: OPEN, param: { Path: "" } });
+    await put("#f-Path", "b.exe");
+    expect(main(p, "1_0").long!.param).toEqual({ Path: "b.exe" });
+    expect(main(p, "1_0").param).toEqual(before);
+    expect($('[data-slot="1_0"] .more')).not.toBeNull();
+    expect($('[data-slot="1_0"]').getAttribute("aria-label")).toMatch(/Halten$/);
+    await put("#s-extra", "");
+    expect("long" in main(p, "1_0")).toBe(false);
+    expect($('[data-slot="1_0"] .more')).toBeNull();
+  });
+
+  it("keeps an answer that comes late in the tab that asked", async () => {
+    const { p } = setup();
+    await open("1_0");
+    await tab("double");
+    await choose("#s-extra", OPEN);
+    await fireEvent.click($("#browse-Path"));
+    await fireEvent.click($("#tab-press"));
+    await settle();
+    await save();
+    expect(main(p, "1_0").double!.param).toEqual({ Path: "C:\\tool.exe" });
+    expect(main(p, "1_0").param.Path).not.toBe("C:\\tool.exe");
+  });
+
+  it("starts a newly selected key on the press tab and offers no tabs for a plugin", async () => {
+    setup();
+    await open("1_0");
+    await tab("long");
+    await fireEvent.click($('[data-slot="2_0"]'));
+    await settle();
+    expect($("#tab-press").getAttribute("aria-selected")).toBe("true");
+    expect($("#s-extra")).toBeNull();
+    await fireEvent.click($('[data-slot="3_0"]'));
+    await settle();
+    expect($('[role="tablist"].presses')).toBeNull();
+  });
+});

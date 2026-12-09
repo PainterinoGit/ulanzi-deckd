@@ -157,7 +157,9 @@ pub fn profile_text(p: Option<&Profile>) -> String {
     }
     let mut actions = std::collections::BTreeMap::<&str, usize>::new();
     for k in p.pages.values().flat_map(|pg| pg.keys.values()) {
-        *actions.entry(k.action.as_str()).or_default() += 1;
+        for (action, _) in k.actions() {
+            *actions.entry(action).or_default() += 1;
+        }
     }
     out += "actions:\n";
     for (a, n) in actions {

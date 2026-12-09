@@ -838,7 +838,7 @@ mod tests {
     }
 
     fn def() -> KeyDef {
-        KeyDef { action: ONE.into(), param: json!({"n": 1}), title: "T".into(), font: Value::Null, icons: vec![] }
+        KeyDef { action: ONE.into(), param: json!({"n": 1}), title: "T".into(), font: Value::Null, icons: vec![], double: None, long: None }
     }
     fn actions() -> Vec<String> {
         vec![ONE.to_string()]

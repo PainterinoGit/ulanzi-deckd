@@ -7,6 +7,7 @@
   import Step from "./Step.svelte";
   import Update from "./Update.svelte";
   import Voice from "./Voice.svelte";
+  import Mcp from "./Mcp.svelte";
 
   type Cls = "" | "ok" | "wait" | "bad";
   type Line = { cls: Cls; text: string };
@@ -21,11 +22,24 @@
   let secret = $state("");
   // Already connected: the instructions fold away behind "Log in again" (opened stays open).
   let opened = $state({ discord: false, twitch: false });
-  let busy = $state({ discord: false, twitch: false, quit: false, report: false, import: false, done: false });
+  let busy = $state({ discord: false, twitch: false, quit: false, report: false, import: false, plugin: false, done: false });
   let discordLogin = $state<Line>(none), twitchLogin = $state<Line>(none);
   let importSt = $state<Line>(none);
   let reportText = $state(""), doneSt = $state<Line>(none), finished = $state(false);
   let copied = $state(false);
+  // Ulanzi Studio's plugins that deckd does not have yet; taken over here, once, with the profile.
+  let plugs = $state.raw<{ ulanzi: { id: string; name: string; version: string }[]; installed: { id: string }[] } | null>(null);
+  const copyable = $derived(plugs?.ulanzi.filter((u) => !plugs!.installed.some((p) => p.id === u.id)) ?? []);
+  async function lookPlugins() {
+    const r = await api("GET", "/api/plugins").catch(() => null);
+    if (r?.status === 200) plugs = r.data;
+  }
+  async function copyPlugin(id: string) {
+    busy.plugin = true;
+    await api("POST", "/api/plugins/copy", { id }).catch(() => null);
+    await lookPlugins();
+    busy.plugin = false;
+  }
 
   const st = $derived(s?.status);
   const prof = $derived(s?.profile);
@@ -77,6 +91,7 @@
       first = false;
       drafts.twitchId ??= v.config.twitch_client_id || "";
       if (!doneSt.text) doneSt = line("", t("doneHint"));
+      void lookPlugins();
     }
   }
   onMount(() => {
@@ -224,6 +239,15 @@
         <div class="row"><button class="secondary" id="import-go" disabled={busy.import} onclick={takeOver}>{t(own ? "importAgain" : "importGo")}</button></div>
         <Status id="import-st" {...importSt} />
       </div>
+      {#if copyable.length}
+        <div id="from-ulanzi">
+          <h3>{t("pluginFromUlanzi")}</h3>
+          {#each copyable as u (u.id)}
+            <div class="plugin"><div class="grow">{u.name || u.id} <span class="hint">{u.version}</span></div>
+              <button type="button" class="secondary" disabled={busy.plugin} onclick={() => copyPlugin(u.id)}>{t("pluginCopy")}</button></div>
+          {/each}
+        </div>
+      {/if}
     {/if}
   </Step>
 
@@ -291,6 +315,8 @@
   </Step>
 
   <Voice {unsaved} beat={s} />
+
+  <Mcp />
 
   <Update {unsaved} />
 

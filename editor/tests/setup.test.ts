@@ -92,6 +92,20 @@ describe("setup", () => {
     expect($("#import-st").textContent).toContain("Übernommen: 7 Seiten, 40 Tasten, 12 Icons.");
   });
 
+  it("takes Ulanzi Studio's plugins over here, only those deckd does not have", async () => {
+    const s = service({
+      "GET /api/status": status({ status: { profile_source: "own" } }),
+      "GET /api/plugins": { installed: [{ id: "a.b" }], ulanzi: [{ id: "u.v", name: "Sysmon", version: "2" }, { id: "a.b", name: "Alpha", version: "1" }] },
+      "POST /api/plugins/copy": {},
+    });
+    await open();
+    expect($("#from-ulanzi").textContent).toContain("Sysmon");
+    expect($("#from-ulanzi").textContent).not.toContain("Alpha");
+    await fireEvent.click($("#from-ulanzi button"));
+    await settle();
+    expect(s.posts("/api/plugins/copy")[0].body).toEqual({ id: "u.v" });
+  });
+
   it("sends chosen devices and Twitch ID with Done", async () => {
     const s = service({
       "GET /api/status": status({ config: { twitch_client_id: "abc" } }),
@@ -133,5 +147,20 @@ describe("setup drafts", () => {
     expect($<HTMLInputElement>("#d-id").value).toBe("dc");
     expect($("#d-devices").textContent).toContain("Headphones");
     expect($<HTMLInputElement>("#d-secret").value).toBe("");
+  });
+});
+
+describe("mcp", () => {
+  it("is off until the user switches it on and then shows how to connect", async () => {
+    const exe = "C:\apps\deckd.exe";
+    const s = service({ "GET /api/status": status(), "GET /api/mcp": { on: false, exe }, "POST /api/mcp": { on: true, exe } });
+    await open();
+    const box = $<HTMLInputElement>("#mcp-on");
+    expect(box.checked).toBe(false);
+    expect($("#mcp-how")).toBeNull();
+    await fireEvent.click(box);
+    await settle();
+    expect(s.posts("/api/mcp")[0].body).toEqual({ on: true });
+    expect($("#mcp-how").textContent).toContain(`claude mcp add --scope user deckd -- "${exe}" --mcp`);
   });
 });

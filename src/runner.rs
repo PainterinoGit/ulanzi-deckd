@@ -39,10 +39,14 @@ pub struct Runner {
     obs: ObsState,
     discord: DiscordState,
     last_timer: Option<Instant>,
+    /// The widget on the wide display (index into `screen.widgets`) and its picture as the deck has it.
+    widget_at: usize,
+    widget_shown: Option<crate::device::KeyView>,
     /// Timer keys as last drawn by tick_timers (only changed ones are sent).
     timer_shown: Vec<(KeyId, KeyView)>,
     /// Push to talk is held: any key release ends it (also after a page change).
     ptt_held: bool,
+    gestures: crate::gesture::Gestures,
     /// Last deck error, logged once until it changes or the deck works again.
     last_error: Option<String>,
     /// What works right now, for the tray and the setup page.
@@ -58,6 +62,8 @@ pub struct Runner {
     standby_sent: Option<String>,
     /// The PC is locked and the deck has been told.
     asleep: bool,
+    /// The program last seen in front.
+    front: Option<String>,
     history: std::collections::HashMap<String, Vec<f64>>,
     /// Pictures plugins drew, per page and key, with the action they belong to.
     plugin_views: std::collections::HashMap<(String, KeyId), (String, KeyView)>,
@@ -206,7 +212,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, widget_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -220,6 +226,10 @@ impl Runner {
         {
             let mut s = self.status.lock().expect("status lock");
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
+        }
+        // Card places are the editor's alone: take them first, so that they count as no change.
+        for (id, page) in &mut self.profile.pages {
+            page.at = profile.pages.get(id).map_or(page.at, |new| new.at);
         }
         // The same again (a plugin's own save read back): nothing to redraw.
         if self.profile == profile {
@@ -305,13 +315,49 @@ impl Runner {
         Ok(())
     }
 
-    /// Waits up to `READ_TIMEOUT` for the deck.
+    /// The current page is another one now.
+    fn show_current(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
+        self.gestures.clear();
+        self.poll_mute(os);
+        self.poll_voice(os);
+        self.enter_claude(os);
+        self.arrange_plugins(os);
+        let views = self.page_views();
+        self.deck.as_mut().expect("connected").show_page(&views)
+    }
+
+    /// Another program in front: its page, or back from the last one's. Between changes the deck is the user's.
+    fn follow_app(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
+        let Some(front) = os.foreground() else { return Ok(()) };
+        if self.front.as_ref() == Some(&front) {
+            return Ok(());
+        }
+        let name = front.to_lowercase();
+        // The start page takes no rule; a program named twice by hand gets the lowest page ID every time.
+        let page = self.profile.pages.iter()
+            .filter(|(id, p)| **id != self.profile.start_page && p.apps.iter().any(|a| a.to_lowercase() == name))
+            .map(|(id, _)| id.as_str()).min();
+        let changed = self.nav.app(page);
+        self.front = Some(front);
+        if !changed {
+            return Ok(());
+        }
+        tracing::debug!("page {} for the program in front", self.nav.current());
+        self.show_current(os)
+    }
+
+    /// Waits up to `READ_TIMEOUT` for the deck, no longer than a begun double or long press allows.
     fn wait_input(&mut self, os: &mut dyn Os) -> anyhow::Result<Option<Incoming>> {
-        let until = Instant::now() + READ_TIMEOUT;
+        let now = Instant::now();
+        // A moving widget wants a new picture about every 300 ms.
+        let base = if self.widget_moves() { Duration::from_millis(300) } else { READ_TIMEOUT };
+        let longest = self.gestures.deadline().map_or(base, |d| d.saturating_duration_since(now).min(base));
+        let until = now + longest;
         loop {
-            let wait = if os.plugins_active() { PLUGIN_SLICE } else { READ_TIMEOUT };
+            let sliced = os.plugins_active();
+            let wait = if sliced { PLUGIN_SLICE.min(until.saturating_duration_since(Instant::now())) } else { longest };
             let got = self.deck.as_mut().expect("connected").read(wait)?;
-            if got.is_some() || wait == READ_TIMEOUT || Instant::now() >= until {
+            if got.is_some() || !sliced || Instant::now() >= until {
                 return Ok(got);
             }
             self.poll_plugins(os)?;
@@ -362,6 +408,35 @@ impl Runner {
             "cpu" => x.cpu, "ram" => x.ram, "gpu" => x.gpu, "gputemp" => x.gputemp,
             "vram" => x.vram, "netdown" => x.netdown, "netup" => x.netup, _ => None,
         }
+    }
+
+    fn widget_moves(&self) -> bool {
+        let list = &self.profile.screen.widgets;
+        !self.asleep && self.profile.clock.view == crate::profile::ClockView::Widgets
+            && list.get(self.widget_at % list.len().max(1)).is_some_and(|w| w.moves())
+    }
+
+    /// The picture of the chosen widget, when the display is in the widget view and has widgets.
+    fn widget_view(&self) -> Option<crate::device::KeyView> {
+        if self.profile.clock.view != crate::profile::ClockView::Widgets {
+            return None;
+        }
+        let list = &self.profile.screen.widgets;
+        let w = *list.get(self.widget_at % list.len().max(1))?;
+        Some(crate::widgets::view(w, crate::widgets::Now::local(), &self.profile.font))
+    }
+
+    /// Widgets show the time: send the display's picture when it differs from the one the deck has.
+    fn tick_widgets(&mut self) -> anyhow::Result<()> {
+        if self.asleep || self.deck.is_none() {
+            return Ok(());
+        }
+        let Some(view) = self.widget_view() else { return Ok(()) };
+        if self.widget_shown.as_ref() != Some(&view) {
+            self.deck.as_mut().expect("connected").update_keys(&[(crate::key::SCREEN, view.clone())])?;
+            self.widget_shown = Some(view);
+        }
+        Ok(())
     }
 
     /// Once a second while streaming or recording: redraw the keys whose time changed.
@@ -473,7 +548,7 @@ impl Runner {
         let key = self.profile.pages.values().flat_map(|p| p.keys.values()).find(|k| k.action == FOLDER && k.title == name).cloned();
         let dash = key.or_else(|| {
             let id = self.profile.pages.iter().find(|(_, p)| p.name == name)?.0;
-            Some(crate::profile::KeyDef { action: FOLDER.into(), param: serde_json::json!({"ProfileUUID": id}), title: name.clone(), font: serde_json::Value::Null, icons: vec![] })
+            Some(crate::profile::KeyDef { action: FOLDER.into(), param: serde_json::json!({"ProfileUUID": id}), title: name.clone(), font: serde_json::Value::Null, icons: vec![], double: None, long: None })
         })?;
         if dash.param["ProfileUUID"].as_str() == Some(self.nav.current()) {
             Some(crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.back".into(), ..dash })
@@ -642,7 +717,14 @@ impl Runner {
                 }
             }
         };
-        deck.set_screen(crate::device::ScreenView { view: self.profile.clock.view, background: picture(&self.profile.screen.background) });
+        let widget = self.widget_view();
+        let mut screen = crate::device::ScreenView { view: self.profile.clock.view, background: picture(&self.profile.screen.background), text: String::new() };
+        if let Some(w) = &widget {
+            screen.background = w.icon.clone();
+            screen.text = w.text.clone();
+        }
+        self.widget_shown = widget;
+        deck.set_screen(screen);
         // The deck keeps the standby picture: written only when it is another one (content-named files).
         let name = self.profile.screen.standby_picture.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if self.standby_sent.is_none() {
@@ -660,6 +742,33 @@ impl Runner {
         Ok(())
     }
 
+    /// Runs a pressed key's action and shows what it changed.
+    fn fire(&mut self, def: crate::profile::KeyDef, os: &mut dyn Os) -> anyhow::Result<()> {
+        // Clip key while live: also a Twitch marker + clip (plan 3b); offline only the OBS replay.
+        if def.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave" && self.obs.stream {
+            os.twitch_clip();
+        }
+        if def.action == "com.buzs.ulanzideck.discord.pushtotalk" {
+            self.ptt_held = true;
+        }
+        let pages = &self.profile.pages;
+        match actions::press(&def, &mut self.nav, os, &|p| pages.contains_key(p)) {
+            Outcome::PageChanged => self.show_current(os)?,
+            Outcome::StateChanged => {
+                self.poll_mute(os);
+                self.redraw_mute()?;
+                if self.poll_voice(os) {
+                    self.redraw_voice()?;
+                }
+                if self.poll_claude(os) {
+                    self.redraw_claude()?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn turn(&mut self, open: &mut dyn FnMut() -> anyhow::Result<Box<dyn Deck>>, os: &mut dyn Os,
             time_hms: &dyn Fn() -> String) -> anyhow::Result<()> {
         if self.deck.is_none() {
@@ -672,12 +781,14 @@ impl Runner {
             self.arrange_plugins(os);
             d.show_page(&self.page_views())?;
             self.deck = Some(d);
+            self.gestures.clear();
             self.redraw = false;
             self.asleep = false;
             tracing::info!("deck connected after {:?}, page {}", t.elapsed(), self.nav.current());
         }
         // Locked PC: the standby picture at once and silence, as Ulanzi Studio does; keys do nothing meanwhile.
         if os.locked() {
+            self.gestures.clear();
             if !self.asleep {
                 if std::mem::take(&mut self.ptt_held) {
                     os.discord(crate::discord::client::Cmd::Ptt(false));
@@ -698,6 +809,7 @@ impl Runner {
         }
         let redraw = std::mem::take(&mut self.redraw);
         if redraw {
+            self.gestures.clear();
             let mut d = self.deck.take().expect("connected");
             let set = self.set_up(d.as_mut());
             self.deck = Some(d);
@@ -709,17 +821,42 @@ impl Runner {
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
         }
+        self.follow_app(os)?;
         // A new profile may have changed what the display shows.
         let mut alive_due = redraw || self.last_alive.elapsed() >= KEEP_ALIVE;
         let input = self.wait_input(os)?;
-        let pressed = match input {
+        let now = Instant::now();
+        match input {
             Some(Incoming::Key(DeckEvent::KeyDown(id))) => {
+                // The waiting press goes first, also before a plugin's key, so the order of presses holds.
+                if let Some(first) = self.gestures.flush(id) {
+                    self.fire(first, os)?;
+                    alive_due = true;
+                }
                 // A plugin's key is the plugin's alone.
                 let def = (!os.plugins_press(id, true)).then(|| self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned()).flatten();
                 tracing::debug!("key {id:?} -> {}", def.as_ref().map_or("(empty)", |d| d.action.as_str()));
-                def.map(Some)
+                if let Some(def) = def {
+                    // Fresh time: firing the waiting press above must not count as holding this key.
+                    if let Some(def) = self.gestures.down(id, def, Instant::now()) {
+                        self.fire(def, os)?;
+                    }
+                    alive_due = true; // Ulanzi refreshes the display after every press
+                }
             }
-            Some(Incoming::Screen) => Some(self.clock_key()),
+            Some(Incoming::Screen) => {
+                if let Some(first) = self.gestures.flush(crate::key::SCREEN) {
+                    self.fire(first, os)?;
+                }
+                // Several widgets: a press shows the next one instead of opening the folder.
+                if self.profile.clock.view == crate::profile::ClockView::Widgets && !self.profile.screen.page_press && self.profile.screen.widgets.len() > 1 {
+                    self.widget_at = (self.widget_at + 1) % self.profile.screen.widgets.len();
+                    self.tick_widgets()?;
+                } else if let Some(def) = self.clock_key() {
+                    self.fire(def, os)?;
+                }
+                alive_due = true;
+            }
             // Answer to the handshake: firmware version for the setup page.
             Some(Incoming::DeviceInfo(info)) => {
                 let v: serde_json::Value = serde_json::from_str(&info).unwrap_or_default();
@@ -729,50 +866,22 @@ impl Runner {
                     tracing::info!("deck firmware {}", fw.as_deref().unwrap_or("unknown"));
                 }
                 s.firmware = fw;
-                None
             }
             Some(Incoming::Key(DeckEvent::KeyUp(id))) => {
                 os.plugins_press(id, false);
                 if std::mem::take(&mut self.ptt_held) {
                     os.discord(crate::discord::client::Cmd::Ptt(false));
                 }
-                None
-            }
-            _ => None,
-        };
-        if let Some(def) = pressed {
-            if let Some(def) = def {
-                // Clip key while live: also a Twitch marker + clip (plan 3b); offline only the OBS replay.
-                if def.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave" && self.obs.stream {
-                    os.twitch_clip();
-                }
-                if def.action == "com.buzs.ulanzideck.discord.pushtotalk" {
-                    self.ptt_held = true;
-                }
-                let pages = &self.profile.pages;
-                match actions::press(&def, &mut self.nav, os, &|p| pages.contains_key(p)) {
-                    Outcome::PageChanged => {
-                        self.poll_mute(os);
-                        self.poll_voice(os);
-                        self.enter_claude(os);
-                        self.arrange_plugins(os);
-                        let views = self.page_views();
-                        self.deck.as_mut().expect("connected").show_page(&views)?;
-                    }
-                    Outcome::StateChanged => {
-                        self.poll_mute(os);
-                        self.redraw_mute()?;
-                        if self.poll_voice(os) {
-                            self.redraw_voice()?;
-                        }
-                        if self.poll_claude(os) {
-                            self.redraw_claude()?;
-                        }
-                    }
-                    _ => {}
+                if let Some(def) = self.gestures.up(id, now) {
+                    self.fire(def, os)?;
+                    alive_due = true;
                 }
             }
-            alive_due = true; // Ulanzi refreshes the display after every press
+            _ => {}
+        }
+        for def in self.gestures.tick(Instant::now()) {
+            self.fire(def, os)?;
+            alive_due = true;
         }
         if self.last_mute_poll.is_none_or(|t| t.elapsed() >= MUTE_POLL) && self.poll_mute(os) {
             self.redraw_mute()?;
@@ -788,6 +897,7 @@ impl Runner {
         self.poll_plugins(os)?;
         self.tick_timers()?;
         self.tick_dashboard(os)?;
+        self.tick_widgets()?;
         if alive_due {
             let load = |m: Option<f64>| m.unwrap_or_default().clamp(0.0, 100.0).round() as u8;
             let load = [load(self.metrics.cpu), load(self.metrics.ram), load(self.metrics.gpu)];
@@ -871,7 +981,7 @@ mod tests {
     fn voice_setup() -> (Runner, Rc<RefCell<MockDeck>>, VoiceOs, impl FnMut(&mut Runner, &mut VoiceOs)) {
         let (mut r, mock, _) = setup();
         let page = r.nav.current().to_string();
-        let def = crate::profile::KeyDef { action: "com.deckd.voice.echo".into(), param: json!({}), title: String::new(), font: json!({}), icons: vec![] };
+        let def = crate::profile::KeyDef { action: "com.deckd.voice.echo".into(), param: json!({}), title: String::new(), font: json!({}), icons: vec![], double: None, long: None };
         r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
         let os = VoiceOs { state: crate::voice::State { enabled: true, available: true, ..Default::default() } };
         let m = mock.clone();
@@ -895,7 +1005,7 @@ mod tests {
     fn deck_redraws_claude_keys_when_the_state_changes() {
         let (mut r, mock, _) = setup();
         let page = r.nav.current().to_string();
-        let def = crate::profile::KeyDef { action: "com.deckd.claude.session".into(), param: json!({"slot": "1"}), title: String::new(), font: json!({}), icons: vec![] };
+        let def = crate::profile::KeyDef { action: "com.deckd.claude.session".into(), param: json!({"slot": "1"}), title: String::new(), font: json!({}), icons: vec![], double: None, long: None };
         r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
         let m = mock.clone();
         let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
@@ -915,7 +1025,7 @@ mod tests {
         let (mut r, mock, _) = setup();
         let page = r.nav.current().to_string();
         let other = r.profile.pages.keys().find(|p| **p != page).unwrap().clone();
-        let def = crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.folder".into(), param: json!({"ProfileUUID": other}), title: String::new(), font: json!({}), icons: vec![] };
+        let def = crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.page.folder".into(), param: json!({"ProfileUUID": other}), title: String::new(), font: json!({}), icons: vec![], double: None, long: None };
         r.profile.pages.get_mut(&page).unwrap().keys.insert(TON, def);
         let m = mock.clone();
         let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
@@ -1198,6 +1308,17 @@ mod tests {
     }
 
     #[test]
+    fn moved_cards_alone_redraw_nothing() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        let mut moved = r.profile.clone();
+        moved.pages.values_mut().for_each(|p| p.at = Some([10, 20]));
+        r.reload(moved);
+        assert!(!r.redraw);
+        assert!(r.profile.pages.values().all(|p| p.at == Some([10, 20])));
+    }
+
+    #[test]
     fn disconnect_resets_states() {
         let (mut r, mock, mut os) = on_stream_page();
         let live = r.profile.pages[r.nav.current()].keys[&LIVE].clone();
@@ -1284,7 +1405,7 @@ mod tests {
         std::fs::write(dir.join("b.png"), b"png").unwrap();
         let profile = || {
             let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
-            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png"), clock_folder: String::new() };
+            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png"), clock_folder: String::new(), widgets: vec![], page_press: false };
             p
         };
         let mut seen = Vec::new();
@@ -1318,6 +1439,139 @@ mod tests {
         fn locked(&mut self) -> bool { self.locked }
     }
 
+    #[derive(Default)]
+    struct OpenOs { opened: Vec<String>, locked: bool, front: Option<String>, slow: bool }
+    impl Os for OpenOs {
+        fn shell_open(&mut self, what: &str) -> anyhow::Result<()> {
+            if self.slow { wait(600) }
+            self.opened.push(what.into());
+            Ok(())
+        }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn locked(&mut self) -> bool { self.locked }
+        fn foreground(&mut self) -> Option<String> { self.front.clone() }
+    }
+
+    const FIRST: KeyId = KeyId { col: 0, row: 0 };
+    const NEXT: KeyId = KeyId { col: 1, row: 0 };
+
+    fn opener(path: &str) -> crate::profile::KeyDef {
+        crate::profile::KeyDef { action: "com.ulanzi.ulanzideck.system.open".into(), param: json!({"Path": path}), title: String::new(), font: json!({}), icons: vec![], double: None, long: None }
+    }
+
+    /// The start page with `first` on key 0_0 and a plain key opening "b" next to it, deck connected.
+    fn gesture_setup(first: crate::profile::KeyDef) -> (Runner, Rc<RefCell<MockDeck>>, OpenOs) {
+        let (mut r, mock, _) = setup();
+        let page = r.nav.current().to_string();
+        let keys = &mut r.profile.pages.get_mut(&page).unwrap().keys;
+        keys.insert(FIRST, first);
+        keys.insert(NEXT, opener("b"));
+        let mut os = OpenOs::default();
+        drive(&mut r, &mock, &mut os, None);
+        (r, mock, os)
+    }
+
+    fn drive(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, os: &mut OpenOs, input: Option<DeckEvent>) {
+        mock.borrow_mut().input.extend(input.map(Incoming::Key));
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        r.step(&mut open, false, os, &|| "12:00:00".into());
+    }
+
+    fn tap(r: &mut Runner, mock: &Rc<RefCell<MockDeck>>, os: &mut OpenOs, id: KeyId) {
+        drive(r, mock, os, Some(DeckEvent::KeyDown(id)));
+        drive(r, mock, os, Some(DeckEvent::KeyUp(id)));
+    }
+
+    fn twice() -> crate::profile::KeyDef {
+        let double = crate::profile::Extra { action: "com.ulanzi.ulanzideck.system.open".into(), param: json!({"Path": "a2"}) };
+        crate::profile::KeyDef { double: Some(double), ..opener("a") }
+    }
+
+    fn wait(ms: u64) { std::thread::sleep(Duration::from_millis(ms)); }
+
+    #[test]
+    fn long_press_into_a_folder() {
+        let (r0, _, _) = setup();
+        let other = r0.profile.pages.keys().find(|p| **p != r0.nav.current()).unwrap().clone();
+        let long = crate::profile::Extra { action: "com.ulanzi.ulanzideck.page.folder".into(), param: json!({"ProfileUUID": other}) };
+        let (mut r, mock, mut os) = gesture_setup(crate::profile::KeyDef { long: Some(long), ..opener("a") });
+        drive(&mut r, &mock, &mut os, Some(DeckEvent::KeyDown(FIRST)));
+        assert!(r.nav.current() != other && os.opened.is_empty());
+        wait(520);
+        drive(&mut r, &mock, &mut os, None);
+        assert_eq!(r.nav.current(), other);
+        let shown = mock.borrow().shown.len();
+        drive(&mut r, &mock, &mut os, Some(DeckEvent::KeyUp(FIRST)));
+        assert_eq!((os.opened.len(), mock.borrow().shown.len(), r.nav.current()), (0, shown, other.as_str()));
+    }
+
+    #[test]
+    fn second_key_during_double_wait() {
+        let (mut r, mock, mut os) = gesture_setup(twice());
+        tap(&mut r, &mock, &mut os, FIRST);
+        assert!(os.opened.is_empty());
+        tap(&mut r, &mock, &mut os, NEXT);
+        assert_eq!(os.opened, ["a", "b"]);
+    }
+
+    #[test]
+    fn second_tap_runs_the_double_press() {
+        let (mut r, mock, mut os) = gesture_setup(twice());
+        tap(&mut r, &mock, &mut os, FIRST);
+        tap(&mut r, &mock, &mut os, FIRST);
+        wait(300);
+        drive(&mut r, &mock, &mut os, None);
+        assert_eq!(os.opened, ["a2"]);
+    }
+
+    #[test]
+    fn a_slow_waiting_press_does_not_make_the_next_tap_long() {
+        let (mut r, mock, mut os) = gesture_setup(twice());
+        let page = r.nav.current().to_string();
+        let long = crate::profile::Extra { action: "com.ulanzi.ulanzideck.system.open".into(), param: json!({"Path": "b-long"}) };
+        r.profile.pages.get_mut(&page).unwrap().keys.insert(NEXT, crate::profile::KeyDef { long: Some(long), ..opener("b") });
+        tap(&mut r, &mock, &mut os, FIRST);
+        os.slow = true;
+        drive(&mut r, &mock, &mut os, Some(DeckEvent::KeyDown(NEXT)));
+        os.slow = false;
+        drive(&mut r, &mock, &mut os, Some(DeckEvent::KeyUp(NEXT)));
+        assert_eq!(os.opened, ["a", "b"]);
+    }
+
+    #[test]
+    fn lock_drops_a_waiting_press() {
+        let (mut r, mock, mut os) = gesture_setup(twice());
+        tap(&mut r, &mock, &mut os, FIRST);
+        os.locked = true;
+        drive(&mut r, &mock, &mut os, None);
+        os.locked = false;
+        wait(300);
+        drive(&mut r, &mock, &mut os, None);
+        assert!(os.opened.is_empty());
+    }
+
+    #[test]
+    fn app_page_switch_drops_a_waiting_press() {
+        let (mut r, mock, mut os) = gesture_setup(twice());
+        let other = r.profile.pages.keys().find(|p| **p != r.nav.current()).unwrap().clone();
+        r.profile.pages.get_mut(&other).unwrap().apps = vec!["game.exe".into()];
+        tap(&mut r, &mock, &mut os, FIRST);
+        os.front = Some("game.exe".into());
+        wait(300);
+        drive(&mut r, &mock, &mut os, None);
+        assert_eq!(r.nav.current(), other);
+        assert!(os.opened.is_empty());
+    }
+
+    #[test]
+    fn read_waits_no_longer_than_the_gesture() {
+        let (mut r, mock, mut os) = gesture_setup(twice());
+        tap(&mut r, &mock, &mut os, FIRST);
+        drive(&mut r, &mock, &mut os, None);
+        assert!(*mock.borrow().waits.last().unwrap() <= crate::gesture::DOUBLE);
+    }
+
     #[test]
     fn locked_pc_puts_the_deck_to_sleep_until_unlocked() {
         let (mut r, mock, _) = setup();
@@ -1339,6 +1593,47 @@ mod tests {
         r.step(&mut open, false, &mut os, &time);
         let m = mock.borrow();
         assert_eq!((m.slept, m.shown.len(), m.display.len()), (1, 2, 1), "the page and the clock come back at once");
+    }
+
+    #[derive(Default)]
+    struct FrontOs { front: Option<String> }
+    impl Os for FrontOs {
+        fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
+        fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn foreground(&mut self) -> Option<String> { self.front.clone() }
+    }
+
+    #[test]
+    fn program_in_front_shows_its_page() {
+        let (mut r, mock, _) = setup();
+        let mut os = FrontOs::default();
+        let m = mock.clone();
+        let mut open = move || -> anyhow::Result<Box<dyn Deck>> { Ok(Box::new(Shared(m.clone()))) };
+        let time = || "12:00:00".to_string();
+        let start = r.nav.current().to_string();
+        let mut others: Vec<String> = r.profile.pages.keys().filter(|p| **p != start).cloned().collect();
+        others.sort();
+        for id in [&start, &others[0], &others[1]] {
+            r.profile.pages.get_mut(id).unwrap().apps = vec!["photoshop.exe".into()];
+        }
+        r.step(&mut open, false, &mut os, &time);
+        let shown = mock.borrow().shown.len();
+        os.front = Some("Photoshop.exe".into());
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(r.nav.current(), others[0], "any case; not the start page; lowest ID");
+        assert_eq!(mock.borrow().shown.len(), shown + 1);
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(mock.borrow().shown.len(), shown + 1, "same program: nothing");
+        os.front = None;
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(r.nav.current(), others[0], "unknown: no change");
+        os.front = Some("explorer.exe".into());
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(r.nav.current(), start);
+        r.profile.pages.get_mut(&others[1]).unwrap().apps = vec!["büro.exe".into()];
+        os.front = Some("BÜRO.exe".into());
+        r.step(&mut open, false, &mut os, &time);
+        assert_eq!(r.nav.current(), others[1], "umlauts too, as in the editor");
     }
 
     #[test]
@@ -1415,7 +1710,7 @@ mod tests {
     fn with_plugin_key() -> (Runner, Rc<RefCell<MockDeck>>, PluginOs) {
         let (mut r, mock, _) = setup();
         let page = r.nav.current().to_string();
-        let def = crate::profile::KeyDef { action: PLUGIN.into(), param: serde_json::Value::Null, title: "P".into(), font: serde_json::Value::Null, icons: vec![] };
+        let def = crate::profile::KeyDef { action: PLUGIN.into(), param: serde_json::Value::Null, title: "P".into(), font: serde_json::Value::Null, icons: vec![], double: None, long: None };
         r.profile.pages.get_mut(&page).unwrap().keys.insert(PK, def);
         (r, mock, PluginOs::default())
     }

@@ -520,7 +520,7 @@ mod tests {
             Ok(Box::new(tab) as Box<dyn Child>)
         });
         let actions: Vec<String> = ids.iter().map(|id| format!("{id}.one")).collect();
-        let keys: Vec<_> = actions.iter().enumerate().map(|(i, a)| (KeyId { col: i as u8, row: 0 }, "page".to_string(), KeyDef { action: a.clone(), param: Value::Null, title: String::new(), font: Value::Null, icons: vec![] })).collect();
+        let keys: Vec<_> = actions.iter().enumerate().map(|(i, a)| (KeyId { col: i as u8, row: 0 }, "page".to_string(), KeyDef { action: a.clone(), param: Value::Null, title: String::new(), font: Value::Null, icons: vec![], double: None, long: None })).collect();
         host.show(&actions, &keys, Instant::now());
         let since = Instant::now();
         let mut drawn = std::collections::BTreeSet::new();

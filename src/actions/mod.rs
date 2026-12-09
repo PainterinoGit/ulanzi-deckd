@@ -183,7 +183,7 @@ mod tests {
         let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         tracing::subscriber::with_default(sub, || {
             for action in ["com.ulanzi.ulanzideck.page.folder", "com.ulanzi.ulanzideck.obsstudio.nothing", "com.ulanzi.ulanzideck.system.hotkey", "x.unknown"] {
-                let key = KeyDef { action: action.into(), param: serde_json::json!({}), title: "SecretTitle".into(), font: serde_json::json!({}), icons: vec![] };
+                let key = KeyDef { action: action.into(), param: serde_json::json!({}), title: "SecretTitle".into(), font: serde_json::json!({}), icons: vec![], double: None, long: None };
                 press(&key, &mut Navigator::new("a"), &mut FakeOs::default(), &|_| false);
             }
         });
@@ -338,7 +338,7 @@ mod tests {
     }
 
     fn key(action: &str, param: Value) -> KeyDef {
-        KeyDef { action: action.into(), param, title: String::new(), font: json!({}), icons: vec![] }
+        KeyDef { action: action.into(), param, title: String::new(), font: json!({}), icons: vec![], double: None, long: None }
     }
 
     #[test]

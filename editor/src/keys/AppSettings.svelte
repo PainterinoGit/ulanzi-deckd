@@ -4,6 +4,7 @@
   import { api, ui } from "../lib/api.svelte";
   import { language, setLanguage, t, type Language } from "../lib/i18n";
   import type { Store } from "../lib/store.svelte";
+  import DeviceBar from "./DeviceBar.svelte";
 
   type Profile = { id: string; name: string };
   let { store }: { store: Store } = $props();
@@ -15,6 +16,12 @@
   const locked = $derived(busy || store.dirty || store.saving);
   // By name, so a row stays where it is when another profile is switched on.
   const rows = $derived([...profiles].sort((a, b) => a.name.localeCompare(b.name)));
+
+  // The profile the deck runs: the service lists the active one first with an empty id.
+  const active = $derived(profiles.find((p) => p.id === "") ?? profiles[0]);
+
+  let selected = $state("");
+  const chosen = $derived(profiles.find((p) => p.id === selected) ?? active);
 
   const say = (message: string, problem = false) => ((text = message), (bad = problem));
   /** One request; its problem is shown, a gone service is the banner's matter. */
@@ -86,27 +93,30 @@
     <h3>{t("profiles")}</h3>
     {#if store.dirty}<p class="hint">{t("profileDirty")}</p>{/if}
     {#if !profiles.some((p) => p.id === "")}<p class="hint">{t("profilesNone")}</p>{/if}
-    <ul>
-      {#each rows as p (p.name)}
-        <li data-profile={p.id}>
-          {#if renaming === p.id}
-            <input type="text" id="profile-renamed" aria-label={t("profileName")} maxlength="60" bind:value={renamed} />
-            <button type="button" id="profile-rename-yes" disabled={locked || !renamed.trim()} onclick={() => change("rename", { id: p.id, name: renamed })}>{t("save")}</button>
-            <button type="button" class="secondary" onclick={() => (renaming = null)}>{t("importNo")}</button>
-          {:else if deleting === p.id}
-            <span>{t("profileDeleteAsk", p.name)}</span>
-            <button type="button" class="danger" id="profile-delete-yes" disabled={locked} onclick={() => change("delete", { id: p.id })}>{t("delete")}</button>
-            <button type="button" class="secondary" onclick={() => (deleting = null)}>{t("importNo")}</button>
-          {:else}
-            <!-- One profile is always on: the switch only moves when the service has switched. -->
-            <label class="switch"><input type="checkbox" class="use" role="switch" checked={p.id === ""} disabled={locked}
-              onchange={(e) => { e.currentTarget.checked = p.id === ""; if (p.id !== "") change("switch", { id: p.id }); }}> <span>{p.name}</span></label>
-            <button type="button" class="secondary rename" disabled={locked} onclick={() => ((renaming = p.id), (renamed = p.name))}>{t("profileRename")}</button>
-            {#if p.id !== ""}<button type="button" class="secondary delete" disabled={locked} onclick={() => (deleting = p.id)}>{t("delete")}</button>{/if}
-          {/if}
-        </li>
-      {/each}
-    </ul>
+    <!-- The list picks the profile to manage; the one in use is marked and cannot be deleted. -->
+    {#if chosen}
+      <div class="field">
+        <label for="profile-select">{t("profiles")}</label>
+        <select id="profile-select" value={chosen.id} onchange={(e) => (selected = e.currentTarget.value)}>
+          {#each rows as p (p.id)}<option value={p.id}>{p.name}{p.id === active?.id ? " ✓" : ""}</option>{/each}
+        </select>
+      </div>
+      <div class="row" data-profile={chosen.id}>
+        {#if renaming === chosen.id}
+          <input type="text" id="profile-renamed" aria-label={t("profileName")} maxlength="60" bind:value={renamed} />
+          <button type="button" id="profile-rename-yes" disabled={locked || !renamed.trim()} onclick={() => change("rename", { id: chosen.id, name: renamed })}>{t("save")}</button>
+          <button type="button" class="secondary" onclick={() => (renaming = null)}>{t("importNo")}</button>
+        {:else if deleting === chosen.id}
+          <span>{t("profileDeleteAsk", chosen.name)}</span>
+          <button type="button" class="danger" id="profile-delete-yes" disabled={locked} onclick={() => change("delete", { id: chosen.id })}>{t("delete")}</button>
+          <button type="button" class="secondary" onclick={() => (deleting = null)}>{t("importNo")}</button>
+        {:else}
+          {#if chosen.id !== active?.id}<button type="button" class="use" disabled={locked} onclick={() => change("switch", { id: chosen.id })}>{t("profileUse")}</button>{/if}
+          <button type="button" class="secondary rename" disabled={locked} onclick={() => ((renaming = chosen.id), (renamed = chosen.name))}>{t("profileRename")}</button>
+          {#if chosen.id !== active?.id}<button type="button" class="secondary delete" disabled={locked} onclick={() => (deleting = chosen.id)}>{t("delete")}</button>{/if}
+        {/if}
+      </div>
+    {/if}
     {#if profiles.some((p) => p.id === "")}
       <div class="row">
         <input type="text" id="profile-new" aria-label={t("profileNew")} placeholder={t("profileNew")} maxlength="60" bind:value={newName} />
@@ -114,6 +124,12 @@
       </div>
     {/if}
     <div class="row"><button type="button" class="secondary" id="settings-import" disabled={locked} onclick={takeOver}>{t("importGo")} (Ulanzi)</button></div>
+
+    {#if store.doc}
+      <h3>{t("device")}</h3>
+      <DeviceBar {store} />
+      <p class="hint">{t("deviceHint")}</p>
+    {/if}
 
     <h3>{t("autostart")}</h3>
     <label class="switch"><input type="checkbox" id="settings-autostart" role="switch" checked={autostart} onchange={(e) => toggle("/api/autostart", { on: e.currentTarget.checked })}> <span>{t("autostartBox")}</span></label>

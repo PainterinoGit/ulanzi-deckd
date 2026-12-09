@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { addApp, removeApp } from "../src/lib/doc";
 import { addFolder, addKey, copyKey, deleteKey, deletePage, moveKey, pageTree, renamePage, SLOTS } from "../src/lib/doc";
 import { mergeParams, updateKey as changed } from "../src/lib/doc";
+import { carriesExtras, extraOk, FOLDER, parentOf } from "../src/lib/doc";
 import { sample as base } from "./sample";
 import { action, sample } from "./sample";
 
 describe("document operations", () => {
+  it("gives a program to one page only", () => {
+    const a = addApp(sample(), "sub", "Photoshop.exe");
+    expect(a.pages.sub.apps).toEqual(["Photoshop.exe"]);
+    const other = addFolder(a, "main", "2_2", "Other");
+    const b = addApp(other.doc, other.page, "photoshop.exe");
+    expect(b.pages[other.page].apps).toEqual(["photoshop.exe"]);
+    expect("apps" in b.pages.sub).toBe(false);
+    expect("apps" in removeApp(b, other.page, "photoshop.exe").pages[other.page]).toBe(false);
+  });
+
   it("offers the 13 keys, never the display", () => {
     expect(SLOTS).toHaveLength(13);
     expect(SLOTS).not.toContain("3_2");
@@ -96,5 +108,42 @@ describe("mergeParams", () => {
     const gone = structuredClone(saved);
     delete gone.pages.main.keys["1_0"];
     expect(mergeParams(saved, gone, theirs)).toBeNull();
+  });
+});
+
+describe("double and long press", () => {
+  const long = { action: FOLDER, param: { ProfileUUID: "deep" } };
+  /** "deep" is opened only by a long press on the program key. */
+  const doc = () => {
+    const d = sample();
+    d.pages.deep = { name: "Deep", keys: {} };
+    d.pages.sub.keys["1_0"] = { ...d.pages.main.keys["1_0"], long };
+    return d;
+  };
+
+  it("follows a folder that only a long press opens", () => {
+    expect(pageTree(doc())).toContainEqual({ id: "deep", depth: 2 });
+    expect(parentOf(doc(), "deep")).toBe("sub");
+  });
+
+  it("takes only the extra away with its page", () => {
+    const d = deletePage(doc(), "deep");
+    expect(d.pages.sub.keys["1_0"].title).toBe("Pad");
+    expect("long" in d.pages.sub.keys["1_0"]).toBe(false);
+  });
+
+  it("knows who may have them", () => {
+    const entry = (id: string, more = {}) => ({ ...action(id, {}, 1), ...more });
+    for (const id of [FOLDER, "com.ulanzi.ulanzideck.system.open"]) {
+      expect([carriesExtras(entry(id)), extraOk(entry(id))]).toEqual([true, true]);
+    }
+    expect(extraOk(entry("com.buzs.ulanzideck.discord.pushtotalk"))).toBe(false);
+    expect(carriesExtras(entry("com.buzs.ulanzideck.discord.pushtotalk"))).toBe(false);
+    expect(extraOk(entry("com.deckd.claude.allow"))).toBe(false);
+    expect(extraOk(entry("com.deckd.claude.deny"))).toBe(false);
+    const cpu = entry("com.ulanzi.ulanzistudio.sysmon.cpu", { display: true });
+    expect([carriesExtras(cpu), extraOk(cpu)]).toEqual([true, false]);
+    const plugin = entry("com.example.plugin.x", { group: "plugin:Example" });
+    expect([carriesExtras(plugin), extraOk(plugin), carriesExtras(undefined)]).toEqual([false, false, false]);
   });
 });

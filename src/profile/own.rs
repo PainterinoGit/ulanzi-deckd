@@ -1,5 +1,5 @@
 //! deckd's own profile: `profile.json` plus `icons/` in one folder, readable and editable by hand.
-use super::{ClockCfg, KeyDef, Page, Profile, Screen};
+use super::{ClockCfg, Extra, KeyDef, Page, Profile, Screen};
 use anyhow::Context;
 use crate::key::{KeyId, SCREEN};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,10 @@ struct File {
     clock_background: String,
     #[serde(default)]
     clock_folder: String,
+    #[serde(default)]
+    widgets: Vec<crate::widgets::Widget>,
+    #[serde(default)]
+    page_press: bool,
     font: Value,
     pages: BTreeMap<String, FilePage>,
 }
@@ -40,6 +44,10 @@ struct File {
 struct FilePage {
     #[serde(default)]
     name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    apps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<[i32; 2]>,
     #[serde(default)]
     keys: BTreeMap<String, FileKey>,
 }
@@ -56,6 +64,10 @@ struct FileKey {
     /// One per state, relative to the profile folder; "" = that state has no icon.
     #[serde(default)]
     icons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    double: Option<Extra>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    long: Option<Extra>,
 }
 
 fn default_brightness() -> u8 {
@@ -78,13 +90,13 @@ pub fn save(dir: &Path, p: &Profile, source: &str) -> anyhow::Result<()> {
         let mut keys = BTreeMap::new();
         for (k, d) in &page.keys {
             let icons = d.icons.iter().map(|i| relative(dir, i)).collect::<anyhow::Result<_>>()?;
-            keys.insert(k.to_string(), FileKey { action: d.action.clone(), param: d.param.clone(), title: d.title.clone(), font: d.font.clone(), icons });
+            keys.insert(k.to_string(), FileKey { action: d.action.clone(), param: d.param.clone(), title: d.title.clone(), font: d.font.clone(), icons, double: d.double.clone(), long: d.long.clone() });
         }
-        pages.insert(id.clone(), FilePage { name: page.name.clone(), keys });
+        pages.insert(id.clone(), FilePage { name: page.name.clone(), apps: page.apps.clone(), at: page.at, keys });
     }
     let file = File { version: VERSION, name: p.name.clone(), source: source.into(), start_page: p.start_page.clone(),
         brightness: p.brightness, clock: p.clock, standby_minutes: p.screen.standby_minutes,
-        standby_picture: relative(dir, &p.screen.standby_picture)?, clock_background: relative(dir, &p.screen.background)?, clock_folder: p.screen.clock_folder.clone(),
+        standby_picture: relative(dir, &p.screen.standby_picture)?, clock_background: relative(dir, &p.screen.background)?, clock_folder: p.screen.clock_folder.clone(), widgets: p.screen.widgets.clone(), page_press: p.screen.page_press,
         font: p.font.clone(), pages };
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(FILE), serde_json::to_string_pretty(&file)?)?;
@@ -390,13 +402,13 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
             }
             let icons = k.icons.iter().map(|i| inside(dir, i)).collect();
             let font = if k.font.is_null() { file.font.clone() } else { k.font };
-            keys.insert(key, KeyDef { action: k.action, param: k.param, title: k.title, font, icons });
+            keys.insert(key, KeyDef { action: k.action, param: k.param, title: k.title, font, icons, double: k.double, long: k.long });
         }
-        pages.insert(id, Page { name: page.name, keys });
+        pages.insert(id, Page { name: page.name, keys, apps: page.apps, at: page.at });
     }
     Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), clock: file.clock,
         screen: Screen { standby_minutes: file.standby_minutes, standby_picture: inside(dir, &file.standby_picture),
-            background: inside(dir, &file.clock_background), clock_folder: file.clock_folder },
+            background: inside(dir, &file.clock_background), clock_folder: file.clock_folder, widgets: file.widgets, page_press: file.page_press },
         font: file.font })
 }
 
@@ -448,10 +460,57 @@ mod tests {
       } } }
     }"#;
 
+    #[test]
+    fn extras_round_trip() {
+        use crate::profile::Extra;
+        let d = write("extras", JSON);
+        let mut p = load(&d).unwrap();
+        let slot = KeyId::parse("0_0").unwrap();
+        let key = p.pages.get_mut("a").unwrap().keys.get_mut(&slot).unwrap();
+        key.icons.clear();
+        key.double = Some(Extra { action: "com.ulanzi.ulanzideck.page.back".into(), param: serde_json::json!({}) });
+        save(&d, &p, "t").unwrap();
+        let text = std::fs::read_to_string(d.join(FILE)).unwrap();
+        assert!(text.contains("\"double\"") && !text.contains("\"long\""), "{text}");
+        assert_eq!(load(&d).unwrap().pages["a"].keys[&slot], p.pages["a"].keys[&slot]);
+    }
+
     fn write(tag: &str, text: &str) -> PathBuf {
         let d = temp(tag);
         std::fs::write(d.join(FILE), text).unwrap();
         d
+    }
+
+    #[test]
+    fn apps_survive_a_save_and_are_absent_without_a_rule() {
+        let dir = temp("own-apps");
+        std::fs::write(dir.join(FILE), JSON).unwrap();
+        let mut p = load(&dir).unwrap();
+        for k in p.pages.values_mut().flat_map(|pg| pg.keys.values_mut()) {
+            k.icons.clear();
+        }
+        save(&dir, &p, "test").unwrap();
+        assert!(!std::fs::read_to_string(dir.join(FILE)).unwrap().contains("\"apps\""));
+        p.pages.get_mut("a").unwrap().apps = vec!["Photoshop.exe".into()];
+        save(&dir, &p, "test").unwrap();
+        assert_eq!(load(&dir).unwrap().pages["a"].apps, ["Photoshop.exe"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_card_place_survives_a_save_and_is_absent_without_one() {
+        let dir = temp("own-at");
+        std::fs::write(dir.join(FILE), JSON).unwrap();
+        let mut p = load(&dir).unwrap();
+        for k in p.pages.values_mut().flat_map(|pg| pg.keys.values_mut()) {
+            k.icons.clear();
+        }
+        save(&dir, &p, "test").unwrap();
+        assert!(!std::fs::read_to_string(dir.join(FILE)).unwrap().contains("\"at\""));
+        p.pages.get_mut("a").unwrap().at = Some([10, -4]);
+        save(&dir, &p, "test").unwrap();
+        assert_eq!(load(&dir).unwrap().pages["a"].at, Some([10, -4]));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -36,10 +36,12 @@ impl ProfileInfo {
             .collect();
         folders.sort();
         folders.dedup();
+        // A section is needed even if only a double or long press uses the service.
+        let uses = |k: &crate::profile::KeyDef, f: &dyn Fn(&str) -> bool| k.actions().any(|(a, _)| f(a));
         ProfileInfo {
-            discord_keys: keys().filter(|k| k.action.starts_with(crate::actions::DISCORD)).count(),
-            obs_keys: keys().filter(|k| k.action.starts_with("com.ulanzi.ulanzideck.obsstudio.")).count(),
-            clip_key: keys().any(|k| k.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave"),
+            discord_keys: keys().filter(|k| uses(k, &|a| a.starts_with(crate::actions::DISCORD))).count(),
+            obs_keys: keys().filter(|k| uses(k, &|a| a.starts_with("com.ulanzi.ulanzideck.obsstudio."))).count(),
+            clip_key: keys().any(|k| uses(k, &|a| a == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave")),
             folders,
         }
     }
@@ -166,6 +168,11 @@ impl Api {
                 }
                 None => return bad_json(),
             },
+            ("GET", "/api/mcp") => Ok(self.mcp_json()),
+            ("POST", "/api/mcp") => match parsed().and_then(|v| v["on"].as_bool()) {
+                Some(on) => self.set_mcp(on).map(|()| self.mcp_json()),
+                None => return bad_json(),
+            },
             ("GET", "/api/voice") => Ok(self.voice.view(&self.config_path())),
             ("POST", "/api/voice") => match parsed() {
                 Some(v) => match self.voice.change(&self.config_path(), &v) {
@@ -241,6 +248,14 @@ impl Api {
             ("GET", "/api/plugins") => Ok(self.plugins.view()),
             ("GET", "/api/plugins/catalogue") => Ok(self.plugins.catalogue(false)),
             ("POST", "/api/plugins/catalogue") => Ok(self.plugins.catalogue(true)),
+            ("POST", "/api/plugins/pictures") => match parsed() {
+                Some(v) => {
+                    let text = |w: &serde_json::Value, k: &str| w[k].as_str().unwrap_or_default().to_string();
+                    let want: Vec<_> = v["want"].as_array().into_iter().flatten().map(|w| (text(w, "source"), text(w, "id"), text(w, "which"))).collect();
+                    Ok(self.plugins.pictures(&want))
+                }
+                None => return bad_json(),
+            },
             ("POST", p) if p.starts_with("/api/plugins/") => return self.plugin_change(&p["/api/plugins/".len()..], parsed()),
             ("POST", "/api/editor/plugin/close") => return self.plugin_pages.close(),
             ("POST", "/api/editor/plugin/open") => {
@@ -391,6 +406,20 @@ impl Api {
 
     fn config_path(&self) -> PathBuf {
         self.paths.deckd_dir.join("deckd.toml")
+    }
+
+    fn mcp_json(&self) -> serde_json::Value {
+        json!({"on": crate::config::load(&self.config_path()).mcp.enabled, "exe": self.paths.installed_exe.display().to_string()})
+    }
+
+    fn set_mcp(&self, on: bool) -> anyhow::Result<()> {
+        if on {
+            // Assistants get the installed copy, as Claude Code does.
+            self.copy_to_installed()?;
+        }
+        let mut c = crate::config::load_checked(&self.config_path()).map_err(anyhow::Error::msg)?;
+        c.mcp.enabled = on;
+        c.save(&self.config_path())
     }
 
     fn status_json(&mut self) -> serde_json::Value {
@@ -585,6 +614,20 @@ mod tests {
         dir: PathBuf,
         run_key: String,
     }
+    #[test]
+    fn extra_actions_count_for_the_setup_sections() {
+        let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
+        for k in p.pages.values_mut().flat_map(|pg| pg.keys.values_mut()) {
+            k.action = "com.ulanzi.ulanzideck.system.open".into();
+        }
+        let key = p.pages.values_mut().flat_map(|pg| pg.keys.values_mut()).next().unwrap();
+        let extra = |a: &str| Some(crate::profile::Extra { action: a.into(), param: serde_json::json!({}) });
+        key.double = extra(&format!("{}.mute", crate::actions::DISCORD));
+        key.long = extra("com.ulanzi.ulanzideck.obsstudio.replaybuffersave");
+        let info = ProfileInfo::of(&p);
+        assert_eq!((info.discord_keys, info.obs_keys, info.clip_key), (1, 1, true));
+    }
+
     impl Env {
         fn new(tag: &str) -> Self {
             let dir = std::env::temp_dir().join(format!("deckd-api-{}-{tag}", std::process::id()));
@@ -684,6 +727,23 @@ mod tests {
         let (_, v) = json(api.handle("POST", "/api/claude", br#"{"on":false}"#));
         assert_eq!(v["connected"], false);
         assert_eq!(api.handle("POST", "/api/claude", b"{}").0, 400);
+    }
+
+    #[test]
+    fn mcp_switch() {
+        let e = Env::new("mcp");
+        let mut api = e.api();
+        std::fs::write(&api.paths.current_exe, b"x").unwrap();
+        let (code, v) = json(api.handle("GET", "/api/mcp", b""));
+        assert_eq!((code, v["on"].as_bool()), (200, Some(false)));
+        assert!(v["exe"].as_str().unwrap().ends_with("deckd.exe"), "{v}");
+        let (code, v) = json(api.handle("POST", "/api/mcp", br#"{"on":true}"#));
+        assert_eq!((code, v["on"].as_bool()), (200, Some(true)), "{v}");
+        // The assistant starts the installed copy.
+        assert_eq!(std::fs::read(&api.paths.installed_exe).unwrap(), b"x");
+        assert!(crate::config::load(&api.config_path()).mcp.enabled);
+        assert_eq!(json(api.handle("POST", "/api/mcp", br#"{"on":false}"#)).1["on"], false);
+        assert_eq!(api.handle("POST", "/api/mcp", b"{}").0, 400);
     }
 
     #[test]
@@ -977,6 +1037,8 @@ mod tests {
         assert_eq!(api.handle("POST", "/api/plugins/remove", br#"{"id":"..\\.."}"#).0, 400);
         assert_eq!(api.handle("POST", "/api/plugins/install", br#"{"source":"ulanzi","id":"https://evil"}"#).0, 400);
         assert_eq!(api.handle("POST", "/api/plugins/nothing", b"{}").0, 404);
+        let (code, v) = json(api.handle("POST", "/api/plugins/pictures", br#"{"want":[{"source":"ulanzi","id":"https://evil","which":"icon"}]}"#));
+        assert_eq!((code, v["ulanzi https://evil icon"].as_str()), (200, Some("")));
         assert_eq!(api.handle("POST", "/api/plugins/enable", b"[").0, 400);
     }
 

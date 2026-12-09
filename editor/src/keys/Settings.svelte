@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api.svelte";
-  import { BACK, deleteKey, FOLDER, pageTree, updateKey, type Action, type Key } from "../lib/doc";
+  import { BACK, carriesExtras, deleteKey, extraOk, FOLDER, pageTree, updateKey, type Action, type Key } from "../lib/doc";
   import { groupName, t } from "../lib/i18n";
   import Icon from "../lib/Icon.svelte";
   import { icons, want } from "../lib/icons.svelte";
@@ -15,11 +15,30 @@
   const known = $derived(catalog.find((a) => a.id === key?.action));
   const states = $derived(Math.max(known?.states ?? 1, key?.icons?.length ?? 0, 1));
   let picking = $state<number | null>(null);
+  type Press = "press" | "double" | "long";
+  const PRESSES = [["press", "pressTap"], ["double", "pressDouble"], ["long", "pressLong"]] as const;
+  let pressed = $state<Press>("press");
   $effect(() => {
     store.page;
     selected;
     picking = null;
+    pressed = "press";
   });
+  const tab = $derived<Press>(carriesExtras(known) ? pressed : "press");
+  const extra = $derived(tab === "press" ? undefined : key?.[tab]);
+  const extraKnown = $derived(catalog.find((a) => a.id === extra?.action));
+  const extraGroups = $derived([...new Set(catalog.filter(extraOk).map((a) => a.group))]);
+  function setExtra(slot: "double" | "long", id: string) {
+    const next = catalog.find((a) => a.id === id);
+    const other = pageTree(store.doc!).find((p) => p.id !== store.page)?.id ?? store.page;
+    change((k) => {
+      if (!next) delete k[slot];
+      else k[slot] = { action: id, param: id === FOLDER ? { ProfileUUID: other } : structuredClone(next.defaults) };
+    });
+  }
+  /** Bound to the tab it is made for: a late answer must not land in the tab shown by then. */
+  const writeExtra = (slot: "double" | "long") => (patch: Record<string, unknown>, where?: string) =>
+    changeAt(where ?? here, (k) => { if (k[slot]) k[slot].param = { ...k[slot].param, ...patch }; });
   $effect(() => void want(key?.icons ?? []));
 
   const here = $derived(`${store.page}/${selected}`);
@@ -48,6 +67,7 @@
       k.param = structuredClone(next.defaults);
       // A plugin draws its own key: the old action's icon and name would stay in the editor.
       if (next.group.startsWith("plugin:")) (k.icons = []), (k.title = next.name);
+      if (!carriesExtras(next)) delete k.double, delete k.long;
     });
   }
   let dropFailed = $state("");
@@ -84,6 +104,33 @@
       <h2>{known ? known.name : key.action}</h2>
       <button type="button" class="secondary icon" id="s-delete" aria-label={t("delete")} title="{t('delete')} (Entf)" onclick={() => store.change(deleteKey(store.doc!, store.page, selected))}><Icon name="trash" /></button>
     </div>
+    {#if carriesExtras(known)}
+      <div class="tabs2 presses" role="tablist">
+        {#each PRESSES as [id, word] (id)}
+          <button type="button" role="tab" class="secondary" id="tab-{id}" aria-selected={tab === id} onclick={() => (pressed = id)}>{t(word)}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if tab !== "press"}
+      <div class="field"><label for="s-extra">{t("action")}</label>
+        <select id="s-extra" value={extra?.action ?? ""} onchange={(e) => setExtra(tab as "double" | "long", e.currentTarget.value)}>
+          <option value="">{t("noExtra")}</option>
+          {#if extra && !(extraKnown && extraOk(extraKnown))}<option value={extra.action}>{extra.action}</option>{/if}
+          {#each extraGroups as g (g)}
+            <optgroup label={groupName(g)}>{#each catalog.filter((a) => a.group === g && extraOk(a)) as a}<option value={a.id}>{a.name}</option>{/each}</optgroup>
+          {/each}
+        </select></div>
+      {#if extra?.action === FOLDER}
+        <div class="field"><label for="s-page">{t("targetPage")}</label>
+          <select id="s-page" value={extra.param?.ProfileUUID} onchange={(e) => writeExtra(tab as "double" | "long")({ ProfileUUID: e.currentTarget.value })}>
+            {#each pageTree(store.doc!) as p}<option value={p.id}>{store.doc!.pages[p.id].name || p.id.slice(0, 8)}</option>{/each}
+          </select></div>
+      {:else if extra && extraKnown}
+        {#each extraKnown.fields as f (selected + store.page + tab + extra.action + f.key)}
+          <Field field={f} param={extra.param} at={here} onchange={writeExtra(tab as "double" | "long")} />
+        {/each}
+      {/if}
+    {:else}
     {#if known && known.id !== FOLDER && known.id !== BACK}
       <div class="field"><label for="s-action">{t("action")}</label>
         <select id="s-action" value={key.action} onchange={(e) => setAction(e.currentTarget.value)}>
@@ -151,6 +198,7 @@
         <label>{t("size")}<input type="number" id="s-size" min="4" max="40" value={look.Size ?? 10} onchange={(e) => e.currentTarget.value && font("Size", Number(e.currentTarget.value))} /></label>
         <label>{t("colour")}<input type="color" id="s-colour" value={colour} onchange={(e) => font("Color", parseInt(e.currentTarget.value.slice(1), 16))} /></label>
       </div>
+    {/if}
     {/if}
   </section>
 {/if}

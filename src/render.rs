@@ -18,7 +18,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn def(icons: Vec<PathBuf>) -> KeyDef {
-        KeyDef { action: "x".into(), param: json!({}), title: "Apps".into(), font: json!({"Align": "top"}), icons }
+        KeyDef { action: "x".into(), param: json!({}), title: "Apps".into(), font: json!({"Align": "top"}), icons, double: None, long: None }
     }
 
     #[test]

@@ -9,11 +9,15 @@ export type Key = {
   param: Record<string, any>;
   font: Record<string, any>;
   icons: string[];
+  double?: Extra;
+  long?: Extra;
   [other: string]: any;
 };
-export type Page = { name: string; keys: Record<string, Key>; [other: string]: any };
-export type Clock = { view: "clock" | "date" | "stats" | "background" };
-export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number; standby_picture?: string; clock_background?: string; clock_folder?: string; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
+/** What a double or long press runs. */
+export type Extra = { action: string; param: Record<string, any> };
+export type Page = { name: string; apps?: string[]; at?: [number, number]; keys: Record<string, Key>; [other: string]: any };
+export type Clock = { view: "clock" | "date" | "stats" | "background" | "widgets" };
+export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number; standby_picture?: string; clock_background?: string; clock_folder?: string; widgets?: string[]; page_press?: boolean; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
 
 export type Field = {
   key: string;
@@ -27,6 +31,10 @@ export type Action = { id: string; group: string; name: string; states: number; 
 
 export const FOLDER = "com.ulanzi.ulanzideck.page.folder";
 export const BACK = "com.ulanzi.ulanzideck.page.back";
+
+// The same rules as catalog.rs: push-to-talk and plugins need the press and the release themselves.
+export const carriesExtras = (a?: Action): boolean => !!a && a.id !== "com.buzs.ulanzideck.discord.pushtotalk" && !a.group.startsWith("plugin:");
+export const extraOk = (a: Action): boolean => carriesExtras(a) && !a.display && a.id !== "com.deckd.claude.allow" && a.id !== "com.deckd.claude.deny";
 
 /** The wide display, picked in the grid like a key. */
 export const SCREEN = "3_2";
@@ -73,7 +81,7 @@ export function deleteKey(doc: Doc, page: string, slot: string): Doc {
   return edit(doc, (d) => void delete d.pages[page].keys[slot]);
 }
 
-function newKey(doc: Doc, action: string, title: string, param: Record<string, any>): Key {
+export function newKey(doc: Doc, action: string, title: string, param: Record<string, any>): Key {
   return { action, title, param: structuredClone(param), font: structuredClone(doc.font), icons: [] };
 }
 
@@ -111,6 +119,24 @@ export function renamePage(doc: Doc, id: string, name: string): Doc {
   return edit(doc, (d) => void (d.pages[id].name = name));
 }
 
+const without = (page: Page, exe: string) => {
+  const rest = (page.apps ?? []).filter((a) => a.toLowerCase() !== exe.toLowerCase());
+  if (rest.length) page.apps = rest;
+  else delete page.apps;
+};
+
+/** The deck shows this page while the program is in front; a program has one page. */
+export function addApp(doc: Doc, id: string, exe: string): Doc {
+  return edit(doc, (d) => {
+    Object.values(d.pages).forEach((p) => without(p, exe));
+    d.pages[id].apps = [...(d.pages[id].apps ?? []), exe];
+  });
+}
+
+export function removeApp(doc: Doc, id: string, exe: string): Doc {
+  return edit(doc, (d) => without(d.pages[id], exe));
+}
+
 /** Removes a page and the folder keys that open it. */
 export function deletePage(doc: Doc, id: string): Doc {
   if (id === doc.start_page) throw new Error("the start page stays");
@@ -119,12 +145,26 @@ export function deletePage(doc: Doc, id: string): Doc {
     for (const page of Object.values(d.pages)) {
       for (const [slot, key] of Object.entries(page.keys)) {
         if (key.action === FOLDER && key.param?.ProfileUUID === id) delete page.keys[slot];
+        else dropExtras(key, id);
       }
     }
   });
 }
 
-const targets = (page: Page) => SLOTS.map((s) => page.keys[s]).filter((k) => k?.action === FOLDER).map((k) => String(k.param?.ProfileUUID));
+const opens = (press: Extra | undefined, id: string) => press?.action === FOLDER && press.param?.ProfileUUID === id;
+
+/** Removes the double and long press that open this page. */
+export function dropExtras(key: Key, id: string) {
+  if (opens(key.double, id)) delete key.double;
+  if (opens(key.long, id)) delete key.long;
+}
+
+/** The pages any press of this key opens. */
+export function folderTargets(key: Key): string[] {
+  return [key, key.double, key.long].filter((p) => p?.action === FOLDER).map((p) => String(p!.param?.ProfileUUID));
+}
+
+const targets = (page: Page) => SLOTS.flatMap((s) => (page.keys[s] ? folderTargets(page.keys[s]) : []));
 
 /** Pages as folders open them, start page first; pages nothing opens come last. */
 export function pageTree(doc: Doc): { id: string; depth: number }[] {

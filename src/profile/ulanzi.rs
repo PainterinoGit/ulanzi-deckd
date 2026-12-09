@@ -79,6 +79,8 @@ pub fn load_active(ulanzi_root: &Path) -> anyhow::Result<Profile> {
                 title: first["Text"].as_str().unwrap_or_default().to_string(),
                 font: if first["Font"].is_null() { setting["Font"].clone() } else { first["Font"].clone() },
                 icons,
+                double: None,
+                long: None,
             });
         }
         pages.insert(page_dir.file_name().unwrap().to_string_lossy().into_owned(), page);

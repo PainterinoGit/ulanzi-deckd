@@ -7,11 +7,14 @@ mod claude;
 mod config;
 mod device;
 mod discord;
+mod foreground;
+mod gesture;
 mod guard;
 mod install;
 mod key;
 mod live;
 mod log;
+mod mcp;
 mod nav;
 mod obs;
 mod plugins;
@@ -28,6 +31,7 @@ mod update;
 mod twitch;
 mod voice;
 mod winio;
+mod widgets;
 mod window;
 
 use runner::{Runner, Step};
@@ -52,6 +56,13 @@ fn main() -> anyhow::Result<()> {
     // The guard of the default microphone: no log (only the service writes it), no single-instance lock.
     if std::env::args().nth(1).as_deref() == Some(voice::guard::OPTION) {
         voice::guard::run(std::io::stdin().lock(), voice::restore_windows_default);
+        return Ok(());
+    }
+    // An AI assistant runs this and talks over the pipes: no log and no single-instance lock.
+    if std::env::args().nth(1).as_deref() == Some(mcp::OPTION) {
+        // Without the variable there is no profile: never a relative folder, which a project could fill.
+        let dir = deckd_dir()?;
+        mcp::Server::new(dir).run(std::io::stdin().lock(), &mut std::io::stdout().lock());
         return Ok(());
     }
     // Claude Code runs these for its hooks and status line: they only talk to the running deckd.
@@ -548,8 +559,9 @@ fn run(status: status::Shared, tray: &std::sync::mpsc::Receiver<tray::TrayCmd>) 
 
     // shortcut: mixer keys are collected once; a mixer key added by a hand edit shows its state after a restart.
     let mics: Vec<String> = profile.pages.values().flat_map(|p| p.keys.values())
-        .filter(|k| k.action == "com.ulanzi.ulanzideck.obsstudio.audiomixer")
-        .filter_map(|k| k.param["sourceuuid"].as_str().filter(|u| !u.is_empty()).map(str::to_string))
+        .flat_map(|k| k.actions())
+        .filter(|(action, _)| *action == "com.ulanzi.ulanzideck.obsstudio.audiomixer")
+        .filter_map(|(_, param)| param["sourceuuid"].as_str().filter(|u| !u.is_empty()).map(str::to_string))
         .collect();
     let mut os = actions::WinOs::default();
     os.obs = Some(obs::client::ObsClient::start(Box::new(obs::client::obs_config), mics));
