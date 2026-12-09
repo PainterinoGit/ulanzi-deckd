@@ -244,6 +244,17 @@ impl Api {
             ("POST", "/api/editor/icon") => return self.editor.add_icon(body),
             ("POST", "/api/editor/icon-data") => return self.editor.icon_data(body),
             ("POST", "/api/editor/screen-picture") => return self.editor.add_screen_picture(body),
+            ("GET", p) if p.starts_with("/api/editor/secret/") => {
+                let id = &p["/api/editor/secret/".len()..];
+                Ok(json!({"set": crate::http_key::load_secret(&self.paths.deckd_dir, id).is_some()}))
+            }
+            ("POST", "/api/editor/secret") => match parsed() {
+                Some(v) => match crate::http_key::save_secret(&self.paths.deckd_dir, v["id"].as_str().unwrap_or_default(), v["value"].as_str().unwrap_or_default()) {
+                    Ok(()) => Ok(json!({})),
+                    Err(_) => return (400, json!({"error": "bad id"}).to_string()),
+                },
+                None => return bad_json(),
+            },
             ("POST", "/api/editor/press") => return self.press(parsed()),
             ("GET", "/api/plugins") => Ok(self.plugins.view()),
             ("GET", "/api/plugins/catalogue") => Ok(self.plugins.catalogue(false)),

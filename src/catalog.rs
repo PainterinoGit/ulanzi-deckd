@@ -139,6 +139,16 @@ fn build() -> Vec<Action> {
             path("program", "Programm oder Datei", "notepad")),
         action("com.ulanzi.ulanzideck.system.website", "system", "Webseite öffnen")
             .with(vec![field("Url", "Adresse", "url")], json!({"Url": ""}), json!({"Url": "https://example.org"})),
+        action(crate::http_key::ACTION, "system", "Web-Anfrage").with(
+            vec![
+                choice("Method", "Methode", &[("GET", "GET"), ("POST", "POST"), ("PUT", "PUT"), ("PATCH", "PATCH"), ("DELETE", "DELETE")]),
+                field("Url", "Adresse", "url"),
+                field("Body", "Inhalt", "text"),
+                field("Secret", "Header (Name: Wert, je Zeile)", "secret"),
+            ],
+            json!({"Method": "GET", "Url": "", "Body": "", "Secret": ""}),
+            json!({"Method": "POST", "Url": "https://example.org/hook", "Body": "{}", "Secret": ""}),
+        ),
         action("com.ulanzi.ulanzideck.system.hotkey", "system", "Tastenkombination")
             .with(vec![field("Hotkey", "Tasten", "hotkey")], json!({"Hotkey": ""}), json!({"Hotkey": "Win+Shift+S"})),
         action("com.ulanzi.ulanzideck.system.multimedia", "system", "Medientaste").with(

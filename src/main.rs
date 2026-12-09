@@ -10,6 +10,7 @@ mod discord;
 mod foreground;
 mod gesture;
 mod guard;
+mod http_key;
 mod install;
 mod key;
 mod live;

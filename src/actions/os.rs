@@ -60,6 +60,12 @@ pub trait Os {
     }
     /// Twitch stream marker + clip (only called while live); runs in the background.
     fn twitch_clip(&mut self) {}
+    /// HTTP key request; runs in the background (the header lines are read here).
+    fn http(&mut self, _r: crate::http_key::Request) {}
+    /// Finished HTTP requests since the last call: (tag, success).
+    fn http_results(&mut self) -> Vec<(String, bool)> {
+        Vec::new()
+    }
     /// The keys now on screen as (key, page, definition), and every action the profile uses.
     fn plugins_show(&mut self, _actions: &[String], _visible: &[(crate::key::KeyId, String, crate::profile::KeyDef)]) {}
     /// A key went down or up; true if a plugin has that key.
@@ -125,6 +131,7 @@ pub struct WinOs {
     /// None while the voice changer is switched off.
     pub voice: Option<crate::voice::Voice>,
     pub claude: Option<std::sync::Arc<crate::claude::Hub>>,
+    http: crate::http_key::Client,
 }
 
 /// False when Windows does not say: better a lit deck than a dead one.
@@ -219,6 +226,15 @@ impl Os for WinOs {
     }
     fn discord_events(&mut self) -> Vec<crate::discord::client::DiscordEvent> {
         self.discord.as_ref().map(|d| d.events()).unwrap_or_default()
+    }
+    fn http(&mut self, mut r: crate::http_key::Request) {
+        if let Some(dir) = std::env::var_os("APPDATA").map(|d| std::path::PathBuf::from(d).join("deckd")) {
+            r.headers = crate::http_key::load_secret(&dir, &r.tag).unwrap_or_default();
+        }
+        self.http.start(r);
+    }
+    fn http_results(&mut self) -> Vec<(String, bool)> {
+        self.http.results()
     }
     fn twitch_clip(&mut self) {
         if let Some(t) = &self.twitch {
