@@ -624,7 +624,7 @@ mod tests {
         // New moon 2026-02-17, full moon 2026-03-03.
         let new = moon_phase(Now { year: 2026, month: 2, day: 17, weekday: 2, hour: 12, minute: 0, utc_offset: 60 });
         let full = moon_phase(Now { year: 2026, month: 3, day: 3, weekday: 2, hour: 12, minute: 0, utc_offset: 60 });
-        assert!(new < 0.03 || new > 0.97, "{new}");
+        assert!(!(0.03..=0.97).contains(&new), "{new}");
         assert!((full - 0.5).abs() < 0.04, "{full}");
     }
 

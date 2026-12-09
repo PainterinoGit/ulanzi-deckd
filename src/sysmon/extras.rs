@@ -49,9 +49,12 @@ pub fn battery() -> Option<(f64, bool)> {
     Some((f64::from(s.BatteryLifePercent), s.ACLineStatus == 1))
 }
 
-/// Devices that report a battery level to Windows (Bluetooth mice, headsets, controllers): (instance id, name, percent).
+/// A device with a battery: (instance id, name, percent).
+pub type BatteryDevice = (String, String, u8);
+
+/// Devices that report a battery level to Windows (Bluetooth mice, headsets, controllers).
 /// One entry per name: a Bluetooth device often shows up as several nodes.
-pub fn battery_devices() -> Vec<(String, String, u8)> {
+pub fn battery_devices() -> Vec<BatteryDevice> {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
     use windows_sys::Win32::Foundation::DEVPROPKEY;
     use windows_sys::core::GUID;
@@ -62,7 +65,7 @@ pub fn battery_devices() -> Vec<(String, String, u8)> {
     if set as isize == -1 {
         return Vec::new();
     }
-    let mut out: Vec<(String, String, u8)> = Vec::new();
+    let mut out: Vec<BatteryDevice> = Vec::new();
     let mut data: SP_DEVINFO_DATA = unsafe { std::mem::zeroed() };
     data.cbSize = std::mem::size_of::<SP_DEVINFO_DATA>() as u32;
     let mut i = 0;
@@ -103,7 +106,7 @@ pub struct Extras {
     playing: Arc<Mutex<Option<Playing>>>,
     /// Smoothed load per program, so the order does not jump from one second to the next.
     top_avg: HashMap<String, f64>,
-    devices: Option<(Instant, Vec<(String, String, u8)>)>,
+    devices: Option<(Instant, Vec<BatteryDevice>)>,
     playing_busy: Arc<AtomicBool>,
     cpu_seen: HashMap<u32, (u64, Instant)>,
 }
