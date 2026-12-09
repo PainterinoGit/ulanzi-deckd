@@ -13,6 +13,8 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(5);
 /// How often the Ton key re-reads Windows mute (catches keyboard mute keys).
 pub const MUTE_POLL: Duration = Duration::from_millis(500);
 const MUTE_ACTION: &str = "com.ulanzi.ulanzistudio.sysmon.mute";
+/// How long an HTTP key shows its tick or cross.
+const HTTP_SHOWN: Duration = Duration::from_secs(2);
 const SYSMON: &str = "com.ulanzi.ulanzistudio.sysmon.";
 
 #[derive(Debug, PartialEq)]
@@ -46,6 +48,10 @@ pub struct Runner {
     /// Stopwatch, timer and counter state per place in the widget list.
     widget_state: std::collections::HashMap<usize, crate::widgets::State>,
     widget_shown: Option<crate::device::KeyView>,
+    /// HTTP keys: tag -> (success, when the answer came); shown as a tick or cross for two seconds.
+    http_done: std::collections::HashMap<String, (bool, Instant)>,
+    /// The clock of the HTTP keys' views: moves only in `tick_http`, so a change shows as a difference.
+    http_now: Instant,
     /// Timer keys as last drawn by tick_timers (only changed ones are sent).
     timer_shown: Vec<(KeyId, KeyView)>,
     /// Push to talk is held: any key release ends it (also after a page change).
@@ -216,7 +222,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_state: Default::default(), widget_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_state: Default::default(), widget_shown: None, http_done: Default::default(), http_now: Instant::now(), timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -401,8 +407,39 @@ impl Runner {
                 let hist = self.history.get(m).map(Vec::as_slice).unwrap_or_default();
                 crate::sysmon::view::metric_view(m, self.metric(m), hist, self.metrics.vram_total, &def.font)
             }
+            crate::http_key::ACTION => {
+                let tag = match def.param["Secret"].as_str().unwrap_or_default() {
+                    "" => def.param["Url"].as_str().unwrap_or_default(),
+                    s => s,
+                };
+                match self.http_done.get(tag) {
+                    Some((ok, at)) if self.http_now.saturating_duration_since(*at) < HTTP_SHOWN => KeyView { text: if *ok { "✓" } else { "✗" }.into(), ..key_view(def, 0) },
+                    _ => key_view(def, 0),
+                }
+            }
             _ => key_view(def, 0),
         }
+    }
+
+    /// Takes the answers of HTTP keys and redraws the keys whose tick or cross appeared or ran out.
+    fn tick_http(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
+        let answers = os.http_results();
+        if answers.is_empty() && self.http_done.is_empty() {
+            return Ok(());
+        }
+        let before = self.page_views();
+        self.http_now = Instant::now();
+        for (tag, ok) in answers {
+            self.http_done.insert(tag, (ok, self.http_now));
+        }
+        let after = self.page_views();
+        let now = self.http_now;
+        self.http_done.retain(|_, (_, at)| now.saturating_duration_since(*at) < HTTP_SHOWN);
+        let changed: Vec<_> = after.into_iter().filter(|v| !before.contains(v)).collect();
+        if !changed.is_empty() {
+            self.deck.as_mut().expect("connected").update_keys(&changed)?;
+        }
+        Ok(())
     }
 
     fn metric(&self, m: &str) -> Option<f64> {
@@ -919,6 +956,7 @@ impl Runner {
         self.apply_events(obs, discord)?;
         self.poll_plugins(os)?;
         self.tick_timers()?;
+        self.tick_http(os)?;
         self.tick_dashboard(os)?;
         self.tick_widgets()?;
         if alive_due {
@@ -1961,6 +1999,22 @@ mod tests {
         let m = mock.borrow();
         assert_eq!(m.shown.len(), 2);
         assert!(m.shown[1].iter().any(|(_, v)| v.text == "Antigravity"));
+    }
+
+    #[test]
+    fn http_key_shows_tick_then_its_own_picture() {
+        let (mut r, _mock, _opens) = setup();
+        let def = crate::profile::KeyDef { action: crate::http_key::ACTION.into(), param: serde_json::json!({"Url": "http://x/", "Secret": ""}),
+            title: "Hook".into(), font: serde_json::json!({}), icons: vec![], double: None, long: None };
+        assert_eq!(r.view(&def).text, "Hook");
+        let t = Instant::now();
+        r.http_done.insert("http://x/".into(), (true, t));
+        r.http_now = t;
+        assert_eq!(r.view(&def).text, "✓");
+        r.http_done.insert("http://x/".into(), (false, t));
+        assert_eq!(r.view(&def).text, "✗");
+        r.http_now = t + HTTP_SHOWN;
+        assert_eq!(r.view(&def).text, "Hook");
     }
 
     #[test]

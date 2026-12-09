@@ -23,6 +23,20 @@
     }).catch(() => {});
   });
 
+  // Header lines are secret: they go to an encrypted file, the profile only keeps the id.
+  let saved = $state(false);
+  $effect(() => {
+    if (field.type !== "secret" || !value) { saved = false; return; }
+    api("GET", `/api/editor/secret/${value}`).then((r) => (saved = !!r.data.set)).catch(() => {});
+  });
+  async function saveSecret(e: Event & { currentTarget: HTMLTextAreaElement }) {
+    const text = e.currentTarget.value;
+    const id = String(value) || crypto.randomUUID().replaceAll("-", "");
+    await api("POST", "/api/editor/secret", { id, value: text });
+    saved = text.trim() !== "";
+    e.currentTarget.value = "";
+    if (!value) onchange({ [field.key]: id });
+  }
   const set = (v: unknown) => onchange({ [field.key]: v });
   function pick(v: string) {
     const item = items?.find((i) => i.value === v);
@@ -52,6 +66,8 @@
       {#if value !== "" && !items.some((i) => i.value === value)}<option value={String(value)}>{stored}</option>{/if}
       {#each items as i}<option value={i.value}>{i.label}</option>{/each}
     </select>
+  {:else if field.type === "secret"}
+    <textarea {id} rows="3" spellcheck="false" placeholder={saved ? t("secretSet") : "Authorization: Bearer ..."} onchange={saveSecret}></textarea>
   {:else if field.type === "hotkey"}
     <Hotkey {id} {value} onchange={set} />
   {:else if field.type === "number"}

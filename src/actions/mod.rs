@@ -135,6 +135,17 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
             };
             os.obs(kind, data)
         }
+        crate::http_key::ACTION => {
+            let url = p("Url");
+            os.http(crate::http_key::Request {
+                tag: if p("Secret").is_empty() { url.to_string() } else { p("Secret").to_string() },
+                method: if p("Method").is_empty() { "GET".into() } else { p("Method").to_string() },
+                url: url.to_string(),
+                body: p("Body").to_string(),
+                headers: String::new(),
+            });
+            return Outcome::Done;
+        }
         a if a.starts_with(DISCORD) => match discord_cmd(&a[DISCORD.len()..], &key.param) {
             Some(c) => {
                 os.discord(c);
