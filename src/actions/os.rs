@@ -96,7 +96,7 @@ pub trait Os {
     /// The deck is gone: nobody can let go of a held plugin key any more.
     fn plugins_release(&mut self) {}
     /// System metrics for the dashboard keys.
-    fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
+    fn sample_metrics(&mut self, _wants: crate::sysmon::extras::Wants) -> Option<crate::sysmon::sample::Metrics> {
         None
     }
 }
@@ -171,8 +171,8 @@ impl Os for WinOs {
     fn obs_events(&mut self) -> Vec<crate::obs::ObsEvent> {
         self.obs.as_ref().map(|c| c.events()).unwrap_or_default()
     }
-    fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
-        Some(self.sysmon.sample())
+    fn sample_metrics(&mut self, wants: crate::sysmon::extras::Wants) -> Option<crate::sysmon::sample::Metrics> {
+        Some(self.sysmon.sample(wants))
     }
     fn plugins_show(&mut self, actions: &[String], visible: &[(crate::key::KeyId, String, crate::profile::KeyDef)]) {
         if let Some(h) = &mut self.plugins {

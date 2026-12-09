@@ -22,6 +22,25 @@ pub enum Widget {
     Stopwatch,
     /// A press adds one, two quick presses reset.
     Counter,
+    /// Battery charge (a PC without a battery shows a dash).
+    Battery,
+    /// Volume of the default playback device.
+    Volume,
+    /// Round trip to the internet, in ms.
+    Latency,
+    /// The three programs that use the most CPU.
+    Top,
+    /// GPU temperature (Windows gives the CPU temperature only through drivers deckd does not ship).
+    Temps,
+    /// Title and artist of what plays now.
+    Playing,
+}
+
+impl Widget {
+    /// Shows values from the sampler (`Metrics`), so the sampler must run while it is on screen.
+    pub fn needs_metrics(self) -> bool {
+        matches!(self, Widget::System | Widget::Battery | Widget::Volume | Widget::Latency | Widget::Top | Widget::Temps | Widget::Playing)
+    }
 }
 
 /// One entry of the widget list: a kind plus its options. A bare kind name in the profile stays valid.
@@ -155,8 +174,67 @@ pub fn key_view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::s
 
 /// A line that shrinks until it fits `maxw` pixels (about 0.58 of the size per character).
 fn fit(y: u16, size: u16, fill: &str, s: &str, maxw: u16) -> String {
-    let n = s.chars().count().max(1) as u16;
-    line(98, y, size.min(maxw * 100 / (n * 58)).max(10), fill, s)
+    fit_at(98, y, size, fill, s, maxw)
+}
+
+fn fit_at(x: u16, y: u16, size: u16, fill: &str, s: &str, maxw: u16) -> String {
+    // u32 and a cap: a media title is outside text, and 65536 characters would wrap u16 to a zero divisor.
+    let n = s.chars().count().clamp(1, 1000) as u32;
+    let size = u32::from(size).min(u32::from(maxw) * 100 / (n * 58)).max(10) as u16;
+    line(x, y, size, fill, &s.chars().take(80).collect::<String>())
+}
+
+/// Label, value and bar fill (0 to 1; none = no bar) of the widgets that read the sampler.
+fn rows(kind: Widget, m: &crate::sysmon::sample::Metrics) -> Vec<(String, String, Option<f64>)> {
+    use crate::config::tr;
+    let dash = || "-".to_string();
+    let pct = |v: Option<f64>| v.map_or_else(dash, |v| format!("{v:.0}%"));
+    match kind {
+        Widget::Battery => vec![(tr("Akku", "Battery").into(), pct(m.battery) + if m.charging { tr(" lädt", " charging") } else { "" }, m.battery.map(|v| v / 100.0))],
+        Widget::Volume => vec![(tr("Ton", "Volume").into(), if m.muted { tr("Stumm", "Muted").into() } else { pct(m.volume) }, (!m.muted).then_some(m.volume).flatten().map(|v| v / 100.0))],
+        Widget::Latency => vec![("Ping".into(), m.latency.map_or_else(dash, |v| format!("{v:.0} ms")), m.latency.map(|v| v / 200.0))],
+        Widget::Temps => vec![("GPU".into(), m.gputemp.map_or_else(dash, |v| format!("{v:.0} °C")), m.gputemp.map(|v| v / 100.0))],
+        Widget::Top if m.top.is_empty() => vec![(tr("Läuft…", "Loading…").into(), String::new(), None)],
+        Widget::Top => m.top.iter().map(|(n, v)| (n.chars().take(10).collect(), format!("{v:.0}%"), Some(v / 100.0))).collect(),
+        Widget::Playing => match &m.playing {
+            Some((title, artist)) => vec![(title.chars().take(80).collect(), String::new(), None), (artist.chars().take(80).collect(), String::new(), None)],
+            None => vec![(tr("Nichts läuft", "Nothing playing").into(), String::new(), None)],
+        },
+        _ => Vec::new(),
+    }
+}
+
+fn gauges_narrow(kind: Widget, m: &crate::sysmon::sample::Metrics) -> String {
+    let rows = rows(kind, m);
+    let step = 58u16;
+    let top = 98 - step * (rows.len() as u16).saturating_sub(1) / 2;
+    rows.iter().enumerate().map(|(i, (label, value, frac))| {
+        let y = top + step * i as u16;
+        match frac {
+            Some(f) => {
+                let w = (f.clamp(0.0, 1.0) * 150.0) as u16;
+                fit(y, 24, "#ffffff", &format!("{label} {value}"), 176)
+                    + &format!(r##"<rect x="23" y="{b}" width="150" height="14" rx="5" fill="#ffffff" fill-opacity="0.12"/><rect x="23" y="{b}" width="{w}" height="14" rx="5" fill="{ACCENT}"/>"##, b = y + 8)
+            }
+            None => fit(y, if i == 0 { 30 } else { 24 }, if i == 0 { "#ffffff" } else { ACCENT }, label, 176),
+        }
+    }).collect()
+}
+
+fn gauges_wide(kind: Widget, m: &crate::sysmon::sample::Metrics) -> String {
+    let rows = rows(kind, m);
+    let step = 188 / rows.len().max(1) as u16;
+    rows.iter().enumerate().map(|(i, (label, value, frac))| {
+        let y = 8 + step * i as u16 + step / 2 + 12;
+        match frac {
+            Some(f) => {
+                let w = (f.clamp(0.0, 1.0) * 220.0) as u16;
+                fit_at(85, y, 28, "#ffffff", label, 140) + &fit_at(420, y, 28, "#ffffff", value, 100)
+                    + &format!(r##"<rect x="160" y="{b}" width="220" height="24" rx="6" fill="#ffffff" fill-opacity="0.12"/><rect x="160" y="{b}" width="{w}" height="24" rx="6" fill="{ACCENT}"/>"##, b = y - 20)
+            }
+            None => fit_at(229, y + 6, if i == 0 { 44 } else { 32 }, if i == 0 { "#ffffff" } else { ACCENT }, label, 420),
+        }
+    }).collect()
 }
 
 fn narrow(item: &Item, now: Now, load: &crate::sysmon::sample::Metrics, live: Live) -> String {
@@ -191,6 +269,7 @@ fn narrow(item: &Item, now: Now, load: &crate::sysmon::sample::Metrics, live: Li
             let top = 98 - step * (rows.len() as u16).saturating_sub(1) / 2;
             rows.iter().enumerate().map(|(i, (name, time))| fit(top + step * i as u16 - 6, 22, ACCENT, name, 176) + &fit(top + step * i as u16 + 24, 34, "#ffffff", time, 176)).collect()
         }
+        k @ (Widget::Battery | Widget::Volume | Widget::Latency | Widget::Top | Widget::Temps | Widget::Playing) => gauges_narrow(k, load),
         Widget::System => [("CPU", load.cpu), ("RAM", load.ram), ("GPU", load.gpu)].iter().enumerate().map(|(i, (name, v))| {
             let y = 46 + 58 * i as u16;
             let w = (v.unwrap_or(0.0).clamp(0.0, 100.0) * 1.5) as u16;
@@ -218,6 +297,7 @@ fn wide(item: &Item, now: Now, load: &crate::sysmon::sample::Metrics, live: Live
         Widget::Moon => moon(now),
         Widget::Countdown => countdown(&item.target, now),
         Widget::World => world(&item.zones, now),
+        k @ (Widget::Battery | Widget::Volume | Widget::Latency | Widget::Top | Widget::Temps | Widget::Playing) => gauges_wide(k, load),
         Widget::System => system(load),
         Widget::Timer => timer(item.minutes, live),
         Widget::Stopwatch => big(&clock_hms(live.elapsed.as_secs()), if live.running { ACCENT } else { "#ffffff" }),
@@ -496,7 +576,7 @@ mod tests {
         let mut item = Item::from(Widget::Calendar);
         item.target = "2026-12-24 18:00".into();
         item.zones = vec!["Tokyo +9".into(), "New York -5".into()];
-        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Countdown, Widget::World, Widget::System, Widget::Timer, Widget::Stopwatch, Widget::Counter] {
+        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Countdown, Widget::World, Widget::System, Widget::Timer, Widget::Stopwatch, Widget::Counter, Widget::Battery, Widget::Volume, Widget::Latency, Widget::Top, Widget::Temps, Widget::Playing] {
             item.kind = w;
             let v = view(&item, at(10, 15), &font, &Default::default(), Live::default());
             let (ext, bytes) = v.icon.expect("a picture");
@@ -509,7 +589,7 @@ mod tests {
         let mut item = Item::from(Widget::Calendar);
         item.target = "2026-12-24 18:00".into();
         item.zones = vec!["Tokyo +9".into(), "New York -5".into(), "London 0".into()];
-        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Countdown, Widget::World, Widget::System, Widget::Timer, Widget::Stopwatch, Widget::Counter] {
+        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Countdown, Widget::World, Widget::System, Widget::Timer, Widget::Stopwatch, Widget::Counter, Widget::Battery, Widget::Volume, Widget::Latency, Widget::Top, Widget::Temps, Widget::Playing] {
             item.kind = w;
             let v = key_view(&item, at(10, 15), &serde_json::Value::Null, &Default::default(), Live { count: 123, ..Default::default() });
             if let Some(dir) = std::env::var_os("DECKD_DUMP") {
@@ -571,5 +651,25 @@ mod tests {
         c.press(Widget::Counter, t0 + Duration::from_millis(2200));
         assert_eq!(c.live(t0).count, 0);
         assert_eq!(timer(1, Live { elapsed: Duration::from_secs(61), ..Default::default() }).matches("Done").count() + timer(1, Live { elapsed: Duration::from_secs(61), ..Default::default() }).matches("Fertig").count(), 1);
+    }
+
+    #[test]
+    fn sampler_widgets_show_their_value_or_a_dash() {
+        crate::config::set_language("en");
+        let m = crate::sysmon::sample::Metrics { battery: Some(85.0), charging: true, volume: Some(40.0), muted: true, latency: Some(23.4), top: vec![("chrome".into(), 12.0)], playing: Some(("Song".into(), "Band".into())), ..Default::default() };
+        assert_eq!(rows(Widget::Battery, &m)[0].1, "85% charging");
+        assert_eq!(rows(Widget::Volume, &m)[0].1, "Muted");
+        assert_eq!(rows(Widget::Latency, &m)[0].1, "23 ms");
+        assert_eq!(rows(Widget::Top, &m)[0].0, "chrome");
+        assert_eq!(rows(Widget::Playing, &m).len(), 2);
+        let none = crate::sysmon::sample::Metrics::default();
+        assert_eq!(rows(Widget::Battery, &none)[0].1, "-");
+        assert_eq!(rows(Widget::Temps, &none)[0].1, "-");
+    }
+
+    #[test]
+    fn a_huge_title_does_not_overflow() {
+        let long = "x".repeat(65_536);
+        assert!(fit_at(98, 50, 40, "#fff", &long, 176).len() < 1000);
     }
 }

@@ -58,6 +58,10 @@ pub struct Runner {
     http_done: std::collections::HashMap<String, (bool, Instant)>,
     /// The clock of the HTTP keys' views: moves only in `tick_http`, so a change shows as a difference.
     http_now: Instant,
+    /// Steps of sequence keys that wait for their time.
+    seq_due: Vec<(Instant, crate::profile::KeyDef)>,
+    /// Which step a toggle sequence runs next, by its settings; two keys with the same steps share it.
+    seq_turn: std::collections::HashMap<String, usize>,
     /// Timer keys as last drawn by tick_timers (only changed ones are sent).
     timer_shown: Vec<(KeyId, KeyView)>,
     /// Push to talk is held: any key release ends it (also after a page change).
@@ -244,7 +248,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_state: Default::default(), widget_shown: None, key_widgets: Default::default(), kw_down: None, kw_shown: Vec::new(), kw_last: None, http_done: Default::default(), http_now: Instant::now(), timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_state: Default::default(), widget_shown: None, key_widgets: Default::default(), kw_down: None, kw_shown: Vec::new(), kw_last: None, http_done: Default::default(), http_now: Instant::now(), seq_due: Vec::new(), seq_turn: Default::default(), timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -454,7 +458,7 @@ impl Runner {
     fn wait_input(&mut self, os: &mut dyn Os) -> anyhow::Result<Option<Incoming>> {
         let now = Instant::now();
         let base = READ_TIMEOUT;
-        let longest = self.gestures.deadline().map_or(base, |d| d.saturating_duration_since(now).min(base));
+        let longest = self.gestures.deadline().into_iter().chain(self.seq_due.iter().map(|d| d.0)).min().map_or(base, |d| d.saturating_duration_since(now).min(base));
         let until = now + longest;
         loop {
             let sliced = os.plugins_active();
@@ -521,6 +525,36 @@ impl Runner {
             }
             _ => key_view(def, 0),
         }
+    }
+
+    /// Runs the steps a press of a sequence key names now and queues those that wait.
+    fn run_sequence(&mut self, def: &crate::profile::KeyDef, os: &mut dyn Os) -> anyhow::Result<()> {
+        let dice = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        let turn = self.seq_turn.entry(def.param.to_string()).or_default();
+        let now = Instant::now();
+        for (after, step) in crate::sequence::plan(&def.param, turn, dice) {
+            if step.action.is_empty() {
+                continue;
+            }
+            let step = crate::profile::KeyDef { action: step.action, param: step.param, title: String::new(), font: serde_json::json!({}), icons: vec![], double: None, long: None };
+            if after.is_zero() {
+                self.fire(step, os)?;
+            } else {
+                self.seq_due.push((now + after, step));
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs the queued steps whose time has come.
+    fn tick_sequences(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
+        let now = Instant::now();
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.seq_due).into_iter().partition(|(at, _)| *at <= now);
+        self.seq_due = later;
+        for (_, step) in due {
+            self.fire(step, os)?;
+        }
+        Ok(())
     }
 
     /// Takes the answers of HTTP keys and redraws the keys whose tick or cross appeared or ran out.
@@ -601,17 +635,27 @@ impl Runner {
 
     /// Samples while a dashboard key or the load display is on screen and redraws the keys whose look changed.
     fn tick_dashboard(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
-        let on_page = self.profile.pages.get(self.nav.current())
-            .is_some_and(|p| p.keys.values().any(|k| k.action.starts_with(SYSMON) && k.action != MUTE_ACTION));
-        let on_page = on_page || self.profile.pages.get(self.nav.current())
-            .is_some_and(|p| p.keys.values().any(|k| k.action == crate::widgets::ACTION && crate::widgets::items_of(&k.param).iter().any(|w| w.kind == crate::widgets::Widget::System)));
+        // What is on screen decides what is sampled; the slow values (ping, programs, media) only when shown.
+        let mut wants = crate::sysmon::extras::Wants::default();
+        let mut shown = |w: crate::widgets::Widget| { wants.add(w); w.needs_metrics() };
+        let mut on_page = false;
+        if let Some(p) = self.profile.pages.get(self.nav.current()) {
+            for k in p.keys.values() {
+                on_page |= k.action.starts_with(SYSMON) && k.action != MUTE_ACTION;
+                if k.action == crate::widgets::ACTION {
+                    for w in crate::widgets::items_of(&k.param) {
+                        on_page |= shown(w.kind);
+                    }
+                }
+            }
+        }
         let on_display = self.profile.clock.view == crate::profile::ClockView::Stats;
         let on_widget = self.profile.clock.view == crate::profile::ClockView::Widgets && !self.asleep
-            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| w.kind == crate::widgets::Widget::System);
+            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| shown(w.kind));
         if !(on_page || on_display || on_widget) || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
             return Ok(());
         }
-        let Some(m) = os.sample_metrics() else { return Ok(()) };
+        let Some(m) = os.sample_metrics(wants) else { return Ok(()) };
         self.last_sample = Some(Instant::now());
         let before = self.page_views();
         self.metrics = m;
@@ -890,6 +934,9 @@ impl Runner {
 
     /// Runs a pressed key's action and shows what it changed.
     fn fire(&mut self, def: crate::profile::KeyDef, os: &mut dyn Os) -> anyhow::Result<()> {
+        if def.action == crate::sequence::ACTION {
+            return self.run_sequence(&def, os);
+        }
         // Clip key while live: also a Twitch marker + clip (plan 3b); offline only the OBS replay.
         if def.action == "com.ulanzi.ulanzideck.obsstudio.replaybuffersave" && self.obs.stream {
             os.twitch_clip();
@@ -955,6 +1002,7 @@ impl Runner {
         // Locked PC: the standby picture at once and silence, as Ulanzi Studio does; keys do nothing meanwhile.
         if os.locked() {
             self.gestures.clear();
+            self.seq_due.clear();
             if !self.asleep {
                 if std::mem::take(&mut self.ptt_held) {
                     os.discord(crate::discord::client::Cmd::Ptt(false));
@@ -1092,6 +1140,7 @@ impl Runner {
         self.poll_plugins(os)?;
         self.tick_timers()?;
         self.tick_http(os)?;
+        self.tick_sequences(os)?;
         self.tick_dashboard(os)?;
         self.tick_key_widgets()?;
         self.tick_widgets()?;
@@ -1284,7 +1333,7 @@ mod tests {
     impl Os for DashOs {
         fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
-        fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
+        fn sample_metrics(&mut self, _: crate::sysmon::extras::Wants) -> Option<crate::sysmon::sample::Metrics> {
             self.samples += 1;
             Some(crate::sysmon::sample::Metrics { cpu: Some(10.0 * self.samples as f64), ..Default::default() })
         }
@@ -1747,6 +1796,21 @@ mod tests {
         let shown = mock.borrow().shown.len();
         drive(&mut r, &mock, &mut os, Some(DeckEvent::KeyUp(FIRST)));
         assert_eq!((os.opened.len(), mock.borrow().shown.len(), r.nav.current()), (0, shown, other.as_str()));
+    }
+
+    #[test]
+    fn sequence_runs_now_what_has_no_pause_and_later_the_rest() {
+        let steps = json!([{"action": "com.ulanzi.ulanzideck.system.open", "param": {"Path": "x"}}, {"action": "com.ulanzi.ulanzideck.system.open", "param": {"Path": "y"}, "wait": 60000}]);
+        let seq = crate::profile::KeyDef { action: crate::sequence::ACTION.into(), param: json!({"Mode": "all", "Steps": steps}), ..opener("s") };
+        let (mut r, _mock, mut os) = gesture_setup(seq.clone());
+        r.fire(seq, &mut os).unwrap();
+        assert_eq!(os.opened, ["x"]);
+        assert_eq!(r.seq_due.len(), 1);
+        r.tick_sequences(&mut os).unwrap();
+        assert_eq!(os.opened, ["x"], "not yet");
+        r.seq_due[0].0 = Instant::now() - Duration::from_secs(1);
+        r.tick_sequences(&mut os).unwrap();
+        assert_eq!((os.opened.clone(), r.seq_due.len()), (vec!["x".to_string(), "y".to_string()], 0));
     }
 
     #[test]

@@ -143,6 +143,12 @@ fn volume() -> anyhow::Result<IAudioEndpointVolume> {
     Ok(unsafe { default_device()?.Activate(CLSCTX_ALL, None)? })
 }
 
+/// (percent, muted) of the default playback device.
+pub fn get_volume() -> anyhow::Result<(f64, bool)> {
+    let v = volume()?;
+    Ok(unsafe { (f64::from(v.GetMasterVolumeLevelScalar()?) * 100.0, v.GetMute()?.as_bool()) })
+}
+
 pub fn get_mute() -> anyhow::Result<bool> {
     Ok(unsafe { volume()?.GetMute()?.as_bool() })
 }

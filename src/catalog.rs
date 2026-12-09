@@ -140,6 +140,14 @@ fn build() -> Vec<Action> {
             path("program", "Programm oder Datei", "notepad")),
         action("com.ulanzi.ulanzideck.system.website", "system", "Webseite öffnen")
             .with(vec![field("Url", "Adresse", "url")], json!({"Url": ""}), json!({"Url": "https://example.org"})),
+        action(crate::sequence::ACTION, "system", "Aktionsfolge").with(
+            vec![
+                choice("Mode", "Ablauf", &[("all", "Alle nacheinander"), ("random", "Eine zufällige"), ("toggle", "Abwechselnd (je Druck eine)")]),
+                field("Steps", "Schritte", "steps"),
+            ],
+            json!({"Mode": "all", "Steps": []}),
+            json!({"Mode": "all", "Steps": [{"action": "com.ulanzi.ulanzideck.system.website", "param": {"Url": "https://example.org"}, "wait": 0}]}),
+        ),
         action(crate::http_key::ACTION, "system", "Web-Anfrage").with(
             vec![
                 choice("Method", "Methode", &[("GET", "GET"), ("POST", "POST"), ("PUT", "PUT"), ("PATCH", "PATCH"), ("DELETE", "DELETE")]),
