@@ -148,10 +148,10 @@ fn widget_actions() -> Vec<Action> {
         options.extend(zones.iter().map(|(v, n)| Opt { value: v.as_str(), label: n }));
         Field { options, ..field(key, label, "choice") }
     };
-    let kinds: [(&str, &str); 15] = [
+    let kinds: [(&str, &str); 14] = [
         ("calendar", "Kalender"), ("words", "Uhr in Worten"), ("moon", "Mondphase"), ("countdown", "Countdown"), ("world", "Weltzeituhren"),
         ("system", "Auslastung"), ("timer", "Timer"), ("stopwatch", "Stoppuhr"), ("counter", "Zähler"), ("battery", "Akku"),
-        ("volume", "Lautstärke"), ("latency", "Ping"), ("top", "Top-Programme"), ("temps", "Temperatur"), ("playing", "Läuft gerade"),
+        ("volume", "Lautstärke"), ("latency", "Ping"), ("top", "Top-Programme"), ("playing", "Läuft gerade"),
     ];
     kinds.iter().map(|&(kind, name)| {
         let id: &'static str = Box::leak(format!("{}{kind}", crate::widgets::PREFIX).into_boxed_str());

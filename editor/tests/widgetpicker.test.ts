@@ -22,6 +22,6 @@ describe("widget library", () => {
     const all = document.querySelectorAll("button.tile").length;
     await fireEvent.input(document.querySelector("input[type=search]")!, { target: { value: "zzz" } });
     expect(document.querySelectorAll("button.tile").length).toBe(0);
-    expect(all).toBe(15);
+    expect(all).toBe(14);
   });
 });

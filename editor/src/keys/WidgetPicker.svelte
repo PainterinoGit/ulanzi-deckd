@@ -9,7 +9,7 @@
   const GROUPS: [string, string[]][] = [
     ["time", ["calendar", "words", "moon", "world", "countdown"]],
     ["tools", ["timer", "stopwatch", "counter"]],
-    ["system", ["system", "top", "temps", "battery", "volume", "latency"]],
+    ["system", ["system", "top", "battery", "volume", "latency"]],
     ["media", ["playing"]],
   ];
   let search = $state("");
