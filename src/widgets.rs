@@ -178,8 +178,10 @@ fn fit(y: u16, size: u16, fill: &str, s: &str, maxw: u16) -> String {
 }
 
 fn fit_at(x: u16, y: u16, size: u16, fill: &str, s: &str, maxw: u16) -> String {
-    let n = s.chars().count().max(1) as u16;
-    line(x, y, size.min(maxw * 100 / (n * 58)).max(10), fill, s)
+    // u32 and a cap: a media title is outside text, and 65536 characters would wrap u16 to a zero divisor.
+    let n = s.chars().count().clamp(1, 1000) as u32;
+    let size = u32::from(size).min(u32::from(maxw) * 100 / (n * 58)).max(10) as u16;
+    line(x, y, size, fill, &s.chars().take(80).collect::<String>())
 }
 
 /// Label, value and bar fill (0 to 1; none = no bar) of the widgets that read the sampler.
@@ -195,7 +197,7 @@ fn rows(kind: Widget, m: &crate::sysmon::sample::Metrics) -> Vec<(String, String
         Widget::Top if m.top.is_empty() => vec![(tr("Läuft…", "Loading…").into(), String::new(), None)],
         Widget::Top => m.top.iter().map(|(n, v)| (n.chars().take(10).collect(), format!("{v:.0}%"), Some(v / 100.0))).collect(),
         Widget::Playing => match &m.playing {
-            Some((title, artist)) => vec![(title.clone(), String::new(), None), (artist.clone(), String::new(), None)],
+            Some((title, artist)) => vec![(title.chars().take(80).collect(), String::new(), None), (artist.chars().take(80).collect(), String::new(), None)],
             None => vec![(tr("Nichts läuft", "Nothing playing").into(), String::new(), None)],
         },
         _ => Vec::new(),
@@ -663,5 +665,11 @@ mod tests {
         let none = crate::sysmon::sample::Metrics::default();
         assert_eq!(rows(Widget::Battery, &none)[0].1, "-");
         assert_eq!(rows(Widget::Temps, &none)[0].1, "-");
+    }
+
+    #[test]
+    fn a_huge_title_does_not_overflow() {
+        let long = "x".repeat(65_536);
+        assert!(fit_at(98, 50, 40, "#fff", &long, 176).len() < 1000);
     }
 }
