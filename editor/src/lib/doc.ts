@@ -28,7 +28,7 @@ export type Field = {
   list?: string;
   also?: Record<string, string>;
 };
-export type Action = { id: string; group: string; name: string; states: number; fields: Field[]; defaults: Record<string, any>; example: Record<string, any>; display: boolean; drawn?: { icon: string; title: string } };
+export type Action = { id: string; group: string; name: string; states: number; fields: Field[]; defaults: Record<string, any>; example: Record<string, any>; display: boolean; family?: string; drawn?: { icon: string; title: string } };
 
 export const FOLDER = "com.ulanzi.ulanzideck.page.folder";
 export const BACK = "com.ulanzi.ulanzideck.page.back";

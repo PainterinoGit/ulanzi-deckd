@@ -49,6 +49,9 @@ pub struct Action {
     pub example: Value,
     /// Shows a live value and does nothing on press.
     pub display: bool,
+    /// Variants of one thing (the voice effects, the system readings) are listed once under this name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<&'static str>,
     /// For keys deckd draws itself (their stored icon is never shown): what the deck shows, for the editor.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drawn: Option<Drawn>,
@@ -68,7 +71,7 @@ fn list(key: &'static str, label: &'static str, list: &'static str, also: Value)
 }
 
 fn action(id: &'static str, group: &'static str, name: &'static str) -> Action {
-    Action { id, group, name, states: 1, fields: vec![], defaults: json!({}), example: json!({}), display: false, drawn: None }
+    Action { id, group, name, states: 1, fields: vec![], defaults: json!({}), example: json!({}), display: false, family: None, drawn: None }
 }
 
 impl Action {
@@ -84,7 +87,22 @@ impl Action {
 
 pub fn catalog() -> &'static [Action] {
     static ALL: OnceLock<Vec<Action>> = OnceLock::new();
-    ALL.get_or_init(build)
+    ALL.get_or_init(|| build().into_iter().map(|a| Action { family: family_of(a.id), ..a }).collect())
+}
+
+/// The list shows one entry per family; the settings pick the variant.
+fn family_of(id: &str) -> Option<&'static str> {
+    const OBS: &str = "com.ulanzi.ulanzideck.obsstudio.";
+    const DISCORD: &str = "com.buzs.ulanzideck.discord.";
+    Some(match id.strip_prefix(OBS).or_else(|| id.strip_prefix(DISCORD)).unwrap_or(id) {
+        "record" | "recordpause" | "replaybuffersave" | "addchapter" if id.starts_with(OBS) => "Aufnahme und Replay",
+        "sceneitem" | "filter" | "audiomixer" if id.starts_with(OBS) => "OBS-Quelle",
+        "pushtotalk" | "togglepushtotalk" => "Push-to-Talk",
+        "togglevideo" | "togglescreenshare" => "Kamera und Bildschirm",
+        _ if id.starts_with("com.deckd.voice.") => "Stimme",
+        _ if id.starts_with("com.ulanzi.ulanzistudio.sysmon.") && id != "com.ulanzi.ulanzistudio.sysmon.mute" => "Messwert",
+        _ => return None,
+    })
 }
 
 /// A key with this action may have a double and a long press: not push-to-talk and plugins, which need
@@ -451,7 +469,7 @@ mod english {
         let words = include_str!("../editor/src/lib/i18n.en.ts");
         for a in super::catalog() {
             let labels = a.fields.iter().flat_map(|f| std::iter::once(f.label).chain(f.options.iter().map(|o| o.label)));
-            for text in std::iter::once(a.name).chain(labels).filter(|t| t.parse::<u32>().is_err()) {
+            for text in std::iter::once(a.name).chain(a.family).chain(labels).filter(|t| t.parse::<u32>().is_err()) {
                 assert!(words.contains(&format!("\"{text}\": ")), "no English for {text:?} in i18n.en.ts");
             }
         }

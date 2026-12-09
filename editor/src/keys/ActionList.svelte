@@ -4,8 +4,10 @@
 
   let { catalog, onadd }: { catalog: Action[]; onadd: (a: Action) => void } = $props();
   let search = $state("");
-  const found = $derived(catalog.filter((a) => a.id !== "com.deckd.widget" && `${a.name} ${groupName(a.group)}`.toLowerCase().includes(search.trim().toLowerCase())));
-  const groups = $derived([...new Set(found.map((a) => a.group))]);
+  const found = $derived(catalog.filter((a) => a.id !== "com.deckd.widget" && `${a.name} ${a.family ?? ""} ${groupName(a.group)}`.toLowerCase().includes(search.trim().toLowerCase())));
+  // The variants of a family share one entry; the settings pick the variant.
+  const listed = $derived(found.filter((a, i) => !a.family || found.findIndex((b) => b.family === a.family) === i));
+  const groups = $derived([...new Set(listed.map((a) => a.group))]);
 </script>
 
 <section class="actions panel" aria-label={t("addAction")}>
@@ -16,8 +18,8 @@
   {#each groups as g (g)}
     <h3>{groupName(g)}</h3>
     <ul>
-      {#each found.filter((a) => a.group === g) as a (a.id)}
-        <li><button type="button" class="item" data-action={a.id} draggable="true" ondragstart={(e) => e.dataTransfer?.setData("text/plain", `action:${a.id}`)} onclick={() => onadd(a)}>{a.name}</button></li>
+      {#each listed.filter((a) => a.group === g) as a (a.id)}
+        <li><button type="button" class="item" data-action={a.id} draggable="true" ondragstart={(e) => e.dataTransfer?.setData("text/plain", `action:${a.id}`)} onclick={() => onadd(a)}>{a.family ?? a.name}</button></li>
       {/each}
     </ul>
   {:else}

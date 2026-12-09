@@ -94,6 +94,9 @@
       k.icons = list;
     });
   }
+  /** The first variant of a family stands for it in the action list. */
+  const rep = (id: string) => { const f = catalog.find((a) => a.id === id)?.family; return f ? catalog.find((a) => a.family === f)!.id : id; };
+  const variants = $derived(known?.family ? catalog.filter((a) => a.family === known.family) : []);
   /** The groups of the actions in catalog order: the dropdown shows what belongs together. */
   const groups = $derived([...new Set(catalog.filter((a) => a.id !== FOLDER).map((a) => a.group))]);
 </script>
@@ -133,11 +136,17 @@
     {:else}
     {#if known && known.id !== FOLDER && known.id !== BACK}
       <div class="field"><label for="s-action">{t("action")}</label>
-        <select id="s-action" value={key.action} onchange={(e) => setAction(e.currentTarget.value)}>
+        <select id="s-action" value={rep(key.action)} onchange={(e) => setAction(e.currentTarget.value)}>
           {#each groups as g (g)}
-            <optgroup label={groupName(g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER && (a.id !== "com.deckd.widget" || key.action === a.id)) as a}<option value={a.id}>{a.name}</option>{/each}</optgroup>
+            <optgroup label={groupName(g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER && (a.id !== "com.deckd.widget" || key.action === a.id) && rep(a.id) === a.id) as a}<option value={a.id}>{a.family ?? a.name}</option>{/each}</optgroup>
           {/each}
         </select></div>
+      {#if variants.length}
+        <div class="field"><label for="s-variant">{t("variant")}</label>
+          <select id="s-variant" value={key.action} onchange={(e) => setAction(e.currentTarget.value)}>
+            {#each variants as a}<option value={a.id}>{a.name}</option>{/each}
+          </select></div>
+      {/if}
     {/if}
 
     {#if key.action === FOLDER}
