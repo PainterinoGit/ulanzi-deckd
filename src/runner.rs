@@ -287,7 +287,7 @@ impl Runner {
         use crate::setup::plugin_page::Ask;
         let Ask::Open { page, key, action, origin } = ask else {
             os.plugins_close_page();
-            return Ok(Vec::new());
+            return Ok((Vec::new(), serde_json::Value::Null));
         };
         // Without the deck nothing listens to the plugins.
         if self.deck.is_none() {
@@ -298,7 +298,7 @@ impl Runner {
             os.plugins_close_page();
             return Err("notrunning");
         };
-        os.plugins_open_page(&page, key, def, &origin).map_err(|_| "notrunning")
+        os.plugins_open_page(&page, key, def, &origin).map(|ports| (ports, def.param.clone())).map_err(|_| "notrunning")
     }
 
     /// Settings plugins saved, for the caller to write into the profile file.
@@ -651,7 +651,7 @@ impl Runner {
         }
         let on_display = self.profile.clock.view == crate::profile::ClockView::Stats;
         let on_widget = self.profile.clock.view == crate::profile::ClockView::Widgets && !self.asleep
-            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| shown(w));
+            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(shown);
         if !(on_page || on_display || on_widget) || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
             return Ok(());
         }
@@ -2172,8 +2172,8 @@ mod tests {
         os.pages.clear();
         turn(&mut r, &mock, &mut os, None);
         assert_eq!(r.plugin_page(&mut os, ask("dev.deckd.test.demo.old")), Err("notrunning"), "the key has another action");
-        assert_eq!(r.plugin_page(&mut os, ask(PLUGIN)), Ok(vec![4711]));
-        assert_eq!(r.plugin_page(&mut os, Ask::Close), Ok(vec![]));
+        assert_eq!(r.plugin_page(&mut os, ask(PLUGIN)).map(|a| a.0), Ok(vec![4711]));
+        assert_eq!(r.plugin_page(&mut os, Ask::Close).map(|a| a.0), Ok(vec![]));
         os.pages.remove(0);
         assert_eq!(os.pages, [format!("{page} {PK} {PLUGIN} o"), "close".to_string()]);
         // A key that went or changed takes its open page along.

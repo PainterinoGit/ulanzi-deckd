@@ -1,8 +1,8 @@
 //! Runs the plugins the profile uses and keeps their pictures. Without one: no server, no process, no fonts.
 use super::icon::{Job, Painter};
-use super::proto::{self, Ctx, Entry, Msg};
+use super::proto::{self, Ctx, Entry, Msg, Picture};
 use super::server::{From, Server};
-use super::{browser, native, process, store, Plugin};
+use super::{browser, elgato, native, process, store, Plugin};
 use crate::device::KeyView;
 use crate::key::KeyId;
 use crate::profile::KeyDef;
@@ -164,6 +164,10 @@ pub struct Host {
     unsaved_global: std::collections::BTreeSet<String>,
     global_written: Option<Instant>,
     pressed: HashMap<KeyId, (String, Ctx, Value)>,
+    /// Which state an Elgato key is in, per key place and action.
+    states: HashMap<(String, String), usize>,
+    /// Pictures made between two polls.
+    fresh: Vec<(KeyId, String, KeyView)>,
 }
 
 impl Drop for Host {
@@ -212,7 +216,7 @@ impl Host {
         Host {
             spawn: spawn(node), root, found: Vec::new(), enabled: Default::default(), actions: None,
             running: BTreeMap::new(), past: HashMap::new(), warned: Default::default(), server: None, painter: None, shown: Vec::new(), visible: Vec::new(), editing: None, flushed: None, page_opened: None, page_urls: 0, page_seen: None, views: HashMap::new(),
-            settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(),
+            settings: HashMap::new(), saving: HashMap::new(), global: HashMap::new(), unsaved_global: Default::default(), global_written: None, pressed: HashMap::new(), states: HashMap::new(), fresh: Vec::new(),
         }
     }
 
@@ -230,9 +234,58 @@ impl Host {
         self.settings.get(&(s.plugin.clone(), s.ctx.actionid.clone())).unwrap_or(&s.def.param).clone()
     }
 
+    fn elgato(&self, plugin: &str) -> bool {
+        self.running.get(plugin).is_some_and(|r| r.plugin.elgato)
+    }
+
+    fn state(&self, s: &Shown) -> usize {
+        self.states.get(&(s.ctx.actionid.clone(), s.ctx.action.clone())).copied().unwrap_or(0)
+    }
+
+    /// The message in the words the plugin speaks.
+    fn words(&self, plugin: &str, message: String) -> Vec<String> {
+        if !self.elgato(plugin) {
+            return vec![message];
+        }
+        elgato::outgoing(&message, |id| self.shown.iter().chain(self.editing.as_ref()).find(|s| s.ctx.actionid == id).map_or(0, |s| self.state(s)))
+    }
+
     fn send(&self, plugin: &str, message: String) {
         if let Some(server) = &self.server {
-            server.send(plugin, message);
+            for m in self.words(plugin, message) {
+                server.send(plugin, m);
+            }
+        }
+    }
+
+    /// An Elgato key shows the picture of its state without being asked; a picture the user gave the key wins.
+    fn show_state(&mut self, s: &Shown) {
+        let state = self.state(s);
+        let mut view = key_view(&s.def, state);
+        if view.icon.is_some() {
+            if let Some(before) = self.views.get(&s.ctx.actionid) {
+                view.text = before.text.clone();
+            }
+            self.views.insert(s.ctx.actionid.clone(), view.clone());
+            self.fresh.push((s.key, s.ctx.action.clone(), view));
+        } else if let (Some(r), Some(painter)) = (self.running.get(&s.plugin), &self.painter) {
+            painter.draw(Job { actionid: s.ctx.actionid.clone(), plugin: r.plugin.clone(), action: s.ctx.action.clone(), picture: Picture::State(state), text: None });
+        }
+    }
+
+    /// How many states the key's action has, and whether a press switches them.
+    fn states_of(&self, s: &Shown) -> (usize, bool) {
+        let action = self.running.get(&s.plugin).and_then(|r| r.plugin.actions.iter().find(|a| a.uuid == s.ctx.action));
+        action.map_or((0, false), |a| (a.states.len(), a.toggles))
+    }
+
+    fn set_state(&mut self, s: &Shown, state: usize) {
+        if state >= self.states_of(s).0 {
+            return;
+        }
+        self.states.insert((s.ctx.actionid.clone(), s.ctx.action.clone()), state);
+        if self.shown.iter().any(|k| k.ctx == s.ctx) {
+            self.show_state(s);
         }
     }
 
@@ -390,6 +443,10 @@ impl Host {
             // Not connected yet: the keys are added when it is.
             self.send(&s.plugin, proto::add(&s.ctx, &self.param(s)));
         }
+        let came: Vec<Shown> = self.shown.iter().filter(|n| !old.iter().any(|o| same(o, n)) && self.elgato(&n.plugin)).cloned().collect();
+        for s in came {
+            self.show_state(&s);
+        }
     }
 
     fn tell_settings(&self, s: &Shown) {
@@ -402,8 +459,18 @@ impl Host {
     }
 
     fn send_page(&self, message: String) {
+        let plugin = self.editing.as_ref().map(|e| e.plugin.as_str()).unwrap_or_default();
         if let Some(server) = &self.server {
-            server.send_page(message);
+            for m in self.words(plugin, message) {
+                server.send_page(m);
+            }
+        }
+    }
+
+    /// Elgato plugins are told when their settings page comes and goes.
+    fn tell_page(&self, s: &Shown, cmd: &str) {
+        if self.elgato(&s.plugin) {
+            self.send(&s.plugin, json!({"cmd": cmd, "uuid": s.ctx.action, "actionid": s.ctx.actionid}).to_string());
         }
     }
 
@@ -493,6 +560,12 @@ impl Host {
         // To the key that was pressed, even if the page changed meanwhile.
         let Some((plugin, ctx, param)) = self.pressed.remove(&key) else { return false };
         self.send(&plugin, proto::event("keyup", &ctx, &param));
+        if let Some(s) = self.known(&plugin, &ctx.actionid).filter(|s| s.ctx.action == ctx.action) {
+            let (count, toggles) = self.states_of(&s);
+            if toggles {
+                self.set_state(&s, (self.state(&s) + 1) % count);
+            }
+        }
         true
     }
 
@@ -563,6 +636,7 @@ impl Host {
         if let Some(server) = &self.server {
             server.close_page();
         }
+        self.tell_page(&edited, "pageGone");
         if !self.shown.iter().any(|s| s.ctx.actionid == edited.ctx.actionid) {
             self.send(&edited.plugin, proto::clear(std::slice::from_ref(&edited.ctx)));
         }
@@ -576,6 +650,7 @@ impl Host {
             Msg::Connected { .. } => {
                 self.send_page(proto::add(&s.ctx, &self.param(&s)));
                 self.send_page(self.settings_message(&s));
+                self.tell_page(&s, "pageShown");
             }
             Msg::ToPlugin { payload, .. } => self.send(&s.plugin, proto::to_plugin(&s.ctx, &payload)),
             Msg::GetSettings { ctx } if own(&ctx) => self.send_page(self.settings_message(&s)),
@@ -620,7 +695,7 @@ impl Host {
     }
 
     pub fn poll(&mut self, now: Instant) -> Poll {
-        let mut out = Poll::default();
+        let mut out = Poll { views: std::mem::take(&mut self.fresh), ..Default::default() };
         self.watch(now);
         if self.page_seen.as_ref().is_some_and(|(_, at)| now.saturating_duration_since(*at) > PAGE_KEPT) {
             self.close_page();
@@ -636,6 +711,9 @@ impl Host {
                 Msg::Connected { .. } => {
                     let Some(r) = self.running.get_mut(&plugin) else { continue };
                     r.connected = true;
+                    if let (true, Some(server)) = (r.plugin.elgato, &self.server) {
+                        server.send(&plugin, elgato::device_connected());
+                    }
                     let off_screen = self.editing.iter().filter(|e| !self.shown.iter().any(|s| s.ctx.actionid == e.ctx.actionid));
                     for s in self.shown.iter().chain(off_screen).filter(|s| s.plugin == plugin) {
                         self.send(&plugin, proto::add(&s.ctx, &self.param(s)));
@@ -696,6 +774,16 @@ impl Host {
                 Msg::ToPlugin { .. } => {}
                 // The D200 has nothing to show for it.
                 Msg::Alert { .. } => {}
+                Msg::Image { actionid, picture } => {
+                    let Some(s) = self.known(&plugin, &actionid) else { continue };
+                    let picture = picture.unwrap_or_else(|| Picture::State(self.state(&s)));
+                    newest.insert(actionid, (plugin.clone(), Entry { ctx: s.ctx, picture, text: None }));
+                }
+                Msg::SetState { actionid, state } => {
+                    if let Some(s) = self.known(&plugin, &actionid) {
+                        self.set_state(&s, state);
+                    }
+                }
                 Msg::Title { actionid, text } => {
                     let Some(s) = self.known(&plugin, &actionid) else { continue };
                     let mut view = self.views.get(&actionid).cloned().unwrap_or_else(|| key_view(&s.def, 0));
@@ -720,7 +808,12 @@ impl Host {
             if picture.is_some() {
                 view.icon = picture;
             }
-            view.text = job.text.unwrap_or_else(|| s.def.title.clone());
+            // Elgato sends pictures and titles apart: a picture leaves the title alone.
+            match job.text {
+                Some(text) => view.text = text,
+                None if !job.plugin.elgato => view.text = s.def.title.clone(),
+                None => {}
+            }
             if self.views.get(&job.actionid) != Some(&view) {
                 self.views.insert(job.actionid, view.clone());
                 out.views.push((s.key, s.ctx.action.clone(), view));
@@ -890,6 +983,124 @@ mod tests {
             all = settle(h);
         }
         all
+    }
+
+    const SD: &str = "com.x.sd";
+    const TOGGLE: &str = "com.x.sd.toggle";
+
+    /// The same host with an Elgato plugin that has one action with two states, and its key on screen.
+    fn elgato_host(tag: &str) -> (Host, Plug, String) {
+        let (mut h, _) = host(tag);
+        let dir = h.root.join("com.x.sd.sdPlugin");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("app.js"), "").unwrap();
+        for (file, colour) in [("off.svg", "#000"), ("on.svg", "#fff")] {
+            std::fs::write(dir.join(file), format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><rect width="72" height="72" fill="{colour}"/></svg>"#)).unwrap();
+        }
+        std::fs::write(dir.join("manifest.json"), json!({"CodePath": "app.js", "Actions": [{"UUID": TOGGLE, "States": [{"Image": "off"}, {"Image": "on"}]}]}).to_string()).unwrap();
+        std::fs::write(h.root.join("state.json"), json!({"enabled": [SD]}).to_string()).unwrap();
+        let key = KeyDef { action: TOGGLE.into(), ..def() };
+        h.show(&[TOGGLE.to_string()], &[(K, "page".into(), key)], Instant::now());
+        let port = h.port().unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut p = Plug(tungstenite::client(format!("ws://127.0.0.1:{port}"), tcp).unwrap().0);
+        p.say(json!({"event": "registerPlugin", "uuid": SD}));
+        (h, p, proto::actionid("page", "0_0"))
+    }
+
+    #[test]
+    fn an_elgato_key_shows_its_state_and_toggles() {
+        let (mut h, mut p, id) = elgato_host("host-elgato");
+        let first = drawn(&mut h).views.pop().expect("the manifest picture").2;
+        assert_eq!((first.text.as_str(), first.icon.is_some()), ("T", true));
+        // The key was already on screen: its willAppear from before the connection is lost, this one counts.
+        assert_eq!(p.hear()["event"], "deviceDidConnect");
+        let appear = p.hear();
+        assert_eq!((appear["event"].as_str(), appear["context"].as_str(), &appear["payload"]["settings"]), (Some("willAppear"), Some(id.as_str()), &json!({"n": 1})));
+
+        assert!(h.press(K, true) && h.press(K, false));
+        assert_eq!(p.hear()["event"], "keyDown");
+        let up = p.hear();
+        assert_eq!((up["event"].as_str(), up["payload"]["state"].as_u64()), (Some("keyUp"), Some(0)), "no run, the old state");
+        let second = drawn(&mut h).views.pop().expect("the other state").2;
+        assert_ne!(second.icon, first.icon);
+
+        p.say(json!({"event": "setTitle", "context": id, "payload": {"title": "mine"}}));
+        assert_eq!(drawn(&mut h).views.pop().unwrap().2.text, "mine");
+        p.say(json!({"event": "setState", "context": id, "payload": {"state": 0}}));
+        let back = drawn(&mut h).views.pop().unwrap().2;
+        assert_eq!((back.text.as_str(), &back.icon), ("mine", &first.icon), "a picture leaves the title alone");
+
+        p.say(json!({"event": "setSettings", "context": id, "payload": {"n": 2}}));
+        assert_eq!(settle(&mut h).saves[0].param, json!({"n": 2}));
+        p.say(json!({"event": "getSettings", "context": id}));
+        settle(&mut h);
+        let told = p.hear();
+        assert_eq!((told["event"].as_str(), &told["payload"]["settings"]), (Some("didReceiveSettings"), &json!({"n": 2})));
+    }
+
+    #[test]
+    fn an_elgato_plugin_and_its_settings_page_talk() {
+        let (mut h, mut p, id) = elgato_host("host-elgato-page");
+        settle(&mut h);
+        assert_eq!((p.hear()["event"].as_str(), p.hear()["event"].as_str()), (Some("deviceDidConnect"), Some("willAppear")));
+        let key = KeyDef { action: TOGGLE.into(), ..def() };
+        let port = h.open_page("page", K, &key, ORIGIN).unwrap()[0];
+        let mut page = knock(port, ORIGIN);
+        page.say(json!({"event": "registerPropertyInspector", "uuid": id}));
+        settle(&mut h);
+        let first: Vec<Value> = (0..2).map(|_| page.hear()).collect();
+        assert!(first.iter().any(|m| m["event"] == "didReceiveSettings" && m["payload"]["settings"] == json!({"n": 1})), "{first:?}");
+        let shown = p.hear();
+        assert_eq!((shown["event"].as_str(), shown["context"].as_str()), (Some("propertyInspectorDidAppear"), Some(id.as_str())));
+
+        page.say(json!({"event": "sendToPlugin", "action": TOGGLE, "context": id, "payload": {"ask": 1}}));
+        settle(&mut h);
+        assert_eq!(p.hear(), json!({"event": "sendToPlugin", "action": TOGGLE, "context": id, "device": "deckd", "payload": {"ask": 1}}));
+        p.say(json!({"event": "sendToPropertyInspector", "context": id, "payload": {"answer": 2}}));
+        settle(&mut h);
+        assert_eq!(page.hear(), json!({"event": "sendToPropertyInspector", "action": TOGGLE, "context": id, "device": "deckd", "payload": {"answer": 2}}));
+        page.say(json!({"event": "setGlobalSettings", "context": id, "payload": {"g": 1}}));
+        settle(&mut h);
+        assert_eq!(p.hear(), json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"g": 1}}}));
+
+        h.close_page();
+        assert_eq!(p.hear()["event"], "propertyInspectorDidDisappear");
+        h.show(&[TOGGLE.to_string()], &[], Instant::now());
+        let gone = p.hear();
+        assert_eq!((gone["event"].as_str(), gone["action"].as_str(), gone["context"].as_str()), (Some("willDisappear"), Some(TOGGLE), Some(id.as_str())));
+
+        // A page that names another key is turned away.
+        let port = h.open_page("page", K, &key, ORIGIN).unwrap()[0];
+        let mut wrong = knock(port, ORIGIN);
+        wrong.say(json!({"event": "registerPropertyInspector", "uuid": "0123456789abcdef"}));
+        settle(&mut h);
+        assert!(wrong.0.read().is_err(), "nothing for it");
+    }
+
+    /// With the real Node.js: it is started the way Stream Deck starts it, registers and hears its key.
+    #[test]
+    #[ignore = "needs Node.js 22 or later"]
+    fn a_real_elgato_plugin_connects() {
+        let root = temp("host-elgato-node");
+        let dir = root.join("com.x.sd.sdPlugin");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("app.js"), r#"
+const arg = (name) => process.argv[process.argv.indexOf(name) + 1];
+const info = JSON.parse(arg("-info"));
+const ws = new WebSocket("ws://127.0.0.1:" + arg("-port"));
+ws.onopen = () => ws.send(JSON.stringify({ event: arg("-registerEvent"), uuid: arg("-pluginUUID") }));
+ws.onmessage = (m) => {
+  const e = JSON.parse(m.data);
+  if (e.event === "willAppear") ws.send(JSON.stringify({ event: "setTitle", context: e.context, payload: { title: info.devices[0].id + " " + e.payload.coordinates.column } }));
+};
+"#).unwrap();
+        std::fs::write(dir.join("manifest.json"), json!({"CodePath": "app.js", "Actions": [{"UUID": TOGGLE}]}).to_string()).unwrap();
+        std::fs::write(root.join("state.json"), json!({"enabled": [SD]}).to_string()).unwrap();
+        let mut h = Host::new(root, String::new());
+        h.show(&[TOGGLE.to_string()], &[(K, "page".into(), KeyDef { action: TOGGLE.into(), ..def() })], Instant::now());
+        assert_eq!(drawn(&mut h).views.pop().expect("the plugin's title").2.text, "deckd 0");
     }
 
     /// A small SVG that takes seconds to draw.
@@ -1202,15 +1413,18 @@ mod tests {
 
     /// A settings page, connected to the port `open_page` gave.
     fn page_of(port: u16, id: &str) -> Plug {
+        let mut p = knock(port, ORIGIN);
+        p.say(json!({"cmd": "connected", "code": 0, "uuid": ONE, "key": "0_0", "actionid": id}));
+        p
+    }
+    /// A connection from a page, before it says who it is.
+    fn knock(port: u16, origin: &str) -> Plug {
         use tungstenite::client::IntoClientRequest;
         let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
         tcp.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let mut r = format!("ws://127.0.0.1:{port}").into_client_request().unwrap();
-        r.headers_mut().insert("origin", ORIGIN.parse().unwrap());
-        let (ws, _) = tungstenite::client(r, tcp).unwrap();
-        let mut p = Plug(ws);
-        p.say(json!({"cmd": "connected", "code": 0, "uuid": ONE, "key": "0_0", "actionid": id}));
-        p
+        r.headers_mut().insert("origin", origin.parse().unwrap());
+        Plug(tungstenite::client(r, tcp).unwrap().0)
     }
     /// A running plugin with the settings page of its key `K` open.
     fn open(tag: &str) -> (Host, Rc<Fake>, Plug, Plug, String) {

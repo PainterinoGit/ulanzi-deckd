@@ -71,7 +71,7 @@ pub fn from_zip(root: &Path, archive: impl Read + Seek, ending: &dyn Fn()) -> an
         }
         let parts: Vec<&str> = name.strip_suffix('/').unwrap_or(&name).split('/').collect();
         anyhow::ensure!(parts.iter().all(|p| plain(p)), "the archive has an unsafe file name");
-        anyhow::ensure!(parts[0].ends_with(".ulanziPlugin"), "the archive has files outside a plugin folder");
+        anyhow::ensure!(super::plugin_folder(parts[0]), "the archive has files outside a plugin folder");
         let path = parts.iter().fold(part.dir.clone(), |d, p| d.join(p));
         if name.ends_with('/') {
             std::fs::create_dir_all(&path)?;
@@ -104,7 +104,7 @@ pub fn from_folder(root: &Path, dir: &Path, ending: &dyn Fn()) -> anyhow::Result
         Ok(())
     }
     let name = dir.file_name().context("no folder name")?;
-    anyhow::ensure!(name.to_string_lossy().ends_with(".ulanziPlugin"), "this is not a plugin folder");
+    anyhow::ensure!(super::plugin_folder(&name.to_string_lossy()), "this is not a plugin folder");
     std::fs::create_dir_all(root)?;
     let part = Part::new(root)?;
     copy(dir, &part.dir.join(name), &mut 0, &mut 0)?;

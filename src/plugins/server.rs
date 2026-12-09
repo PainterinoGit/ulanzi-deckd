@@ -339,7 +339,8 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
             _ => return,
         },
         true => match shared.page().as_mut() {
-            Some(slot) if !key.action.is_empty() && key.fits(&slot.page.ctx) && slot.link.is_none() => {
+            // An Elgato page names only its key's context.
+            Some(slot) if (!key.action.is_empty() || (key.key.is_empty() && !key.actionid.is_empty() && uuid == key.actionid)) && key.fits(&slot.page.ctx) && slot.link.is_none() => {
                 slot.link = Some((serial, to));
                 slot.serial = Some(serial);
                 From::Page

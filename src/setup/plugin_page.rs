@@ -1,18 +1,18 @@
 //! The editor asks for a plugin's settings page: the folder is served from here, the deck loop is told.
 use crate::key::KeyId;
-use crate::plugins::{pages::PageServer, proto, store};
+use crate::plugins::{elgato, pages::PageServer, proto, store};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// What the deck loop has to do; it answers with the plugin server's port, or why not.
+/// What the deck loop has to do; it answers with the plugin server's port and the key's settings, or why not.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask {
     Open { page: String, key: KeyId, action: String, origin: String },
     Close,
 }
 
-pub type Answer = Result<Vec<u16>, &'static str>;
+pub type Answer = Result<(Vec<u16>, serde_json::Value), &'static str>;
 pub type AskFn = Box<dyn FnMut(Ask) -> Answer + Send>;
 
 /// The page being shown and the server for its files.
@@ -22,6 +22,10 @@ struct Shown {
     action: String,
     file: String,
     server: PageServer,
+    /// For an Elgato page: what Stream Deck says about itself.
+    info: Option<String>,
+    /// The port and address last given out. Settings are part of an Elgato address: a new one would reload the page mid-edit.
+    url: Option<(u16, String)>,
 }
 
 pub struct PluginPages {
@@ -49,17 +53,27 @@ impl PluginPages {
     }
 
     fn try_open(&mut self, page: &str, key: KeyId, action: &str) -> Result<String, &'static str> {
-        let shown = match self.shown.take().filter(|s| s.page == page && s.key == key && s.action == action) {
+        let mut shown = match self.shown.take().filter(|s| s.page == page && s.key == key && s.action == action) {
             Some(s) => s,
             None => self.serve(page, key, action)?,
         };
         // The plugin server first, then what the plugin itself listens on.
-        let ports = (self.ask)(Ask::Open { page: page.to_string(), key, action: action.to_string(), origin: shown.server.origin() })?;
+        let (ports, settings) = (self.ask)(Ask::Open { page: page.to_string(), key, action: action.to_string(), origin: shown.server.origin() })?;
         let port = *ports.first().ok_or("notrunning")?;
         shown.server.allow(&ports);
         let slot = key.to_string();
         let query = [("address", "127.0.0.1"), ("port", &port.to_string()), ("uuid", action), ("key", &slot), ("actionid", &proto::actionid(page, &slot)), ("language", crate::config::tr("de", "en"))];
-        let url = shown.server.url(&shown.file, &query).ok_or("nopage")?;
+        let mut query = query.to_vec();
+        let action_info = elgato::action_info(action, &slot, &proto::actionid(page, &slot), &settings);
+        if let Some(info) = &shown.info {
+            query.extend([("info", info.as_str()), ("actionInfo", action_info.as_str())]);
+        }
+        // Asked each time: it also keeps the page served.
+        let mut url = shown.server.url(&shown.file, &query).ok_or("nopage")?;
+        match &shown.url {
+            Some((before, kept)) if *before == port => url = kept.clone(),
+            _ => shown.url = Some((port, url.clone())),
+        }
         self.shown = Some(shown);
         Ok(url)
     }
@@ -75,13 +89,13 @@ impl PluginPages {
             return Err("notrunning");
         }
         let file = plugin.actions.iter().find(|a| a.uuid == action).map(|a| a.page.clone()).filter(|p| !p.is_empty()).ok_or("nopage")?;
-        let folder = plugin.dir.file_name().map(|n| n.to_string_lossy().trim_end_matches(".ulanziPlugin").to_string()).unwrap_or_default();
-        let server = PageServer::start(&plugin.dir, &folder).map_err(|e| {
+        let server = PageServer::start(&plugin.dir).map_err(|e| {
             tracing::warn!("plugin settings page cannot be served: {e}");
             "notrunning"
         })?;
         server.url(&file, &[]).ok_or("nopage")?;
-        Ok(Shown { page: page.to_string(), key, action: action.to_string(), file, server })
+        let info = plugin.elgato.then(|| elgato::info(plugin));
+        Ok(Shown { page: page.to_string(), key, action: action.to_string(), file, server, info, url: None })
     }
 
     pub fn close(&mut self) -> (u16, String) {
@@ -122,7 +136,7 @@ mod tests {
 
     #[test]
     fn open_returns_the_page_address_and_keeps_it() {
-        let (mut p, _, asked) = setup("pp-open", Ok(vec![4711, 4712]));
+        let (mut p, _, asked) = setup("pp-open", Ok((vec![4711, 4712], Value::Null)));
         let url = body(p.open("page", "0_0", ONE))["url"].as_str().unwrap().to_string();
         let origin = match &asked.lock().unwrap()[0] {
             Ask::Open { page, key, action, origin } => {
@@ -138,6 +152,22 @@ mod tests {
         p.close();
         assert_eq!(asked.lock().unwrap().last(), Some(&Ask::Close));
         assert_ne!(body(p.open("page", "1_0", ONE))["url"], url.as_str());
+    }
+
+    #[test]
+    fn an_elgato_page_stays_when_its_settings_change() {
+        let root = temp("pp-elgato");
+        let dir = root.join("com.x.sd.sdPlugin");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("app.js"), "").unwrap();
+        std::fs::write(dir.join("one.html"), "<p></p>").unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"CodePath":"app.js","Actions":[{"UUID":"com.x.sd.one","PropertyInspectorPath":"one.html"}]}"#).unwrap();
+        std::fs::write(root.join("state.json"), r#"{"enabled":["com.x.sd"]}"#).unwrap();
+        let mut n = 0;
+        let mut p = PluginPages::new(root, Box::new(move |_| { n += 1; Ok((vec![4711], json!({"n": n}))) }));
+        let url = body(p.open("page", "0_0", "com.x.sd.one"))["url"].as_str().unwrap().to_string();
+        assert!(url.contains("&info=%7B") && url.contains("&actionInfo=%7B"), "{url}");
+        assert_eq!(body(p.open("page", "0_0", "com.x.sd.one"))["url"], url.as_str());
     }
 
     #[test]

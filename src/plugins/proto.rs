@@ -29,6 +29,9 @@ pub enum Msg {
     State(Vec<Entry>),
     /// A key's text alone; empty: the key's own again.
     Title { actionid: String, text: String },
+    /// An Elgato key's picture alone; None: the one of its state again.
+    Image { actionid: String, picture: Option<Picture> },
+    SetState { actionid: String, state: usize },
     Settings { ctx: Ctx, settings: Value },
     /// The older way to save the same (`paramfromplugin`).
     Param { ctx: Ctx, param: Value },
@@ -90,7 +93,7 @@ impl Ctx {
 
 /// The key a message speaks about.
 pub fn context(raw: &str) -> Option<Ctx> {
-    serde_json::from_str::<Value>(raw).ok().map(|v| ctx(&v))
+    serde_json::from_str::<Value>(raw).ok().map(|v| if v["event"].is_string() { super::elgato::context(&v) } else { ctx(&v) })
 }
 
 fn ctx(v: &Value) -> Ctx {
@@ -113,7 +116,7 @@ fn entry(v: &Value) -> Option<Entry> {
 /// None for acknowledgements (the SDK echoes what it receives with a `code`), unknown and broken messages.
 pub fn parse(raw: &str) -> Option<Msg> {
     let v: Value = serde_json::from_str(raw).ok()?;
-    let cmd = v["cmd"].as_str()?;
+    let Some(cmd) = v["cmd"].as_str() else { return super::elgato::parse(&v) };
     if cmd == "connected" {
         return Some(Msg::Connected { uuid: text(&v["uuid"]) });
     }

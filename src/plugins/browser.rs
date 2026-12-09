@@ -79,8 +79,7 @@ impl Browser {
     }
 
     pub fn open(&mut self, plugin: &Plugin, port: u16) -> anyhow::Result<Tab> {
-        let name = plugin.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let pages = PageServer::run(&plugin.dir, name.strip_suffix(".ulanziPlugin").unwrap_or(&name))?;
+        let pages = PageServer::run(&plugin.dir)?;
         let relative = plugin.code.strip_prefix(&plugin.dir)?.to_string_lossy().into_owned();
         let url = pages.url(&relative, &[("address", "127.0.0.1"), ("port", &port.to_string()), ("language", crate::config::tr("de", "en"))])
             .ok_or_else(|| anyhow::anyhow!("the plugin's page is missing"))?;
@@ -476,6 +475,7 @@ mod tests {
         std::fs::File::create(data.join("big")).unwrap().set_len(150 << 20).unwrap();
         assert!(Browser::new(root.join("no-such.exe"), data.clone()).open(&plugin, 5).is_err());
         assert!(data.exists());
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

@@ -107,7 +107,7 @@ impl Lists {
 fn filter(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "program" => "Programs and files\0*.exe;*.lnk;*.bat;*.cmd;*.url\0All files\0*.*\0\0",
-        "plugin" => "Plugins\0*.zip\0\0",
+        "plugin" => "Plugins\0*.zip;*.streamDeckPlugin\0\0",
         "sound" => "Sound files\0*.mp3;*.wav;*.ogg;*.flac\0All files\0*.*\0\0",
         "add" => "Pictures and icon packs\0*.png;*.jpg;*.jpeg;*.gif;*.svg;*.zip;*.streamDeckIconPack\0\0",
         _ => return None,

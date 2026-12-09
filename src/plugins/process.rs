@@ -113,13 +113,17 @@ fn kill_on_close_job(child: &std::process::Child) -> std::io::Result<windows_sys
 }
 
 impl Process {
-    /// `node <program> 127.0.0.1 <port> de`, without a window; what the plugin prints is dropped.
+    /// `node <program> 127.0.0.1 <port> de` (Elgato: named arguments), without a window; what the plugin prints is dropped.
     pub fn spawn(node: &Path, plugin: &Plugin, port: u16) -> std::io::Result<Process> {
         use std::process::Stdio;
         let mut command = std::process::Command::new(node);
-        command.arg(&plugin.code)
-            .args(["127.0.0.1", &port.to_string(), crate::config::tr("de", "en")])
-            .current_dir(&plugin.dir)
+        command.arg(&plugin.code);
+        if plugin.elgato {
+            command.args(super::elgato::args(plugin, port));
+        } else {
+            command.args(["127.0.0.1", &port.to_string(), crate::config::tr("de", "en")]);
+        }
+        command.current_dir(&plugin.dir)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         Process::command(command)
     }
@@ -323,7 +327,7 @@ mod tests {
             setTimeout(() => fs.writeFileSync("pids", `${process.pid} ${c.pid} ${process.argv.slice(2).join(",")}`), 200);
             setInterval(() => {}, 1000);
         "#).unwrap();
-        let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), dir: dir.clone(), code: dir.join("app.js"), actions: vec![], html: false, problem: None };
+        let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), dir: dir.clone(), code: dir.join("app.js"), actions: vec![], html: false, elgato: false, problem: None };
         let mut p = Process::spawn(&node, &plugin, 4711).unwrap();
         let since = Instant::now();
         let text = loop {

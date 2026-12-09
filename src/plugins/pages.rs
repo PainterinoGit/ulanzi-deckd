@@ -20,6 +20,13 @@ fn policy(ports: &[u16]) -> String {
     format!("default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; img-src 'self' data: blob: https:{pictures}; connect-src 'self'{talk}; frame-ancestors http://127.0.0.1:*; form-action 'self'; base-uri 'self'")
 }
 
+/// Stream Deck calls this function of a settings page once it is loaded; the values come in the page's address.
+const ELGATO_CONNECT: &str = r#"<script>addEventListener("load", () => {
+  const q = new URLSearchParams(location.search);
+  if (q.has("info") && typeof connectElgatoStreamDeckSocket === "function")
+    connectElgatoStreamDeckSocket(q.get("port"), q.get("actionid"), "registerPropertyInspector", q.get("info"), q.get("actionInfo"));
+});</script>"#;
+
 /// The editor asks for its page every 10 s; one nobody asks for is gone (a closed browser tab).
 const KEPT: Duration = Duration::from_secs(30);
 
@@ -33,7 +40,7 @@ pub struct PageServer {
     /// `<random>.localhost:<port>`: also the secret that lets the page connect to the plugin server.
     host: String,
     dir: PathBuf,
-    /// `<name>.ulanziPlugin`: Ulanzi's page code looks for it in its own address.
+    /// The plugin folder's name: Ulanzi's page code looks for it in its own address.
     folder: String,
     server: Arc<tiny_http::Server>,
     stop: Arc<AtomicBool>,
@@ -42,20 +49,20 @@ pub struct PageServer {
 }
 
 impl PageServer {
-    pub fn start(dir: &Path, folder: &str) -> anyhow::Result<PageServer> {
-        PageServer::serve(dir, folder, false)
+    pub fn start(dir: &Path) -> anyhow::Result<PageServer> {
+        PageServer::serve(dir, false)
     }
 
     /// For the page a plugin runs in: no content policy (a Node plugin has the internet too), and it stays.
-    pub fn run(dir: &Path, folder: &str) -> anyhow::Result<PageServer> {
-        PageServer::serve(dir, folder, true)
+    pub fn run(dir: &Path) -> anyhow::Result<PageServer> {
+        PageServer::serve(dir, true)
     }
 
-    fn serve(dir: &Path, folder: &str, run: bool) -> anyhow::Result<PageServer> {
+    fn serve(dir: &Path, run: bool) -> anyhow::Result<PageServer> {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("settings page server: {e}"))?);
         let port = server.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| anyhow::anyhow!("settings page server: no port"))?;
         let host = format!("{}.localhost:{port}", crate::setup::server::new_token());
-        let folder = format!("{folder}.ulanziPlugin");
+        let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let stop = Arc::new(AtomicBool::new(false));
         let live = Arc::new(Mutex::new(Live { ports: Vec::new(), asked: Instant::now(), kept: KEPT }));
         let (srv, stopped, dir_of, folder_of, host_of, live_of) = (server.clone(), stop.clone(), dir.to_path_buf(), folder.clone(), host.clone(), live.clone());
@@ -121,10 +128,13 @@ fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str, por
         return;
     };
     let policy = policy(&ports);
-    let Some((bytes, kind)) = file(request.url(), dir, folder) else {
+    let Some((mut bytes, kind)) = file(request.url(), dir, folder) else {
         let _ = request.respond(Response::empty(404));
         return;
     };
+    if !run && folder.ends_with(super::ELGATO) && kind.starts_with("text/html") {
+        bytes.extend_from_slice(ELGATO_CONNECT.as_bytes());
+    }
     let mut response = Response::from_data(bytes);
     for (name, value) in [("Content-Type", kind), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
         response.add_header(Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("static header"));
@@ -166,7 +176,7 @@ fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-fn decode(s: &str) -> Option<String> {
+pub(super) fn decode(s: &str) -> Option<String> {
     let mut out = Vec::new();
     let mut bytes = s.bytes();
     while let Some(b) = bytes.next() {
@@ -187,8 +197,6 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
-    const FOLDER: &str = "demo";
-
     fn server(tag: &str) -> (PageServer, PathBuf) {
         let root = temp(tag);
         let dir = root.join("demo.ulanziPlugin");
@@ -196,7 +204,7 @@ mod tests {
         std::fs::write(dir.join("ui/index.html"), "<p>hi</p>").unwrap();
         std::fs::write(dir.join("ui/my page/a.js"), "1").unwrap();
         std::fs::write(root.join("secret.txt"), "secret").unwrap();
-        (PageServer::start(&dir, FOLDER).unwrap(), dir)
+        (PageServer::start(&dir).unwrap(), dir)
     }
 
     fn port(s: &PageServer) -> u16 {
@@ -245,11 +253,22 @@ mod tests {
     #[test]
     fn every_page_has_its_own_secret_name() {
         let (a, dir) = server("pages-name");
-        let b = PageServer::start(&dir, FOLDER).unwrap();
+        let b = PageServer::start(&dir).unwrap();
         let name = |s: &PageServer| s.origin().trim_start_matches("http://").split('.').next().unwrap().to_string();
         assert_eq!(name(&a).len(), 32);
         assert_ne!(name(&a), name(&b));
         assert!(a.origin().contains(".localhost:"));
+    }
+
+    #[test]
+    fn elgato_pages_are_told_to_connect() {
+        let dir = temp("pages-elgato").join("demo.sdPlugin");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.html"), "<p></p>").unwrap();
+        std::fs::write(dir.join("a.js"), "1").unwrap();
+        let s = PageServer::start(&dir).unwrap();
+        assert!(get(&s, "/demo.sdPlugin/a.html").ends_with(ELGATO_CONNECT));
+        assert!(get(&s, "/demo.sdPlugin/a.js").ends_with("\r\n\r\n1"));
     }
 
     #[test]
@@ -317,7 +336,7 @@ mod tests {
     #[test]
     fn a_run_page_is_served_without_policy_and_does_not_expire() {
         let (_old, dir) = server("pages-run");
-        let s = PageServer::run(&dir, FOLDER).unwrap();
+        let s = PageServer::run(&dir).unwrap();
         s.expire_after(std::time::Duration::from_millis(50));
         std::thread::sleep(std::time::Duration::from_millis(100));
         let r = get(&s, "/demo.ulanziPlugin/ui/index.html");

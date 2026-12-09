@@ -1,5 +1,5 @@
-//! Plugin folders under `%APPDATA%\deckd\plugins\<name>.ulanziPlugin` and which of them are switched on.
-use super::{inside, Action, Plugin};
+//! Plugin folders under `%APPDATA%\deckd\plugins\<name>.ulanziPlugin` (or `.sdPlugin`) and which of them are switched on.
+use super::{inside, picture_file, Action, Plugin};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -14,9 +14,17 @@ fn json(path: &Path) -> anyhow::Result<Value> {
     Ok(serde_json::from_str(text.trim_start_matches('\u{feff}'))?)
 }
 
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
 fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
     let m = json(&dir.join("manifest.json"))?;
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(stem) = folder.strip_suffix(super::ELGATO) {
+        let id = Some(text(&m["UUID"])).filter(|id| !id.is_empty()).unwrap_or_else(|| stem.to_string());
+        return elgato(dir, &m, id);
+    }
     let id = text(&m["UUID"]);
     anyhow::ensure!(!id.is_empty(), "manifest has no UUID");
     let actions = m["Actions"].as_array().into_iter().flatten().filter_map(|a| {
@@ -27,7 +35,7 @@ fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
         // A missing or hostile picture keeps its place: states are numbered.
         let states = a["States"].as_array().into_iter().flatten()
             .map(|s| inside(&dir, s["Image"].as_str().unwrap_or_default()).unwrap_or_default()).collect();
-        Some(Action { uuid, name: text(&a["Name"]), page: text(&a["PropertyInspectorPath"]), states })
+        Some(Action { uuid, name: text(&a["Name"]), page: text(&a["PropertyInspectorPath"]), states, toggles: false })
     }).collect();
     let code = inside(&dir, m["CodePath"].as_str().unwrap_or_default());
     let program = |kinds: &[&str]| code.as_ref().is_some_and(|c| c.extension().is_some_and(|e| kinds.iter().any(|k| e.eq_ignore_ascii_case(k))) && c.is_file());
@@ -47,6 +55,44 @@ fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
         actions,
         problem: problem.map(str::to_string),
         html,
+        elgato: false,
+        id,
+        dir,
+    })
+}
+
+/// An Elgato manifest: no `Type`, pictures without endings, dials among the actions.
+fn elgato(dir: PathBuf, m: &Value, id: String) -> anyhow::Result<Plugin> {
+    anyhow::ensure!(!id.is_empty(), "manifest has no UUID");
+    let on_keys = |a: &&Value| a["Controllers"].as_array().is_none_or(|c| c.iter().any(|c| c == "Keypad"));
+    let actions = m["Actions"].as_array().into_iter().flatten().filter(on_keys).filter_map(|a| {
+        let uuid = text(&a["UUID"]);
+        if uuid.is_empty() {
+            return None;
+        }
+        let states: Vec<PathBuf> = a["States"].as_array().into_iter().flatten()
+            .map(|s| picture_file(&dir, s["Image"].as_str().unwrap_or_default()).unwrap_or_default()).collect();
+        let page = Some(text(&a["PropertyInspectorPath"])).filter(|p| !p.is_empty()).unwrap_or_else(|| text(&m["PropertyInspectorPath"]));
+        let toggles = states.len() > 1 && a["DisableAutomaticStates"] != true;
+        Some(Action { uuid, name: text(&a["Name"]), page, states, toggles })
+    }).collect();
+    let program = m["CodePathWin"].as_str().or(m["CodePath"].as_str()).unwrap_or_default();
+    let code = inside(&dir, program);
+    let kind = code.as_ref().and_then(|c| c.extension()).map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let problem = match kind.as_str() {
+        "js" | "mjs" | "cjs" if code.as_ref().is_some_and(|c| c.is_file()) => None,
+        "html" | "htm" => Some("Elgato plugins that are web pages are not supported yet"),
+        "exe" => Some("Elgato plugins that are Windows programs are not supported yet"),
+        _ => Some("the plugin's program file is missing or not a JavaScript file inside its folder"),
+    };
+    Ok(Plugin {
+        name: text(&m["Name"]),
+        version: text(&m["Version"]),
+        code: code.unwrap_or_default(),
+        actions,
+        problem: problem.map(str::to_string),
+        html: false,
+        elgato: true,
         id,
         dir,
     })
@@ -56,7 +102,7 @@ fn read(dir: PathBuf) -> anyhow::Result<Plugin> {
 /// `warned`: broken folders already named in the log.
 pub fn scan(root: &Path, warned: &mut BTreeSet<PathBuf>) -> Vec<Plugin> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".ulanziPlugin"))).collect();
+        .filter(|p| p.is_dir() && p.file_name().is_some_and(|n| super::plugin_folder(&n.to_string_lossy()))).collect();
     dirs.sort();
     let mut seen = BTreeSet::new();
     dirs.into_iter().filter_map(|dir| match read(dir.clone()) {
@@ -199,6 +245,28 @@ mod tests {
         let all = scan(&root, &mut Default::default());
         assert_eq!(all.iter().map(|p| (p.id.as_str(), p.problem.is_some())).collect::<Vec<_>>(),
             [("a.b.c.a", true), ("a.b.c.b", true), ("a.b.c.c", true), ("a.b.c.d", false)]);
+    }
+
+    #[test]
+    fn elgato_manifest() {
+        let root = temp("plug-elgato");
+        let dir = root.join("com.x.demo.sdPlugin");
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(dir.join("imgs")).unwrap();
+        for f in ["bin/plugin.js", "imgs/off.png", "imgs/off@2x.png", "imgs/on.svg"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        std::fs::write(dir.join("manifest.json"), r#"{"Name":"X","Version":"1.0.0.0","CodePath":"bin/plugin.js","PropertyInspectorPath":"ui/all.html","Actions":[
+            {"UUID":"com.x.demo.toggle","States":[{"Image":"imgs/off"},{"Image":"imgs/on"}]},
+            {"UUID":"com.x.demo.dial","Controllers":["Encoder"]},
+            {"UUID":"com.x.demo.own","PropertyInspectorPath":"ui/own.html","DisableAutomaticStates":true,"States":[{"Image":"imgs/off"},{"Image":"imgs/on"}]}]}"#).unwrap();
+        let p = scan(&root, &mut Default::default()).remove(0);
+        assert_eq!((p.id.as_str(), p.elgato, p.problem.as_deref()), ("com.x.demo", true, None), "the folder names it");
+        assert_eq!(p.actions.iter().map(|a| (a.uuid.as_str(), a.page.as_str(), a.toggles)).collect::<Vec<_>>(),
+            [("com.x.demo.toggle", "ui/all.html", true), ("com.x.demo.own", "ui/own.html", false)], "no dials");
+        assert!(p.actions[0].states[0].ends_with("off@2x.png") && p.actions[0].states[1].ends_with("on.svg"));
+        std::fs::write(dir.join("manifest.json"), r#"{"CodePath":"bin/plugin.js","CodePathWin":"bin/x.exe"}"#).unwrap();
+        assert!(scan(&root, &mut Default::default())[0].problem.as_deref().unwrap().contains("Windows programs"));
     }
 
     #[test]

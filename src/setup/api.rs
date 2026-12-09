@@ -1059,7 +1059,7 @@ mod tests {
         let mut api = e.api();
         let asked = Arc::new(Mutex::new(Vec::new()));
         let log = asked.clone();
-        api.plugin_pages = crate::setup::plugin_page::PluginPages::new(e.dir.join("plugins"), Box::new(move |a| { log.lock().unwrap().push(a); Ok(vec![]) }));
+        api.plugin_pages = crate::setup::plugin_page::PluginPages::new(e.dir.join("plugins"), Box::new(move |a| { log.lock().unwrap().push(a); Ok((vec![], serde_json::Value::Null)) }));
         assert_eq!(api.handle("POST", "/api/editor/plugin/open", br#"{"page":"no","slot":"0_0"}"#).0, 404);
         assert_eq!(*asked.lock().unwrap(), [crate::setup::plugin_page::Ask::Close]);
     }

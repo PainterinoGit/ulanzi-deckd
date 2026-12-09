@@ -1,5 +1,6 @@
-//! Host for Ulanzi plugins. Nothing of it runs unless a switched-on plugin has a key.
+//! Host for Ulanzi and Elgato plugins. Nothing of it runs unless a switched-on plugin has a key.
 pub mod browser;
+pub mod elgato;
 pub mod host;
 pub mod icon;
 pub mod install;
@@ -24,6 +25,8 @@ pub struct Plugin {
     pub actions: Vec<Action>,
     /// A web page instead of a Node program: runs in the shared browser.
     pub html: bool,
+    /// Speaks Elgato's protocol (a `.sdPlugin` folder).
+    pub elgato: bool,
     /// Why deckd cannot run it.
     pub problem: Option<String>,
 }
@@ -36,6 +39,21 @@ pub struct Action {
     pub page: String,
     /// One picture per state; an empty path where there is none.
     pub states: Vec<PathBuf>,
+    /// A press switches to the next state by itself.
+    pub toggles: bool,
+}
+
+/// The endings of plugin folders: Ulanzi's and Elgato's.
+pub const ULANZI: &str = ".ulanziPlugin";
+pub const ELGATO: &str = ".sdPlugin";
+
+pub fn plugin_folder(name: &str) -> bool {
+    name.ends_with(ULANZI) || name.ends_with(ELGATO)
+}
+
+/// Elgato names pictures without their ending; the larger one fits the deck's keys better.
+pub fn picture_file(dir: &Path, name: &str) -> Option<PathBuf> {
+    ["", "@2x.png", ".png", ".svg", ".jpg"].iter().filter_map(|end| inside(dir, &format!("{name}{end}"))).find(|p| p.is_file())
 }
 
 /// A relative path that stays below `dir`; None for anything else.

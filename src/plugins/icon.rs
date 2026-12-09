@@ -34,7 +34,7 @@ impl Renderer {
         let bytes = match p {
             Picture::State(n) => file(plugin.actions.iter().find(|a| a.uuid == action)?.states.get(*n)?)?,
             // The SDK allows "/..." and "./..." for files of the plugin.
-            Picture::Path(path) => file(&super::inside(&plugin.dir, path.trim_start_matches('/'))?)?,
+            Picture::Path(path) => file(&super::picture_file(&plugin.dir, path.trim_start_matches('/'))?)?,
             Picture::Data(data) => decode(data)?,
         };
         let mime = if bytes.starts_with(b"\x89PNG") {
@@ -152,9 +152,18 @@ fn file(path: &std::path::Path) -> Option<Vec<u8>> {
     (bytes.len() <= MAX).then_some(bytes)
 }
 
-/// Base64, bare or as a data URL.
+/// Base64, bare or as a data URL; SVG also as it is, bare or percent-encoded in a data URL.
 fn decode(data: &str) -> Option<Vec<u8>> {
     use base64::Engine;
+    if data.trim_start().starts_with('<') {
+        return (data.len() <= MAX).then(|| data.as_bytes().to_vec());
+    }
+    if let Some((head, text)) = data.strip_prefix("data:image/svg+xml").and_then(|d| d.split_once(','))
+        && !head.ends_with(";base64") {
+            // A bare "%" (as in width="100%") makes the decoding fail: then it was not encoded.
+            let svg = if text.starts_with('<') { None } else { super::pages::decode(text) }.unwrap_or_else(|| text.to_string());
+            return (svg.len() <= MAX).then(|| svg.into_bytes());
+        }
     let body = match data.strip_prefix("data:") {
         Some(url) => url.split_once(";base64,")?.1,
         None => data,
@@ -186,6 +195,14 @@ mod tests {
         let p = tiny_skia::Pixmap::decode_png(&v.1).unwrap();
         assert_eq!((p.width(), p.height()), (196, 196));
         p
+    }
+
+    #[test]
+    fn svg_as_elgato_plugins_send_it() {
+        let svg = r#"<svg width="100%"/>"#;
+        for sent in [svg.to_string(), format!("data:image/svg+xml,{svg}"), format!("data:image/svg+xml;charset=utf8,{svg}"), "data:image/svg+xml,%3Csvg%20width%3D%22100%25%22%2F%3E".to_string()] {
+            assert_eq!(decode(&sent).as_deref(), Some(svg.as_bytes()), "{sent}");
+        }
     }
 
     #[test]
@@ -228,7 +245,7 @@ mod tests {
     fn oversized_or_broken_is_none() {
         let r = Renderer::new();
         assert_eq!(data(&r, &b64(&vec![b' '; (1 << 20) + 1])), None);
-        for bad in ["!!!", "bm90IGFuIGltYWdl", "data:image/svg+xml;utf8,<svg/>", &b64(&[0x1f, 0x8b, 8, 0])] {
+        for bad in ["!!!", "bm90IGFuIGltYWdl", "data:image/png;utf8,<svg/>", &b64(&[0x1f, 0x8b, 8, 0])] {
             assert_eq!(data(&r, bad), None, "{bad}");
         }
         let huge = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100000" height="100000"><rect width="100000" height="100000"/></svg>"#;
