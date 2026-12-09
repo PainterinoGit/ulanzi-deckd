@@ -42,6 +42,10 @@ pub struct Runner {
     /// The widget on the wide display (index into `screen.widgets`) and its picture as the deck has it.
     widget_at: usize,
     widget_shown: Option<crate::device::KeyView>,
+    /// The animated background: its file, the frames (None: a still) and when the loop began.
+    anim: Option<(std::path::PathBuf, Option<crate::animation::Frames>)>,
+    anim_start: Instant,
+    anim_shown: Option<usize>,
     /// Timer keys as last drawn by tick_timers (only changed ones are sent).
     timer_shown: Vec<(KeyId, KeyView)>,
     /// Push to talk is held: any key release ends it (also after a page change).
@@ -212,7 +216,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, widget_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, widget_shown: None, anim: None, anim_start: Instant::now(), anim_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -410,7 +414,31 @@ impl Runner {
         }
     }
 
+    /// Loads the background's frames when it is a GIF or WebP; once per file.
+    fn load_anim(&mut self) {
+        let path = self.profile.screen.background.clone();
+        if self.anim.as_ref().is_some_and(|a| a.0 == path) {
+            return;
+        }
+        let frames = matches!(path.extension().and_then(|e| e.to_str()), Some("gif" | "webp"))
+            .then(|| std::fs::read(&path).ok().and_then(|b| crate::animation::load(&b)))
+            .flatten();
+        self.anim = Some((path, frames));
+        self.anim_start = Instant::now();
+        self.anim_shown = None;
+    }
+
+    fn background_frames(&self) -> Option<&crate::animation::Frames> {
+        if self.profile.clock.view != crate::profile::ClockView::Background {
+            return None;
+        }
+        self.anim.as_ref().and_then(|a| a.1.as_ref())
+    }
+
     fn widget_moves(&self) -> bool {
+        if !self.asleep && self.background_frames().is_some() {
+            return true;
+        }
         let list = &self.profile.screen.widgets;
         !self.asleep && self.profile.clock.view == crate::profile::ClockView::Widgets
             && list.get(self.widget_at % list.len().max(1)).is_some_and(|w| w.moves())
@@ -429,6 +457,15 @@ impl Runner {
     /// Widgets show the time: send the display's picture when it differs from the one the deck has.
     fn tick_widgets(&mut self) -> anyhow::Result<()> {
         if self.asleep || self.deck.is_none() {
+            return Ok(());
+        }
+        if let Some(frames) = self.background_frames() {
+            let i = frames.index_at(self.anim_start.elapsed());
+            if self.anim_shown != Some(i) {
+                let view = crate::device::KeyView { text: String::new(), font: self.profile.font.clone(), icon: Some(("png".into(), frames.list[i].0.clone())) };
+                self.deck.as_mut().expect("connected").update_keys(&[(crate::key::SCREEN, view)])?;
+                self.anim_shown = Some(i);
+            }
             return Ok(());
         }
         let Some(view) = self.widget_view() else { return Ok(()) };
@@ -718,7 +755,16 @@ impl Runner {
             }
         };
         let widget = self.widget_view();
+        self.anim = None;
+        self.load_anim();
         let mut screen = crate::device::ScreenView { view: self.profile.clock.view, background: picture(&self.profile.screen.background), text: String::new() };
+        // The package holds a still: an animation's first frame (the deck does not read GIF or WebP).
+        if let Some(frames) = self.anim.as_ref().and_then(|a| a.1.as_ref()) {
+            screen.background = Some(("png".into(), frames.list[0].0.clone()));
+        } else if matches!(self.profile.screen.background.extension().and_then(|e| e.to_str()), Some("gif" | "webp")) {
+            screen.background = None;
+        }
+        self.anim_shown = Some(0);
         if let Some(w) = &widget {
             screen.background = w.icon.clone();
             screen.text = w.text.clone();

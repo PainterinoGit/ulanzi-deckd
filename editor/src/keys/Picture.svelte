@@ -17,6 +17,12 @@
   const used = $derived(store.doc?.[spec.key] ?? "");
   $effect(() => void want([used]));
   let error = $state("");
+  const raw = (file: File) => new Promise<string>((done, fail) => {
+    const r = new FileReader();
+    r.onload = () => done(String(r.result));
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(file);
+  });
 
   // A drawn theme goes the same way as a chosen file: cut here, stored by the service.
   async function theme(id: string) {
@@ -37,7 +43,10 @@
     if (!file) return;
     error = "";
     try {
-      const r = await api("POST", "/api/editor/screen-picture", { kind, data: await cover(file, spec.w, spec.h, spec.type) });
+      // An animation is kept as it is: deckd plays it frame by frame.
+      const moving = kind === "background" && /^image\/(gif|webp)$/.test(file.type);
+      const data = moving ? await raw(file) : await cover(file, spec.w, spec.h, spec.type);
+      const r = await api("POST", "/api/editor/screen-picture", { kind, data });
       if (r.status === 200) store.change({ ...store.doc!, [spec.key]: r.data.icon });
       else error = t("problem", r.data.error || r.status);
     } catch (e: any) {
@@ -70,7 +79,7 @@
       {#if kind === "standby"}{@render keys()}{/if}
     </div>
   {/if}
-  <input type="file" id="{kind}-file" accept="image/png,image/jpeg" onchange={(e) => choose(e.currentTarget)} />
+  <input type="file" id="{kind}-file" accept={kind === "background" ? "image/png,image/jpeg,image/gif,image/webp" : "image/png,image/jpeg"} onchange={(e) => choose(e.currentTarget)} />
   {#if used}<button type="button" class="secondary" id="{kind}-remove" onclick={() => store.change({ ...store.doc!, [spec.key]: "" })}>{t("remove")}</button>{/if}
   <p class="hint">{t(spec.hint)}</p>
   {#if error}<p class="st bad" role="alert">{error}</p>{/if}
