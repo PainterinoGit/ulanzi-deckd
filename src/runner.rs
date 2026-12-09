@@ -601,17 +601,27 @@ impl Runner {
 
     /// Samples while a dashboard key or the load display is on screen and redraws the keys whose look changed.
     fn tick_dashboard(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
-        let on_page = self.profile.pages.get(self.nav.current())
-            .is_some_and(|p| p.keys.values().any(|k| k.action.starts_with(SYSMON) && k.action != MUTE_ACTION));
-        let on_page = on_page || self.profile.pages.get(self.nav.current())
-            .is_some_and(|p| p.keys.values().any(|k| k.action == crate::widgets::ACTION && crate::widgets::items_of(&k.param).iter().any(|w| w.kind == crate::widgets::Widget::System)));
+        // What is on screen decides what is sampled; the slow values (ping, programs, media) only when shown.
+        let mut wants = crate::sysmon::extras::Wants::default();
+        let mut shown = |w: crate::widgets::Widget| { wants.add(w); w.needs_metrics() };
+        let mut on_page = false;
+        if let Some(p) = self.profile.pages.get(self.nav.current()) {
+            for k in p.keys.values() {
+                on_page |= k.action.starts_with(SYSMON) && k.action != MUTE_ACTION;
+                if k.action == crate::widgets::ACTION {
+                    for w in crate::widgets::items_of(&k.param) {
+                        on_page |= shown(w.kind);
+                    }
+                }
+            }
+        }
         let on_display = self.profile.clock.view == crate::profile::ClockView::Stats;
         let on_widget = self.profile.clock.view == crate::profile::ClockView::Widgets && !self.asleep
-            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| w.kind == crate::widgets::Widget::System);
+            && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| shown(w.kind));
         if !(on_page || on_display || on_widget) || self.last_sample.is_some_and(|t| t.elapsed() < self.dash_poll) {
             return Ok(());
         }
-        let Some(m) = os.sample_metrics() else { return Ok(()) };
+        let Some(m) = os.sample_metrics(wants) else { return Ok(()) };
         self.last_sample = Some(Instant::now());
         let before = self.page_views();
         self.metrics = m;
@@ -1284,7 +1294,7 @@ mod tests {
     impl Os for DashOs {
         fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
-        fn sample_metrics(&mut self) -> Option<crate::sysmon::sample::Metrics> {
+        fn sample_metrics(&mut self, _: crate::sysmon::extras::Wants) -> Option<crate::sysmon::sample::Metrics> {
             self.samples += 1;
             Some(crate::sysmon::sample::Metrics { cpu: Some(10.0 * self.samples as f64), ..Default::default() })
         }

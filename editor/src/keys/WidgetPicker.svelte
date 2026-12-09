@@ -4,7 +4,7 @@
   import { t } from "../lib/i18n";
 
   let { value, onchange }: { value: (string | WidgetItem)[]; onchange: (list: (string | WidgetItem)[]) => void } = $props();
-  const WIDGETS = ["calendar", "words", "moon", "countdown", "world", "system", "timer", "stopwatch", "counter"];
+  const WIDGETS = ["calendar", "words", "moon", "countdown", "world", "system", "timer", "stopwatch", "counter", "battery", "volume", "latency", "top", "temps", "playing"];
   const items = $derived((value ?? []).map((x): WidgetItem => (typeof x === "string" ? { kind: x } : x)));
   const has = (w: string) => items.some((x) => x.kind === w);
   // A kind without options is saved as its bare name, as older deckd versions wrote it.

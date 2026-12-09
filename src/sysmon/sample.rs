@@ -11,6 +11,15 @@ pub struct Metrics {
     pub vram_total: Option<f64>,
     pub netdown: Option<f64>,
     pub netup: Option<f64>,
+    pub battery: Option<f64>,
+    pub charging: bool,
+    pub volume: Option<f64>,
+    pub muted: bool,
+    pub latency: Option<f64>,
+    /// The programs using the most CPU: (name, %).
+    pub top: Vec<(String, f64)>,
+    /// (title, artist) of what plays now.
+    pub playing: Option<(String, String)>,
 }
 
 /// CPU load in % from two (idle, total) samples; None for the first sample or no elapsed time.
@@ -89,11 +98,12 @@ pub struct Sampler {
     cpu: Option<(u64, u64)>,
     rx: Option<(u64, Instant)>,
     tx: Option<(u64, Instant)>,
+    extras: super::extras::Extras,
     nvml: Option<Option<nvml_wrapper::Nvml>>, // loaded on first use; Some(None) = no NVIDIA GPU
 }
 
 impl Sampler {
-    pub fn sample(&mut self) -> Metrics {
+    pub fn sample(&mut self, wants: super::extras::Wants) -> Metrics {
         let now = Instant::now();
         let mut m = Metrics { ram: ram_percent(), ..Default::default() };
         if let Some(c) = cpu_times() {
@@ -103,6 +113,21 @@ impl Sampler {
         if let Some((rx, tx)) = net_bytes() {
             (m.netdown, m.netup) = (rate(self.rx, (rx, now)), rate(self.tx, (tx, now)));
             (self.rx, self.tx) = (Some((rx, now)), Some((tx, now)));
+        }
+        if let Some((pct, mains)) = super::extras::battery() {
+            (m.battery, m.charging) = (Some(pct), mains);
+        }
+        if let Some((pct, muted)) = super::extras::volume() {
+            (m.volume, m.muted) = (Some(pct), muted);
+        }
+        if wants.latency {
+            m.latency = self.extras.latency();
+        }
+        if wants.top {
+            m.top = self.extras.top();
+        }
+        if wants.playing {
+            m.playing = self.extras.playing();
         }
         let nvml = self.nvml.get_or_insert_with(load_nvml);
         if let Some(dev) = nvml.as_ref().and_then(|n| n.device_by_index(0).ok()) {
@@ -158,12 +183,12 @@ mod tests {
     #[test]
     fn sampler_reads_this_pc() {
         let mut s = Sampler::default();
-        let first = s.sample();
+        let first = s.sample(Default::default());
         assert!(first.cpu.is_none() && first.netdown.is_none(), "{first:?}");
         let ram = first.ram.unwrap();
         assert!((1.0..=100.0).contains(&ram), "ram {ram}");
         std::thread::sleep(Duration::from_millis(300));
-        let second = s.sample();
+        let second = s.sample(Default::default());
         let cpu = second.cpu.unwrap();
         assert!((0.0..=100.0).contains(&cpu), "cpu {cpu}");
         assert!(second.netdown.unwrap() >= 0.0);
