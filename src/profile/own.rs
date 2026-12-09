@@ -32,7 +32,7 @@ struct File {
     clock_background: String,
     #[serde(default)]
     clock_folder: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::widgets::lenient_list")]
     widgets: Vec<crate::widgets::Item>,
     #[serde(default)]
     page_press: bool,

@@ -13,7 +13,7 @@
   let fallback = $state("");
   onMount(() => void api("GET", "/api/status").then((r) => (fallback = r.data.config?.clock_folder ?? "")).catch(() => {}));
   const folder = $derived(store.doc?.clock_folder || fallback);
-  const WIDGETS = ["calendar", "words", "moon", "gradient", "wave", "aurora", "countdown", "world", "system"];
+  const WIDGETS = ["calendar", "words", "moon", "countdown", "world", "system"];
   const kind = (x: string | WidgetItem) => (typeof x === "string" ? x : x.kind);
   const items = $derived((store.doc?.widgets ?? []).map((x): WidgetItem => (typeof x === "string" ? { kind: x } : x)));
   const has = (w: string) => items.some((x) => x.kind === w);
@@ -22,6 +22,11 @@
   const toggle = (w: string) => save(has(w) ? items.filter((x) => x.kind !== w) : [...items, { kind: w }]);
   const edit = (w: string, patch: Partial<WidgetItem>) => save(items.map((x) => (x.kind === w ? { ...x, ...patch } : x)));
   const item = (w: string) => items.find((x) => x.kind === w);
+  // Offsets from UTC in winter time: deckd has no daylight saving table, so summer shows one hour less.
+  const CITIES: [string, number][] = [["Honolulu", -10], ["Anchorage", -9], ["Los Angeles", -8], ["Denver", -7], ["Chicago", -6], ["New York", -5], ["São Paulo", -3], ["Reykjavik", 0], ["London", 0], ["Berlin", 1], ["Paris", 1], ["Rom", 1], ["Athen", 2], ["Kairo", 2], ["Istanbul", 3], ["Moskau", 3], ["Dubai", 4], ["Delhi", 5.5], ["Bangkok", 7], ["Singapur", 8], ["Peking", 8], ["Tokio", 9], ["Seoul", 9], ["Sydney", 10], ["Auckland", 12]];
+  const zones = $derived(item("world")?.zones ?? []);
+  const addZone = (c: string) => c && zones.length < 3 && edit("world", { zones: [...zones, c] });
+  const left = $derived(CITIES.filter(([n, o]) => !zones.includes(`${n} ${o}`)));
   const folders = $derived([...new Set([folder, ...(store.doc ? clockChoices(store.doc) : [])])].filter(Boolean).sort());
 </script>
 
@@ -42,11 +47,20 @@
   </div>
   {#if has("countdown")}
     <div class="field"><label for="w-target">{t("countdownTarget")}</label>
-      <input id="w-target" placeholder="2026-12-24 18:00" value={item("countdown")?.target ?? ""} onchange={(e) => edit("countdown", { target: e.currentTarget.value.trim() })} /></div>
+      <input id="w-target" type="datetime-local" value={(item("countdown")?.target ?? "").replace(" ", "T")} onchange={(e) => edit("countdown", { target: e.currentTarget.value.replace("T", " ") })} /></div>
   {/if}
   {#if has("world")}
-    <div class="field"><label for="w-zones">{t("worldZones")}</label>
-      <textarea id="w-zones" rows="3" placeholder={"Tokyo +9\nNew York -5"} value={(item("world")?.zones ?? []).join("\n")} onchange={(e) => edit("world", { zones: e.currentTarget.value.split("\n").map((z) => z.trim()).filter(Boolean) })}></textarea></div>
+    <div class="field"><label for="w-zone">{t("worldZones")}</label>
+      {#each zones as z}
+        <div class="row">{z.slice(0, z.lastIndexOf(" "))} <button type="button" onclick={() => edit("world", { zones: zones.filter((x) => x !== z) })} aria-label={t("remove")}>×</button></div>
+      {/each}
+      {#if zones.length < 3}
+        <select id="w-zone" value="" onchange={(e) => { addZone(e.currentTarget.value); e.currentTarget.value = ""; }}>
+          <option value="">{t("worldAdd")}</option>
+          {#each left as [n, o]}<option value={`${n} ${o}`}>{n}</option>{/each}
+        </select>
+      {/if}
+    </div>
   {/if}
   <div class="field"><label for="clock-press">{t("pressWhat")}</label>
     <select id="clock-press" value={store.doc?.page_press ? "page" : "widget"} onchange={(e) => store.change({ ...store.doc!, page_press: e.currentTarget.value === "page" })}>

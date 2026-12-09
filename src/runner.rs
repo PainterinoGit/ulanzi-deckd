@@ -41,6 +41,8 @@ pub struct Runner {
     last_timer: Option<Instant>,
     /// The widget on the wide display (index into `screen.widgets`) and its picture as the deck has it.
     widget_at: usize,
+    /// When the wide key went down, for telling a hold from a press.
+    wide_down: Option<Instant>,
     widget_shown: Option<crate::device::KeyView>,
     /// Timer keys as last drawn by tick_timers (only changed ones are sent).
     timer_shown: Vec<(KeyId, KeyView)>,
@@ -212,7 +214,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, widget_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -349,8 +351,7 @@ impl Runner {
     /// Waits up to `READ_TIMEOUT` for the deck, no longer than a begun double or long press allows.
     fn wait_input(&mut self, os: &mut dyn Os) -> anyhow::Result<Option<Incoming>> {
         let now = Instant::now();
-        // A moving widget wants a new picture about every 300 ms.
-        let base = if self.widget_moves() { Duration::from_millis(300) } else { READ_TIMEOUT };
+        let base = READ_TIMEOUT;
         let longest = self.gestures.deadline().map_or(base, |d| d.saturating_duration_since(now).min(base));
         let until = now + longest;
         loop {
@@ -410,12 +411,6 @@ impl Runner {
         }
     }
 
-    fn widget_moves(&self) -> bool {
-        let list = &self.profile.screen.widgets;
-        !self.asleep && self.profile.clock.view == crate::profile::ClockView::Widgets
-            && list.get(self.widget_at % list.len().max(1)).is_some_and(|w| w.moves())
-    }
-
     /// The picture of the chosen widget, when the display is in the widget view and has widgets.
     fn widget_view(&self) -> Option<crate::device::KeyView> {
         if self.profile.clock.view != crate::profile::ClockView::Widgets {
@@ -427,6 +422,11 @@ impl Runner {
     }
 
     /// Widgets show the time: send the display's picture when it differs from the one the deck has.
+    /// The wide key switches between several widgets.
+    fn widgets_turn(&self) -> bool {
+        self.profile.clock.view == crate::profile::ClockView::Widgets && !self.profile.screen.page_press && self.profile.screen.widgets.len() > 1
+    }
+
     fn tick_widgets(&mut self) -> anyhow::Result<()> {
         if self.asleep || self.deck.is_none() {
             return Ok(());
@@ -850,14 +850,24 @@ impl Runner {
                 if let Some(first) = self.gestures.flush(crate::key::SCREEN) {
                     self.fire(first, os)?;
                 }
-                // Several widgets: a press shows the next one instead of opening the folder.
-                if self.profile.clock.view == crate::profile::ClockView::Widgets && !self.profile.screen.page_press && self.profile.screen.widgets.len() > 1 {
-                    self.widget_at = (self.widget_at + 1) % self.profile.screen.widgets.len();
-                    self.tick_widgets()?;
+                if self.widgets_turn() {
+                    // Several widgets: a hold shows the next one (on release); a short press acts as usual.
+                    self.wide_down = Some(Instant::now());
                 } else if let Some(def) = self.clock_key() {
                     self.fire(def, os)?;
                 }
                 alive_due = true;
+            }
+            Some(Incoming::ScreenUp) => {
+                if let Some(down) = self.wide_down.take() {
+                    if down.elapsed() >= crate::gesture::LONG {
+                        self.widget_at = (self.widget_at + 1) % self.profile.screen.widgets.len().max(1);
+                        self.tick_widgets()?;
+                    } else if let Some(def) = self.clock_key() {
+                        self.fire(def, os)?;
+                    }
+                    alive_due = true;
+                }
             }
             // Answer to the handshake: firmware version for the setup page.
             Some(Incoming::DeviceInfo(info)) => {
