@@ -48,7 +48,7 @@
 
 {#snippet keys()}
   <!-- The deck's 5 x 3 keys over the picture; the wide display takes the last two of the bottom row. -->
-  <div class="grid" aria-hidden="true">
+  <div class="deckkeys" aria-hidden="true">
     {#each Array(15) as _, i}{#if i !== 14}<i class:wide={i === 13}></i>{/if}{/each}
   </div>
 {/snippet}
@@ -84,7 +84,7 @@
   .theme img { width: 100%; aspect-ratio: 1220 / 708; object-fit: cover; border-radius: calc(var(--radius) - 4px); }
   .shot { position: relative; max-width: 100%; }
   .shot img { display: block; width: 100%; }
-  .grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(3, 1fr); gap: 2%; padding: 2%; pointer-events: none; }
-  .grid i { border: 1.5px solid rgba(255, 255, 255, 0.7); border-radius: 8%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); }
-  .grid i.wide { grid-column: span 2; }
+  .deckkeys { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(3, 1fr); gap: 2%; padding: 2%; pointer-events: none; }
+  .deckkeys i { border: 1.5px solid rgba(255, 255, 255, 0.7); border-radius: 8%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); }
+  .deckkeys i.wide { grid-column: span 2; }
 </style>
