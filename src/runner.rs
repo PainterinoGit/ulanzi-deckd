@@ -349,7 +349,9 @@ impl Runner {
     /// Waits up to `READ_TIMEOUT` for the deck, no longer than a begun double or long press allows.
     fn wait_input(&mut self, os: &mut dyn Os) -> anyhow::Result<Option<Incoming>> {
         let now = Instant::now();
-        let longest = self.gestures.deadline().map_or(READ_TIMEOUT, |d| d.saturating_duration_since(now).min(READ_TIMEOUT));
+        // A moving widget wants a new picture about every 300 ms.
+        let base = if self.widget_moves() { Duration::from_millis(300) } else { READ_TIMEOUT };
+        let longest = self.gestures.deadline().map_or(base, |d| d.saturating_duration_since(now).min(base));
         let until = now + longest;
         loop {
             let sliced = os.plugins_active();
@@ -406,6 +408,12 @@ impl Runner {
             "cpu" => x.cpu, "ram" => x.ram, "gpu" => x.gpu, "gputemp" => x.gputemp,
             "vram" => x.vram, "netdown" => x.netdown, "netup" => x.netup, _ => None,
         }
+    }
+
+    fn widget_moves(&self) -> bool {
+        let list = &self.profile.screen.widgets;
+        !self.asleep && self.profile.clock.view == crate::profile::ClockView::Widgets
+            && list.get(self.widget_at % list.len().max(1)).is_some_and(|w| w.moves())
     }
 
     /// The picture of the chosen widget, when the display is in the widget view and has widgets.

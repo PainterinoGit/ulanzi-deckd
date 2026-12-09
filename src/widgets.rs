@@ -11,6 +11,17 @@ pub enum Widget {
     /// The time spoken: "quarter past ten".
     Words,
     Moon,
+    /// Moving backgrounds with the time on top.
+    Gradient,
+    Wave,
+    Aurora,
+}
+
+impl Widget {
+    /// Redrawn all the time, not once a minute.
+    pub fn moves(self) -> bool {
+        matches!(self, Widget::Gradient | Widget::Wave | Widget::Aurora)
+    }
 }
 
 /// Local time as the widgets need it. `weekday`: 0 = Sunday.
@@ -22,13 +33,15 @@ pub struct Now {
     pub weekday: u16,
     pub hour: u16,
     pub minute: u16,
+    /// Milliseconds into the hour: the clock of the moving widgets (their periods divide an hour).
+    pub ms: u32,
 }
 
 impl Now {
     pub fn local() -> Self {
         let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
-        Now { year: t.wYear, month: t.wMonth, day: t.wDay, weekday: t.wDayOfWeek, hour: t.wHour, minute: t.wMinute }
+        Now { year: t.wYear, month: t.wMonth, day: t.wDay, weekday: t.wDayOfWeek, hour: t.wHour, minute: t.wMinute, ms: (t.wMinute as u32 * 60 + t.wSecond as u32) * 1000 + t.wMilliseconds as u32 }
     }
 }
 
@@ -88,8 +101,72 @@ pub fn view(w: Widget, now: Now, font: &serde_json::Value) -> KeyView {
             }
         }
         Widget::Moon => moon(now),
+        Widget::Gradient => gradient(now),
+        Widget::Wave => wave(now),
+        Widget::Aurora => aurora(now),
     };
     KeyView { text: String::new(), font: font.clone(), icon: png(&frame(&inner)).map(|b| ("png".into(), b)) }
+}
+
+/// Position in a cycle of `secs` seconds, 0 to 1.
+fn cycle(n: Now, secs: u32) -> f32 {
+    (n.ms % (secs * 1000)) as f32 / (secs * 1000) as f32
+}
+
+fn hsl(h: f32, s: f32, l: f32) -> String {
+    let a = s * l.min(1.0 - l);
+    let f = |n: f32| {
+        let k = (n + h / 30.0) % 12.0;
+        let c = l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
+        (c * 255.0).round() as u8
+    };
+    format!("#{:02x}{:02x}{:02x}", f(0.0), f(8.0), f(4.0))
+}
+
+fn clock_text(n: Now) -> String {
+    line(229, 128, 76, "#ffffff", &format!("{:02}:{:02}", n.hour, n.minute))
+}
+
+/// Colours that slowly turn round the wheel.
+fn gradient(n: Now) -> String {
+    let h = cycle(n, 60) * 360.0;
+    let a = (cycle(n, 20) * std::f32::consts::TAU).sin();
+    format!(
+        r#"<defs><linearGradient id="g" x1="{x1:.0}" y1="0" x2="{x2:.0}" y2="196" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{c0}"/><stop offset="0.5" stop-color="{c1}"/><stop offset="1" stop-color="{c2}"/></linearGradient></defs><rect x="8" y="8" width="442" height="180" rx="12" fill="url(#g)"/>{t}"#,
+        x1 = 80.0 * a, x2 = 458.0 + 80.0 * a,
+        c0 = hsl(h, 0.8, 0.45), c1 = hsl(h + 60.0, 0.8, 0.5), c2 = hsl(h + 140.0, 0.8, 0.4), t = clock_text(n)
+    )
+}
+
+/// Layers of waves drifting sideways.
+fn wave(n: Now) -> String {
+    let mut out = String::from(r##"<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1b4a"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient></defs><rect x="8" y="8" width="442" height="180" rx="12" fill="url(#s)"/>"##);
+    for (i, (secs, amp, color, y)) in [(12u32, 14.0f32, "#38bdf8", 120.0f32), (20, 10.0, "#0ea5e9", 140.0), (30, 8.0, "#0369a1", 160.0)].into_iter().enumerate() {
+        let shift = cycle(n, secs) * std::f32::consts::TAU * (1 + i as u32) as f32;
+        let mut d = format!("M8 188 L8 {:.1}", y);
+        for x in (8..=450).step_by(6) {
+            d += &format!(" L{x} {:.1}", y + amp * (x as f32 / 55.0 + shift).sin());
+        }
+        d += " L450 188 Z";
+        out += &format!(r#"<path d="{d}" fill="{color}" fill-opacity="0.55"/>"#);
+    }
+    out + &clock_text(n)
+}
+
+/// Soft coloured clouds, as the northern lights.
+fn aurora(n: Now) -> String {
+    let mut out = String::from(r##"<rect x="8" y="8" width="442" height="180" rx="12" fill="#050b18"/><defs>"##);
+    let blobs = [(30u32, "#34d399", 0.0f32), (20, "#38bdf8", 0.33), (12, "#a78bfa", 0.66)];
+    for (i, (_, c, _)) in blobs.iter().enumerate() {
+        out += &format!(r#"<radialGradient id="a{i}"><stop offset="0" stop-color="{c}" stop-opacity="0.75"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>"#);
+    }
+    out += "</defs>";
+    for (i, (secs, _, off)) in blobs.iter().enumerate() {
+        let t = (cycle(n, *secs) + off) * std::f32::consts::TAU;
+        let (x, y) = (229.0 + 150.0 * t.sin(), 98.0 + 40.0 * (t * 2.0).cos());
+        out += &format!(r#"<ellipse cx="{x:.0}" cy="{y:.0}" rx="170" ry="90" fill="url(#a{i})"/>"#);
+    }
+    out + &clock_text(n)
 }
 
 fn calendar(n: Now) -> (String, String) {
@@ -186,7 +263,7 @@ mod tests {
     use super::*;
 
     fn at(h: u16, m: u16) -> Now {
-        Now { year: 2026, month: 12, day: 9, weekday: 3, hour: h, minute: m }
+        Now { year: 2026, month: 12, day: 9, weekday: 3, hour: h, minute: m, ms: 0 }
     }
 
     #[test]
@@ -202,8 +279,8 @@ mod tests {
     #[test]
     fn moon_is_new_on_a_known_new_moon_and_full_half_a_cycle_later() {
         // New moon 2026-02-17, full moon 2026-03-03.
-        let new = moon_phase(Now { year: 2026, month: 2, day: 17, weekday: 2, hour: 12, minute: 0 });
-        let full = moon_phase(Now { year: 2026, month: 3, day: 3, weekday: 2, hour: 12, minute: 0 });
+        let new = moon_phase(Now { year: 2026, month: 2, day: 17, weekday: 2, hour: 12, minute: 0, ms: 0 });
+        let full = moon_phase(Now { year: 2026, month: 3, day: 3, weekday: 2, hour: 12, minute: 0, ms: 0 });
         assert!(new < 0.03 || new > 0.97, "{new}");
         assert!((full - 0.5).abs() < 0.04, "{full}");
     }
@@ -211,7 +288,7 @@ mod tests {
     #[test]
     fn every_widget_draws_a_picture_and_a_text() {
         let font = serde_json::Value::Null;
-        for w in [Widget::Calendar, Widget::Words, Widget::Moon] {
+        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Gradient, Widget::Wave, Widget::Aurora] {
             let v = view(w, at(10, 15), &font);
             let (ext, bytes) = v.icon.expect("a picture");
             assert!(ext == "png" && bytes.starts_with(b"\x89PNG"));

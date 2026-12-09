@@ -13,7 +13,7 @@
   let fallback = $state("");
   onMount(() => void api("GET", "/api/status").then((r) => (fallback = r.data.config?.clock_folder ?? "")).catch(() => {}));
   const folder = $derived(store.doc?.clock_folder || fallback);
-  const WIDGETS = ["calendar", "words", "moon"];
+  const WIDGETS = ["calendar", "words", "moon", "gradient", "wave", "aurora"];
   const widgets = $derived(store.doc?.widgets ?? []);
   const toggle = (w: string) => store.change({ ...store.doc!, widgets: widgets.includes(w) ? widgets.filter((x) => x !== w) : [...widgets, w] });
   const folders = $derived([...new Set([folder, ...(store.doc ? clockChoices(store.doc) : [])])].filter(Boolean).sort());
