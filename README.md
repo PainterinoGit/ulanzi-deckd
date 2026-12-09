@@ -16,7 +16,7 @@
 </table>
 
 <p>
-  Native key editor · Live OBS, Discord &amp; Twitch integration · Voice changer · Claude Code keys · Ulanzi JS plugins (optional)
+  Native key editor with page canvas · Widgets · Live OBS, Discord &amp; Twitch integration · Voice changer · Claude Code keys · Ulanzi JS plugins (optional)
 </p>
 <sub>RAM from our own tests. Plugins use extra memory.</sub>
 
@@ -42,9 +42,9 @@
 </p>
 
 <p>
-  <a href="docs/media/demo.mp4"><img src="docs/media/demo.webp" alt="Video: 800+ MB of RAM for Ulanzi Studio against about 10 MB for deckd, then the deck's Stream, Voice changer and AI pages and the built-in key editor" width="100%" /></a>
+  <a href="docs/media/demo.mp4"><img src="docs/media/demo.webp" alt="Video: 800+ MB of RAM for Ulanzi Studio against about 10 MB for deckd, then the deck's Stream, Voice changer, AI, Dashboard and Widgets pages, the page canvas and the action list of the built-in editor" width="100%" /></a>
 </p>
-<sub><a href="docs/media/demo.mp4">Watch with sound</a> · Keys and editor come from the real editor with the default profile; the deck is a drawing.</sub>
+<sub><a href="docs/media/demo.mp4">Watch with sound</a> · Keys, widgets and editor come from the real editor with the default profile and sample values; the deck is a drawing.</sub>
 
 </div>
 
@@ -77,18 +77,20 @@ Details: [Install](#install).
 | Keys in your Ulanzi profile | Under `deckd` |
 |---|---|
 | **Folders & Back** | Pages and navigation; the clock display opens a dashboard folder of your choice |
+| **Clock display** | Time, time with date, time with CPU/RAM/GPU load, a background picture, or widgets from a searchable library; pressing it shows the next widget or opens a page. Six screensaver themes for standby |
 | **Page canvas** *(editor)* | All pages as cards; drag from a key onto a page to link them, and see every link as a line |
 | **Page per app** | The deck shows a page of your choice while a program (e.g. Photoshop) is in front, and returns when you leave it |
 | **Open, Website, Hotkey, Multimedia** | Programs, `.lnk` shortcuts, files, URLs (`steam://`, `discord://`), hotkeys, and media keys |
+| **Web request** | Sends an HTTP request and shows a tick or a cross; header lines are stored encrypted outside the profile |
 | **Sound play / stop** | Plays the audio file; a second press stops it, or (key setting) plays it again on top |
 | **Voice changer** *(deckd's own keys)* | Voice effects on your microphone, and sounds into the voice chat, through [VB-CABLE](#voice-changer) |
 | **Claude Code** *(deckd's own keys)* | Session status, Allow / Deny for permission requests, 5-hour and weekly usage; see [Claude Code](#claude-code) |
 | **Audio switcher** | Sets the Windows default audio output device |
 | **Dashboard keys** | Live CPU, GPU, RAM, and network stats |
-| **Widgets** | Clock, calendar, timers, counters, battery, volume, ping, top programs, GPU temperature and now playing as ready-made key actions in the Widgets group (battery of the PC or of a connected Bluetooth device, world clocks, timer …), and as a searchable library for the wide display; older multi-widget keys keep working and hold shows their next widget |
+| **Widgets** | Calendar, clock in words, moon phase, countdown, world clocks, system load, timer, stopwatch, counter, battery (of the PC or a connected Bluetooth device), volume, ping, top programs and now playing (with cover art) as key actions in the **Widgets** group; older keys with several widgets keep working and hold shows their next widget |
 | **Type text** | Types a fixed text into the focused window |
 | **Action sequence** | One key runs a list of actions with pauses: all in order, one at random, or one per press in turn |
-| **OBS Studio** | Scene, stream, record, pause, replay buffer, chapter markers, and mixer mute via `obs-websocket` 5 (with live state & stream/record timers) |
+| **OBS Studio** | Scene, stream, record, pause, replay buffer, chapter markers, mixer mute, and sources and filters on/off via `obs-websocket` 5 (with live state & stream/record timers) |
 | **Discord** *(Discord Enhanced)* | Mute, deafen, push-to-talk, camera, screen share, volume, notifications, audio device, voice input mode, and server stats via Discord's local RPC |
 | **Twitch** *(optional)* | Create a Twitch clip and stream marker from the OBS **replay buffer** key while live |
 
@@ -171,10 +173,13 @@ deckd --import-profile   # copy active Ulanzi profile to %APPDATA%\deckd\profile
 
 Tray icon → **Open Editor** opens the built-in editor (after taking over your profile):
 
-<img src="docs/media/editor.png" alt="The deckd key editor: page list, 13-key grid with clock display, and the settings of the selected key" width="100%" />
+<img src="docs/media/editor.png" alt="The deckd key editor: page list, the page canvas with every page as a card and its links as lines, and on the right the selected page's 13 keys with the settings of the selected key" width="100%" />
 
-- **13-key grid, pages & folders:** drag keys to move or swap (`Ctrl` to copy), drag or click an action to add it, double-click a folder to open it. Changes save immediately and appear on the deck within a few seconds (`Ctrl+Z` undoes while the window is open).
-- **Page canvas** (switch **Keys / Canvas**): drag from a key onto a page to link them (a **Back** key is added when the page has none), click a line and press `Del` to unlink, drag page names to arrange them.
+<img src="docs/media/actions.png" alt="The action list for an empty key: search field and groups such as Pages, System and Sound, above it the Dashboard page with live CPU, RAM, GPU and network keys" width="300" align="right" />
+
+- **Page canvas:** every page is a card in the middle, every folder link a line. Drag from a key onto a page to link them (a **Back** key is added when the page has none), drag a line's dots to another key or page, click a line and press `Del` to unlink, move cards by their name. **Arrange**, zoom and **Show all** sit above it.
+- **13-key grid, pages & folders:** the page you pick shows on the right as the deck's 13 keys. Drag keys to move or swap (`Ctrl` to copy), double-click a folder to open it. Changes save immediately and appear on the deck within a few seconds (`Ctrl+Z` undoes while the window is open).
+- **Action list:** select an empty key to see all actions in groups, with search; click one or drag it onto an empty key. Variants of one action (voice effects, readings, recording, OBS source, push-to-talk, camera and screen) are one entry with a **Kind** field.
 - **Double and long press:** give a key a second and third action in the tabs **Double** and **Hold**; a dot marks such keys. Only those keys wait a moment before a single press runs.
 - **Live dropdowns:** OBS scenes and sources, Windows audio outputs, and Discord devices are populated automatically while those apps are running.
 - **Device settings:** adjust brightness, clock display, standby (immediate on Windows lock), and display background directly in the editor.
