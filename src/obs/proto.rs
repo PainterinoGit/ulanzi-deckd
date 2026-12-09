@@ -1,8 +1,8 @@
 //! obs-websocket v5 messages (pure). https://github.com/obsproject/obs-websocket/blob/master/docs/generated/protocol.md
 use serde_json::{json, Value};
 
-/// Scenes (4) | Outputs (64) | Inputs (8) | Ui (1024: studio mode).
-pub const EVENT_SUBSCRIPTIONS: u64 = 4 | 64 | 8 | 1024;
+/// Scenes (4) | Outputs (64) | Inputs (8) | Ui (1024: studio mode) | Filters (32) | SceneItems (128).
+pub const EVENT_SUBSCRIPTIONS: u64 = 4 | 64 | 8 | 1024 | 32 | 128;
 /// WebSocket close code for a wrong password.
 pub const CLOSE_AUTH_FAILED: u16 = 4009;
 
@@ -18,6 +18,8 @@ pub enum ObsEvent {
     StudioMode(bool),
     /// Current program scene.
     Scene(String),
+    SceneItem { scene: String, id: u64, enabled: bool },
+    Filter { source: String, filter: String, enabled: bool },
     Connected,
     Disconnected,
     AuthFailed,
@@ -46,6 +48,15 @@ pub fn request(id: &str, kind: &str, data: Value) -> Value {
     json!({"op": 6, "d": {"requestType": kind, "requestId": id, "requestData": data}})
 }
 
+/// Request ids that carry the key an answer belongs to (answers do not repeat the request data).
+pub fn item_id(scene: &str, id: u64) -> String {
+    format!("item:{}", json!([scene, id]))
+}
+
+pub fn filter_id(source: &str, filter: &str) -> String {
+    format!("filter:{}", json!([source, filter]))
+}
+
 /// Events (op 5) and answers to the start-up queries (op 7). `GetInputMute` carries the input uuid in its request id ("mute:<uuid>").
 pub fn parse(msg: &Value) -> Option<ObsEvent> {
     let d = &msg["d"];
@@ -63,6 +74,16 @@ pub fn parse(msg: &Value) -> Option<ObsEvent> {
                     uuid: e["inputUuid"].as_str().unwrap_or_default().into(),
                     name: e["inputName"].as_str().unwrap_or_default().into(),
                     muted: flag(e, "inputMuted"),
+                },
+                "SceneItemEnableStateChanged" => ObsEvent::SceneItem {
+                    scene: e["sceneName"].as_str()?.into(),
+                    id: e["sceneItemId"].as_u64()?,
+                    enabled: flag(e, "sceneItemEnabled"),
+                },
+                "SourceFilterEnableStateChanged" => ObsEvent::Filter {
+                    source: e["sourceName"].as_str()?.into(),
+                    filter: e["filterName"].as_str()?.into(),
+                    enabled: flag(e, "filterEnabled"),
                 },
                 "StudioModeStateChanged" => ObsEvent::StudioMode(flag(e, "studioModeEnabled")),
                 "CurrentProgramSceneChanged" => ObsEvent::Scene(e["sceneName"].as_str()?.into()),
@@ -83,6 +104,14 @@ pub fn parse(msg: &Value) -> Option<ObsEvent> {
                     name: String::new(),
                     muted: flag(r, "inputMuted"),
                 },
+                "GetSceneItemEnabled" => {
+                    let key: Value = serde_json::from_str(d["requestId"].as_str()?.strip_prefix("item:")?).ok()?;
+                    ObsEvent::SceneItem { scene: key[0].as_str()?.into(), id: key[1].as_u64()?, enabled: flag(r, "sceneItemEnabled") }
+                }
+                "GetSourceFilter" => {
+                    let key: Value = serde_json::from_str(d["requestId"].as_str()?.strip_prefix("filter:")?).ok()?;
+                    ObsEvent::Filter { source: key[0].as_str()?.into(), filter: key[1].as_str()?.into(), enabled: flag(r, "filterEnabled") }
+                }
                 "GetStudioModeEnabled" => ObsEvent::StudioMode(flag(r, "studioModeEnabled")),
                 "GetCurrentProgramScene" => ObsEvent::Scene(r["currentProgramSceneName"].as_str().or(r["sceneName"].as_str())?.into()),
                 _ => return None,
@@ -117,6 +146,20 @@ mod tests {
         assert!(id["d"].get("authentication").is_none());
         let locked = json!({"op": 0, "d": {"rpcVersion": 1, "authentication": {"salt": "c2FsdA==", "challenge": "Y2hhbGxlbmdl"}}});
         assert_eq!(identify(&locked, Some("supersecretpassword"))["d"]["authentication"], "XYxXwbnmTC97sv4MQ/ctMJSfqozXAc1S3sXchkAKIyY=");
+    }
+
+    #[test]
+    fn item_and_filter_events_and_answers() {
+        let ev = |t: &str, d: Value| json!({"op": 5, "d": {"eventType": t, "eventData": d}});
+        assert_eq!(parse(&ev("SceneItemEnableStateChanged", json!({"sceneName": "A:b", "sceneItemId": 3, "sceneItemEnabled": true}))),
+                   Some(ObsEvent::SceneItem { scene: "A:b".into(), id: 3, enabled: true }));
+        assert_eq!(parse(&ev("SourceFilterEnableStateChanged", json!({"sourceName": "Cam", "filterName": "Blur", "filterEnabled": false}))),
+                   Some(ObsEvent::Filter { source: "Cam".into(), filter: "Blur".into(), enabled: false }));
+        let ans = |t: &str, id: String, r: Value| json!({"op": 7, "d": {"requestType": t, "requestId": id, "requestStatus": {"result": true}, "responseData": r}});
+        assert_eq!(parse(&ans("GetSceneItemEnabled", item_id("A:b", 3), json!({"sceneItemEnabled": true}))),
+                   Some(ObsEvent::SceneItem { scene: "A:b".into(), id: 3, enabled: true }));
+        assert_eq!(parse(&ans("GetSourceFilter", filter_id("Cam", "Blur"), json!({"filterEnabled": true}))),
+                   Some(ObsEvent::Filter { source: "Cam".into(), filter: "Blur".into(), enabled: true }));
     }
 
     #[test]

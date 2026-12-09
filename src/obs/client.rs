@@ -132,7 +132,12 @@ fn session(url: &str, pw: Option<&str>, mute_inputs: &[String], commands: &Recei
                 _ => kind,
             };
             next_id += 1;
-            if !send(&mut ws, proto::request(&next_id.to_string(), &kind, data)) {
+            let id = match kind.as_str() {
+                "GetSceneItemEnabled" => proto::item_id(data["sceneName"].as_str().unwrap_or_default(), data["sceneItemId"].as_u64().unwrap_or_default()),
+                "GetSourceFilter" => proto::filter_id(data["sourceName"].as_str().unwrap_or_default(), data["filterName"].as_str().unwrap_or_default()),
+                _ => next_id.to_string(),
+            };
+            if !send(&mut ws, proto::request(&id, &kind, data)) {
                 return Status::Connected;
             }
         }
@@ -167,6 +172,11 @@ const QUERY_LIMIT: std::time::Duration = std::time::Duration::from_millis(2500);
 
 /// One short connection for the editor: the `responseData` of each request, in order.
 pub fn query(connect: &ConnectInfo, requests: &[&str]) -> anyhow::Result<Vec<Value>> {
+    query_with(connect, &requests.iter().map(|k| (*k, serde_json::json!({}))).collect::<Vec<_>>())
+}
+
+/// Like `query`, with request data.
+pub fn query_with(connect: &ConnectInfo, requests: &[(&str, Value)]) -> anyhow::Result<Vec<Value>> {
     let (url, pw) = connect().ok_or_else(|| anyhow::anyhow!("OBS WebSocket is off"))?;
     let end = std::time::Instant::now() + QUERY_LIMIT;
     let mut ws = open(&url).ok_or_else(|| anyhow::anyhow!("OBS not reachable"))?;
@@ -180,9 +190,9 @@ pub fn query(connect: &ConnectInfo, requests: &[&str]) -> anyhow::Result<Vec<Val
     let hello = next(&mut ws)?;
     send(&mut ws, proto::identify(&hello, pw.as_deref()))?;
     anyhow::ensure!(next(&mut ws)?["op"] == 2, "OBS rejected the connection");
-    requests.iter().enumerate().map(|(i, kind)| {
+    requests.iter().enumerate().map(|(i, (kind, data))| {
         let id = format!("q{i}");
-        send(&mut ws, proto::request(&id, kind, serde_json::json!({})))?;
+        send(&mut ws, proto::request(&id, kind, data.clone()))?;
         loop {
             let m = next(&mut ws)?;
             if m["op"] == 7 && m["d"]["requestId"] == id.as_str() {

@@ -150,11 +150,20 @@ struct ObsState {
     paused: bool,
     mics: std::collections::HashMap<String, bool>,
     scene: Option<String>,
+    /// Scene items and filters as OBS last said (on or off).
+    items: std::collections::HashMap<(String, u64), bool>,
+    filters: std::collections::HashMap<(String, String), bool>,
+    /// OBS just connected: the keys ask for their state.
+    fresh: bool,
     /// When the stream started (as far as we know).
     stream_since: Option<Instant>,
     /// Recorded time before the current run (pauses are not counted) and when that run started.
     record_base: Duration,
     record_since: Option<Instant>,
+}
+
+fn str_param(def: &crate::profile::KeyDef, key: &str) -> String {
+    def.param[key].as_str().unwrap_or_default().to_string()
 }
 
 /// 0:05:03 style; under an hour 5:03.
@@ -195,8 +204,15 @@ impl ObsState {
                 self.mics.insert(uuid, muted);
             }
             Scene(name) => self.scene = Some(name),
+            SceneItem { scene, id, enabled } => {
+                self.items.insert((scene, id), enabled);
+            }
+            Filter { source, filter, enabled } => {
+                self.filters.insert((source, filter), enabled);
+            }
             Disconnected | AuthFailed => *self = ObsState::default(),
-            Connected | StudioMode(_) => {}
+            Connected => self.fresh = true,
+            StudioMode(_) => {}
         }
     }
 }
@@ -332,8 +348,21 @@ impl Runner {
         self.poll_voice(os);
         self.enter_claude(os);
         self.arrange_plugins(os);
+        self.ask_obs(os);
         let views = self.page_views();
         self.deck.as_mut().expect("connected").show_page(&views)
+    }
+
+    /// Asks OBS for the state of the scene item and filter keys on this page.
+    fn ask_obs(&mut self, os: &mut dyn Os) {
+        let Some(page) = self.profile.pages.get(self.nav.current()) else { return };
+        for def in page.keys.values() {
+            let _ = match def.action.strip_prefix("com.ulanzi.ulanzideck.obsstudio.") {
+                Some("sceneitem") => os.obs("GetSceneItemEnabled", serde_json::json!({"sceneName": str_param(def, "sceneName"), "sceneItemId": def.param["sceneItemId"]})),
+                Some("filter") => os.obs("GetSourceFilter", serde_json::json!({"sourceName": str_param(def, "sourceName"), "filterName": str_param(def, "filterName")})),
+                _ => continue,
+            };
+        }
     }
 
     /// Another program in front: its page, or back from the last one's. Between changes the deck is the user's.
@@ -390,6 +419,14 @@ impl Runner {
             _ if obs("record") && self.obs.record => {
                 let d = self.obs.record_base + self.obs.record_since.map(|t| t.elapsed()).unwrap_or_default();
                 crate::live::timer_view(false, &def.title, &hms(d), &def.font)
+            }
+            _ if obs("sceneitem") => {
+                let on = self.obs.items.get(&(str_param(def, "sceneName"), def.param["sceneItemId"].as_u64().unwrap_or_default()));
+                key_view(def, on.copied().unwrap_or(false) as usize)
+            }
+            _ if obs("filter") => {
+                let on = self.obs.filters.get(&(str_param(def, "sourceName"), str_param(def, "filterName")));
+                key_view(def, on.copied().unwrap_or(false) as usize)
             }
             _ if obs("record") => key_view(def, 0),
             _ if obs("recordpause") => key_view(def, self.obs.paused as usize),
@@ -793,6 +830,26 @@ impl Runner {
         if def.action == "com.buzs.ulanzideck.discord.pushtotalk" {
             self.ptt_held = true;
         }
+        // Toggles that need the state OBS last reported.
+        match def.action.strip_prefix("com.ulanzi.ulanzideck.obsstudio.") {
+            Some("sceneitem") => {
+                let (scene, id) = (str_param(&def, "sceneName"), def.param["sceneItemId"].as_u64().unwrap_or_default());
+                let on = self.obs.items.get(&(scene.clone(), id)).copied().unwrap_or(false);
+                if let Err(e) = os.obs("SetSceneItemEnabled", serde_json::json!({"sceneName": scene, "sceneItemId": id, "sceneItemEnabled": !on})) {
+                    tracing::warn!("{}: {e:#}", def.action);
+                }
+                return Ok(());
+            }
+            Some("filter") => {
+                let (source, filter) = (str_param(&def, "sourceName"), str_param(&def, "filterName"));
+                let on = self.obs.filters.get(&(source.clone(), filter.clone())).copied().unwrap_or(false);
+                if let Err(e) = os.obs("SetSourceFilterEnabled", serde_json::json!({"sourceName": source, "filterName": filter, "filterEnabled": !on})) {
+                    tracing::warn!("{}: {e:#}", def.action);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
         let pages = &self.profile.pages;
         match actions::press(&def, &mut self.nav, os, &|p| pages.contains_key(p)) {
             Outcome::PageChanged => self.show_current(os)?,
@@ -860,6 +917,7 @@ impl Runner {
             self.poll_voice(os);
             self.enter_claude(os);
             self.arrange_plugins(os);
+            self.ask_obs(os);
             let views = self.page_views();
             self.deck.as_mut().expect("connected").show_page(&views)?;
         }
@@ -954,6 +1012,9 @@ impl Runner {
         }
         let (obs, discord) = (os.obs_events(), os.discord_events());
         self.apply_events(obs, discord)?;
+        if std::mem::take(&mut self.obs.fresh) {
+            self.ask_obs(os);
+        }
         self.poll_plugins(os)?;
         self.tick_timers()?;
         self.tick_http(os)?;
@@ -1132,12 +1193,12 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct ObsOs { queue: Rc<RefCell<Vec<crate::obs::ObsEvent>>>, sent: Vec<String>, twitch: usize }
+    struct ObsOs { queue: Rc<RefCell<Vec<crate::obs::ObsEvent>>>, sent: Vec<String>, data: Vec<serde_json::Value>, twitch: usize }
     impl Os for ObsOs {
         fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
         fn obs_events(&mut self) -> Vec<crate::obs::ObsEvent> { std::mem::take(&mut self.queue.borrow_mut()) }
-        fn obs(&mut self, kind: &str, _: serde_json::Value) -> anyhow::Result<()> { self.sent.push(kind.into()); Ok(()) }
+        fn obs(&mut self, kind: &str, data: serde_json::Value) -> anyhow::Result<()> { self.sent.push(kind.into()); self.data.push(data); Ok(()) }
         fn twitch_clip(&mut self) { self.twitch += 1; }
     }
 
@@ -1253,6 +1314,52 @@ mod tests {
         let up = mock.borrow().updated.last().cloned().unwrap();
         // Live: dark timer key, title plus running time.
         assert_eq!(up, vec![(LIVE, crate::live::timer_view(true, &live.title, "0:00", &live.font))]);
+    }
+
+    fn obs_key(action: &str, param: serde_json::Value) -> crate::profile::KeyDef {
+        crate::profile::KeyDef { action: format!("com.ulanzi.ulanzideck.obsstudio.{action}"), param, title: "K".into(),
+            font: serde_json::json!({}), icons: vec![], double: None, long: None }
+    }
+
+    #[test]
+    fn scene_item_and_filter_keys_follow_obs_and_toggle() {
+        use crate::obs::ObsEvent::{Filter, SceneItem};
+        let (mut r, mock, mut os) = on_stream_page();
+        let item = obs_key("sceneitem", serde_json::json!({"sceneName": "A", "sceneItemId": 4, "sourceName": "Cam"}));
+        let filter = obs_key("filter", serde_json::json!({"sourceName": "Cam", "filterName": "Blur"}));
+        // Unknown state counts as off: the first press switches on.
+        r.fire(item.clone(), &mut os).unwrap();
+        r.fire(filter.clone(), &mut os).unwrap();
+        assert_eq!(os.sent, ["SetSceneItemEnabled", "SetSourceFilterEnabled"]);
+        assert_eq!((os.data[0]["sceneItemEnabled"].clone(), os.data[1]["filterEnabled"].clone()), (true.into(), true.into()));
+        feed(&mut r, &mock, &mut os, vec![
+            SceneItem { scene: "A".into(), id: 4, enabled: true },
+            Filter { source: "Cam".into(), filter: "Blur".into(), enabled: true },
+        ]);
+        r.fire(item.clone(), &mut os).unwrap();
+        r.fire(filter, &mut os).unwrap();
+        assert_eq!((os.data[2]["sceneItemEnabled"].clone(), os.data[3]["filterEnabled"].clone()), (false.into(), false.into()));
+        // Another scene's item with the same id is not this key's.
+        feed(&mut r, &mock, &mut os, vec![SceneItem { scene: "B".into(), id: 4, enabled: false }]);
+        assert!(r.obs.items[&("A".to_string(), 4)]);
+        let _ = item;
+    }
+
+    #[test]
+    fn obs_connect_asks_for_the_state_of_item_and_filter_keys_once() {
+        let (mut r, mock, mut os) = on_stream_page();
+        let page = r.nav.current().to_string();
+        let pos = |c| KeyId { col: c, row: 2 };
+        let keys = &mut r.profile.pages.get_mut(&page).unwrap().keys;
+        keys.insert(pos(0), obs_key("sceneitem", serde_json::json!({"sceneName": "A", "sceneItemId": 4})));
+        keys.insert(pos(1), obs_key("filter", serde_json::json!({"sourceName": "Cam", "filterName": "Blur"})));
+        os.sent.clear();
+        feed(&mut r, &mock, &mut os, vec![crate::obs::ObsEvent::Connected]);
+        let mut asked = os.sent.clone();
+        asked.sort();
+        assert_eq!(asked, ["GetSceneItemEnabled", "GetSourceFilter"]);
+        feed(&mut r, &mock, &mut os, vec![]);
+        assert_eq!(os.sent.len(), 2, "only once");
     }
 
     #[test]

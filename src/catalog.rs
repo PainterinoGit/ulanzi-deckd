@@ -192,6 +192,16 @@ fn build() -> Vec<Action> {
         action("com.ulanzi.ulanzideck.obsstudio.recordpause", "obs", "Aufnahme pausieren").states(2),
         action("com.ulanzi.ulanzideck.obsstudio.replaybuffersave", "obs", "Replay speichern (Clip)").states(2),
         action("com.ulanzi.ulanzideck.obsstudio.addchapter", "obs", "Kapitel setzen"),
+        action("com.ulanzi.ulanzideck.obsstudio.sceneitem", "obs", "Quelle ein/aus").with(
+            vec![list("sceneItem", "Szene / Quelle", "obs.sceneitems", json!({"sceneName": "sceneName", "sceneItemId": "sceneItemId", "sourceName": "sourceName"}))],
+            json!({"sceneItem": "", "sceneName": "", "sceneItemId": 0, "sourceName": ""}),
+            json!({"sceneItem": "A/1", "sceneName": "A", "sceneItemId": 1, "sourceName": "Cam"}),
+        ).states(2),
+        action("com.ulanzi.ulanzideck.obsstudio.filter", "obs", "Filter ein/aus").with(
+            vec![list("filter", "Quelle / Filter", "obs.filters", json!({"sourceName": "sourceName", "filterName": "filterName"}))],
+            json!({"filter": "", "sourceName": "", "filterName": ""}),
+            json!({"filter": "Cam/Blur", "sourceName": "Cam", "filterName": "Blur"}),
+        ).states(2),
         action("com.ulanzi.ulanzideck.obsstudio.audiomixer", "obs", "Quelle stumm").with(
             vec![list("sourceuuid", "Quelle", "obs.inputs", json!({"sourcename": "label"}))],
             json!({"mode": 0, "type": 2, "step": 2, "volume": 0, "sourcename": "", "sourceuuid": ""}),
