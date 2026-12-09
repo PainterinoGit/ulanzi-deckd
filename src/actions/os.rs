@@ -12,6 +12,10 @@ pub trait Os {
     fn shell_open(&mut self, target: &str) -> anyhow::Result<()>;
     /// Press all keys in order, release in reverse.
     fn send_combo(&mut self, keys: &[u16]) -> anyhow::Result<()>;
+    /// Types this text into the window in front, character by character.
+    fn type_text(&mut self, _text: &str) -> anyhow::Result<()> {
+        anyhow::bail!("typing not supported")
+    }
     /// Plays this file, or stops it if it is still playing; with `again` it plays once more on top.
     fn sound_toggle(&mut self, _path: &str, _again: bool) -> anyhow::Result<()> {
         anyhow::bail!("sound not supported")
@@ -310,6 +314,23 @@ impl Os for WinOs {
         let all: Vec<INPUT> = keys.iter().map(|&k| input(k, false)).chain(keys.iter().rev().map(|&k| input(k, true))).collect();
         // One call: Windows inserts it atomically, so no key is left down if a later part fails.
         let sent = unsafe { SendInput(all.len() as u32, all.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        anyhow::ensure!(sent as usize == all.len(), "SendInput sent {sent}/{}", all.len());
+        Ok(())
+    }
+
+    fn type_text(&mut self, text: &str) -> anyhow::Result<()> {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+        // UTF-16 units go in as scan codes, so any character works whatever the keyboard layout.
+        let unit = |u: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: u, dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0 } },
+        };
+        let all: Vec<INPUT> = text.encode_utf16().flat_map(|u| [unit(u, false), unit(u, true)]).collect();
+        if all.is_empty() {
+            return Ok(());
+        }
+        let sent = unsafe { SendInput(all.len() as u32, all.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        // Not the text: it may be a password and the log goes into bug reports.
         anyhow::ensure!(sent as usize == all.len(), "SendInput sent {sent}/{}", all.len());
         Ok(())
     }

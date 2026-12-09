@@ -83,6 +83,7 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
         "com.ulanzi.ulanzideck.system.website" => os.shell_open(p("Url")),
         "com.ulanzi.ulanzideck.system.hotkey" => system::parse_hotkey(p("Hotkey")).and_then(|k| os.send_combo(&k)),
         "com.ulanzi.ulanzideck.system.multimedia" => system::media_vk(p("Hotkey")).and_then(|k| os.send_combo(&[k])),
+        "com.deckd.typetext" => os.type_text(p("Text")),
         "com.ulanzi.ulanzideck.sound.play" => os.sound_toggle(p("Path"), p("Repeat") == "again"),
         "com.ulanzi.ulanzideck.sound.stop" => {
             os.sound_stop_all();

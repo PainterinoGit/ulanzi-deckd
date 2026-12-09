@@ -155,6 +155,8 @@ fn build() -> Vec<Action> {
             json!({"widgets": []}),
             json!({"widgets": ["counter", "timer"]}),
         ),
+        action("com.deckd.typetext", "system", "Text tippen")
+            .with(vec![field("Text", "Text", "text")], json!({"Text": ""}), json!({"Text": "Hallo"})),
         action("com.ulanzi.ulanzideck.system.hotkey", "system", "Tastenkombination")
             .with(vec![field("Hotkey", "Tasten", "hotkey")], json!({"Hotkey": ""}), json!({"Hotkey": "Win+Shift+S"})),
         action("com.ulanzi.ulanzideck.system.multimedia", "system", "Medientaste").with(
@@ -317,6 +319,7 @@ mod tests {
     impl Os for Yes {
         fn shell_open(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn send_combo(&mut self, _: &[u16]) -> anyhow::Result<()> { Ok(()) }
+        fn type_text(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn sound_toggle(&mut self, _: &str, _: bool) -> anyhow::Result<()> { Ok(()) }
         fn set_default_render(&mut self, _: &str) -> anyhow::Result<()> { Ok(()) }
         fn toggle_mute(&mut self) -> anyhow::Result<bool> { Ok(true) }
