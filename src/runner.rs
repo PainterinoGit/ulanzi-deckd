@@ -787,13 +787,14 @@ impl Runner {
         let now = Instant::now();
         match input {
             Some(Incoming::Key(DeckEvent::KeyDown(id))) => {
-                // A plugin's key is the plugin's alone.
-                let def = (!os.plugins_press(id, true)).then(|| self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned()).flatten();
-                tracing::debug!("key {id:?} -> {}", def.as_ref().map_or("(empty)", |d| d.action.as_str()));
+                // The waiting press goes first, also before a plugin's key, so the order of presses holds.
                 if let Some(first) = self.gestures.flush(id) {
                     self.fire(first, os)?;
                     alive_due = true;
                 }
+                // A plugin's key is the plugin's alone.
+                let def = (!os.plugins_press(id, true)).then(|| self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned()).flatten();
+                tracing::debug!("key {id:?} -> {}", def.as_ref().map_or("(empty)", |d| d.action.as_str()));
                 if let Some(def) = def {
                     // Fresh time: firing the waiting press above must not count as holding this key.
                     if let Some(def) = self.gestures.down(id, def, Instant::now()) {
