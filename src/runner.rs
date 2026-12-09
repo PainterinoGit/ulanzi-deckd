@@ -424,7 +424,7 @@ impl Runner {
     /// Widgets show the time: send the display's picture when it differs from the one the deck has.
     /// The wide key switches between several widgets.
     fn widgets_turn(&self) -> bool {
-        self.profile.clock.view == crate::profile::ClockView::Widgets && !self.profile.screen.page_press && self.profile.screen.widgets.len() > 1
+        self.profile.clock.view == crate::profile::ClockView::Widgets && self.profile.screen.widgets.len() > 1
     }
 
     fn tick_widgets(&mut self) -> anyhow::Result<()> {
