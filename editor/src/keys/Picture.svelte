@@ -5,6 +5,7 @@
   import { icons, want } from "../lib/icons.svelte";
   import type { Store } from "../lib/store.svelte";
   import { cover } from "./resize";
+  import { render, themes } from "./themes";
 
   let { store, kind }: { store: Store; kind: "standby" | "background" } = $props();
   // The sizes Ulanzi Studio uploads.
@@ -16,6 +17,19 @@
   const used = $derived(store.doc?.[spec.key] ?? "");
   $effect(() => void want([used]));
   let error = $state("");
+
+  // A drawn theme goes the same way as a chosen file: cut here, stored by the service.
+  async function theme(id: string) {
+    error = "";
+    try {
+      const data = render(themes.find((x) => x.id === id)!, spec.w, spec.h, spec.type);
+      const r = await api("POST", "/api/editor/screen-picture", { kind, data });
+      if (r.status === 200) store.change({ ...store.doc!, [spec.key]: r.data.icon });
+      else error = t("problem", r.data.error || r.status);
+    } catch (e: any) {
+      error = t("problem", e.message || String(e));
+    }
+  }
 
   async function choose(input: HTMLInputElement) {
     const file = input.files?.[0];
@@ -34,9 +48,26 @@
 
 <div class="field screen">
   <label for="{kind}-file">{t(spec.label)}</label>
+  {#if kind === "standby"}
+    <div class="themes" role="group" aria-label={t("themes")}>
+      {#each themes as th}
+        <button type="button" class="theme" onclick={() => theme(th.id)}>
+          <img src={render(th, 244, 142)} alt="" />
+          <span>{t("theme_" + th.id)}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if used && icons[used]}<img src={icons[used]} alt="" />{/if}
   <input type="file" id="{kind}-file" accept="image/png,image/jpeg" onchange={(e) => choose(e.currentTarget)} />
   {#if used}<button type="button" class="secondary" id="{kind}-remove" onclick={() => store.change({ ...store.doc!, [spec.key]: "" })}>{t("remove")}</button>{/if}
   <p class="hint">{t(spec.hint)}</p>
   {#if error}<p class="st bad" role="alert">{error}</p>{/if}
 </div>
+
+<style>
+  .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); margin: var(--s2) 0 var(--s3); }
+  .theme { display: flex; flex-direction: column; gap: var(--s1); padding: var(--s1); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); cursor: pointer; font: inherit; font-size: 13px; transition: border-color 0.15s ease-out; }
+  .theme:hover { border-color: var(--accent); }
+  .theme img { width: 100%; aspect-ratio: 1220 / 708; object-fit: cover; border-radius: calc(var(--radius) - 4px); }
+</style>

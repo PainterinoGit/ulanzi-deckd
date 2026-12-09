@@ -1,8 +1,8 @@
   :root {
-    --bg: #0f172a; --card: #1b2336; --muted: #272f42; --line: #334155; --line-strong: #475569;
-    --text: #f8fafc; --text-dim: #94a3b8; --accent: #22c55e; --on-accent: #0f172a;
+    --bg: #0b0e15; --card: #141a26; --muted: #1d2433; --line: #262f42; --line-strong: #3a4660;
+    --text: #f1f5f9; --text-dim: #9aa7bd; --accent: #34d399; --on-accent: #06120d;
     --warn: #f59e0b; --bad: #ef4444; --bad-text: #fca5a5; --link: #93c5fd; --ring: #f8fafc;
-    --radius: 12px; --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --radius: 10px; --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
     --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
   }
