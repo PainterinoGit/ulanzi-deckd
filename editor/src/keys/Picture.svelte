@@ -46,13 +46,20 @@
   }
 </script>
 
+{#snippet keys()}
+  <!-- The deck's 5 x 3 keys over the picture; the wide display takes the last two of the bottom row. -->
+  <div class="grid" aria-hidden="true">
+    {#each Array(15) as _, i}{#if i !== 14}<i class:wide={i === 13}></i>{/if}{/each}
+  </div>
+{/snippet}
+
 <div class="field screen">
   <label for="{kind}-file">{t(spec.label)}</label>
   {#if kind === "standby"}
     <div class="themes" role="group" aria-label={t("themes")}>
       {#each themes as th}
         <button type="button" class="theme" onclick={() => theme(th.id)}>
-          <img src={render(th, 244, 142)} alt="" />
+          <span class="shot"><img src={render(th, 244, 142)} alt="" />{@render keys()}</span>
           <span>{t("theme_" + th.id)}</span>
         </button>
       {/each}
@@ -60,12 +67,7 @@
   {/if}
   {#if used && icons[used]}
     <div class="shot"><img src={icons[used]} alt="" />
-      {#if kind === "standby"}
-        <!-- The deck's 5 x 3 keys over the picture; the wide display takes the last two of the bottom row. -->
-        <div class="grid" aria-hidden="true">
-          {#each Array(15) as _, i}{#if i !== 14}<i class:wide={i === 13}></i>{/if}{/each}
-        </div>
-      {/if}
+      {#if kind === "standby"}{@render keys()}{/if}
     </div>
   {/if}
   <input type="file" id="{kind}-file" accept="image/png,image/jpeg" onchange={(e) => choose(e.currentTarget)} />
@@ -78,6 +80,7 @@
   .themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); margin: var(--s2) 0 var(--s3); }
   .theme { width: 100%; min-width: 0; align-items: stretch; text-align: center; display: flex; flex-direction: column; gap: var(--s1); padding: var(--s1); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); cursor: pointer; font: inherit; font-size: 13px; transition: border-color 0.15s ease-out; }
   .theme:hover { border-color: var(--accent); }
+  .theme .shot { display: block; }
   .theme img { width: 100%; aspect-ratio: 1220 / 708; object-fit: cover; border-radius: calc(var(--radius) - 4px); }
   .shot { position: relative; max-width: 100%; }
   .shot img { display: block; width: 100%; }
