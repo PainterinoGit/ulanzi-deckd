@@ -32,8 +32,8 @@ struct File {
     clock_background: String,
     #[serde(default)]
     clock_folder: String,
-    #[serde(default)]
-    widgets: Vec<crate::widgets::Widget>,
+    #[serde(default, deserialize_with = "crate::widgets::lenient_list")]
+    widgets: Vec<crate::widgets::Item>,
     #[serde(default)]
     page_press: bool,
     font: Value,

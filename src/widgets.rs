@@ -11,16 +11,57 @@ pub enum Widget {
     /// The time spoken: "quarter past ten".
     Words,
     Moon,
-    /// Moving backgrounds with the time on top.
-    Gradient,
-    Wave,
-    Aurora,
+    /// Time left until `Item::target`.
+    Countdown,
+    /// The time in the places of `Item::zones`.
+    World,
+    /// CPU, RAM and GPU load.
+    System,
+    /// Counts down `Item::minutes`; a press starts and stops it.
+    Timer,
+    Stopwatch,
+    /// A press adds one, two quick presses reset.
+    Counter,
 }
 
-impl Widget {
-    /// Redrawn all the time, not once a minute.
-    pub fn moves(self) -> bool {
-        matches!(self, Widget::Gradient | Widget::Wave | Widget::Aurora)
+/// One entry of the widget list: a kind plus its options. A bare kind name in the profile stays valid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Raw", into = "Raw")]
+pub struct Item {
+    pub kind: Widget,
+    /// Countdown: "YYYY-MM-DD HH:MM" (or with a T), local time.
+    pub target: String,
+    /// World clocks: "Name +5.5" = name and offset from UTC in hours. Fixed offsets: no daylight saving.
+    pub zones: Vec<String>,
+    /// Timer length in minutes (0 = 5).
+    pub minutes: u32,
+}
+
+impl From<Widget> for Item {
+    fn from(kind: Widget) -> Self {
+        Item { kind, target: String::new(), zones: Vec::new(), minutes: 0 }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Raw {
+    Kind(Widget),
+    Full { kind: Widget, #[serde(default)] target: String, #[serde(default)] zones: Vec<String>, #[serde(default)] minutes: u32 },
+}
+
+impl From<Raw> for Item {
+    fn from(r: Raw) -> Self {
+        match r {
+            Raw::Kind(kind) => kind.into(),
+            Raw::Full { kind, target, zones, minutes } => Item { kind, target, zones, minutes },
+        }
+    }
+}
+
+impl From<Item> for Raw {
+    fn from(i: Item) -> Self {
+        if i.target.is_empty() && i.zones.is_empty() && i.minutes == 0 { Raw::Kind(i.kind) } else { Raw::Full { kind: i.kind, target: i.target, zones: i.zones, minutes: i.minutes } }
     }
 }
 
@@ -33,15 +74,19 @@ pub struct Now {
     pub weekday: u16,
     pub hour: u16,
     pub minute: u16,
-    /// Milliseconds into the hour: the clock of the moving widgets (their periods divide an hour).
-    pub ms: u32,
+    /// Local time minus UTC in minutes.
+    pub utc_offset: i32,
 }
 
 impl Now {
     pub fn local() -> Self {
         let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
-        Now { year: t.wYear, month: t.wMonth, day: t.wDay, weekday: t.wDayOfWeek, hour: t.wHour, minute: t.wMinute, ms: (t.wMinute as u32 * 60 + t.wSecond as u32) * 1000 + t.wMilliseconds as u32 }
+        let mut tz = unsafe { std::mem::zeroed::<windows_sys::Win32::System::Time::TIME_ZONE_INFORMATION>() };
+        let id = unsafe { windows_sys::Win32::System::Time::GetTimeZoneInformation(&mut tz) };
+        // Bias is UTC minus local; during daylight saving the extra bias applies.
+        let bias = tz.Bias + if id == 2 { tz.DaylightBias } else { tz.StandardBias };
+        Now { utc_offset: -bias, year: t.wYear, month: t.wMonth, day: t.wDay, weekday: t.wDayOfWeek, hour: t.wHour, minute: t.wMinute }
     }
 }
 
@@ -86,8 +131,8 @@ fn png(svg: &str) -> Option<Vec<u8>> {
     canvas.encode_png().ok()
 }
 
-pub fn view(w: Widget, now: Now, font: &serde_json::Value) -> KeyView {
-    let inner = match w {
+pub fn view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::sysmon::sample::Metrics, live: Live) -> KeyView {
+    let inner = match item.kind {
         Widget::Calendar => {
             let (day, date) = calendar(now);
             line(229, 84, 40, ACCENT, &day) + &line(229, 146, 56, "#ffffff", &date)
@@ -101,72 +146,14 @@ pub fn view(w: Widget, now: Now, font: &serde_json::Value) -> KeyView {
             }
         }
         Widget::Moon => moon(now),
-        Widget::Gradient => gradient(now),
-        Widget::Wave => wave(now),
-        Widget::Aurora => aurora(now),
+        Widget::Countdown => countdown(&item.target, now),
+        Widget::World => world(&item.zones, now),
+        Widget::System => system(load),
+        Widget::Timer => timer(item.minutes, live),
+        Widget::Stopwatch => big(&clock_hms(live.elapsed.as_secs()), if live.running { ACCENT } else { "#ffffff" }),
+        Widget::Counter => big(&live.count.to_string(), "#ffffff"),
     };
     KeyView { text: String::new(), font: font.clone(), icon: png(&frame(&inner)).map(|b| ("png".into(), b)) }
-}
-
-/// Position in a cycle of `secs` seconds, 0 to 1.
-fn cycle(n: Now, secs: u32) -> f32 {
-    (n.ms % (secs * 1000)) as f32 / (secs * 1000) as f32
-}
-
-fn hsl(h: f32, s: f32, l: f32) -> String {
-    let a = s * l.min(1.0 - l);
-    let f = |n: f32| {
-        let k = (n + h / 30.0) % 12.0;
-        let c = l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
-        (c * 255.0).round() as u8
-    };
-    format!("#{:02x}{:02x}{:02x}", f(0.0), f(8.0), f(4.0))
-}
-
-fn clock_text(n: Now) -> String {
-    line(229, 128, 76, "#ffffff", &format!("{:02}:{:02}", n.hour, n.minute))
-}
-
-/// Colours that slowly turn round the wheel.
-fn gradient(n: Now) -> String {
-    let h = cycle(n, 60) * 360.0;
-    let a = (cycle(n, 20) * std::f32::consts::TAU).sin();
-    format!(
-        r#"<defs><linearGradient id="g" x1="{x1:.0}" y1="0" x2="{x2:.0}" y2="196" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{c0}"/><stop offset="0.5" stop-color="{c1}"/><stop offset="1" stop-color="{c2}"/></linearGradient></defs><rect x="8" y="8" width="442" height="180" rx="12" fill="url(#g)"/>{t}"#,
-        x1 = 80.0 * a, x2 = 458.0 + 80.0 * a,
-        c0 = hsl(h, 0.8, 0.45), c1 = hsl(h + 60.0, 0.8, 0.5), c2 = hsl(h + 140.0, 0.8, 0.4), t = clock_text(n)
-    )
-}
-
-/// Layers of waves drifting sideways.
-fn wave(n: Now) -> String {
-    let mut out = String::from(r##"<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1b4a"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient></defs><rect x="8" y="8" width="442" height="180" rx="12" fill="url(#s)"/>"##);
-    for (i, (secs, amp, color, y)) in [(12u32, 14.0f32, "#38bdf8", 120.0f32), (20, 10.0, "#0ea5e9", 140.0), (30, 8.0, "#0369a1", 160.0)].into_iter().enumerate() {
-        let shift = cycle(n, secs) * std::f32::consts::TAU * (1 + i as u32) as f32;
-        let mut d = format!("M8 188 L8 {:.1}", y);
-        for x in (8..=450).step_by(6) {
-            d += &format!(" L{x} {:.1}", y + amp * (x as f32 / 55.0 + shift).sin());
-        }
-        d += " L450 188 Z";
-        out += &format!(r#"<path d="{d}" fill="{color}" fill-opacity="0.55"/>"#);
-    }
-    out + &clock_text(n)
-}
-
-/// Soft coloured clouds, as the northern lights.
-fn aurora(n: Now) -> String {
-    let mut out = String::from(r##"<rect x="8" y="8" width="442" height="180" rx="12" fill="#050b18"/><defs>"##);
-    let blobs = [(30u32, "#34d399", 0.0f32), (20, "#38bdf8", 0.33), (12, "#a78bfa", 0.66)];
-    for (i, (_, c, _)) in blobs.iter().enumerate() {
-        out += &format!(r#"<radialGradient id="a{i}"><stop offset="0" stop-color="{c}" stop-opacity="0.75"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>"#);
-    }
-    out += "</defs>";
-    for (i, (secs, _, off)) in blobs.iter().enumerate() {
-        let t = (cycle(n, *secs) + off) * std::f32::consts::TAU;
-        let (x, y) = (229.0 + 150.0 * t.sin(), 98.0 + 40.0 * (t * 2.0).cos());
-        out += &format!(r#"<ellipse cx="{x:.0}" cy="{y:.0}" rx="170" ry="90" fill="url(#a{i})"/>"#);
-    }
-    out + &clock_text(n)
 }
 
 fn calendar(n: Now) -> (String, String) {
@@ -224,13 +211,136 @@ fn words(n: Now) -> String {
     }
 }
 
-/// Days since a known new moon (2000-01-06 18:14 UTC), as a part of the 29.53-day cycle: 0 = new, 0.5 = full.
-pub fn moon_phase(n: Now) -> f64 {
-    // Julian day number at noon of the date (Fliegel and Van Flandern).
-    let (y, m, d) = (n.year as i64, n.month as i64, n.day as i64);
+/// What the stateful widgets show: time run so far and the count.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Live {
+    pub elapsed: std::time::Duration,
+    pub running: bool,
+    pub count: u32,
+}
+
+/// Runner-side state of one stateful widget.
+#[derive(Debug, Default)]
+pub struct State {
+    since: Option<std::time::Instant>,
+    acc: std::time::Duration,
+    count: u32,
+    last: Option<std::time::Instant>,
+}
+
+/// Two presses closer than this reset the counter.
+const DOUBLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl State {
+    pub fn live(&self, at: std::time::Instant) -> Live {
+        Live { elapsed: self.acc + self.since.map_or_else(Default::default, |s| at.saturating_duration_since(s)), running: self.since.is_some(), count: self.count }
+    }
+
+    /// A short press. Stopwatch and timer: start, stop, then reset. Counter: add one; a quick second press resets.
+    pub fn press(&mut self, kind: Widget, at: std::time::Instant) {
+        match kind {
+            Widget::Counter => {
+                self.count = if self.last.is_some_and(|l| at.saturating_duration_since(l) < DOUBLE) { 0 } else { self.count + 1 };
+                self.last = Some(at);
+            }
+            Widget::Timer | Widget::Stopwatch => {
+                if let Some(s) = self.since.take() {
+                    self.acc += at.saturating_duration_since(s);
+                } else if self.acc > std::time::Duration::ZERO {
+                    self.acc = Default::default();
+                } else {
+                    self.since = Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Widget {
+    /// Reacts to a short press on the wide key instead of opening the folder.
+    pub fn takes_press(self) -> bool {
+        matches!(self, Widget::Timer | Widget::Stopwatch | Widget::Counter)
+    }
+}
+
+fn clock_hms(secs: u64) -> String {
+    if secs >= 3600 { format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60) } else { format!("{:02}:{:02}", secs / 60, secs % 60) }
+}
+
+fn big(text: &str, fill: &str) -> String {
+    line(229, 132, 84, fill, text)
+}
+
+fn timer(minutes: u32, live: Live) -> String {
+    let total = u64::from(if minutes == 0 { 5 } else { minutes }) * 60;
+    let left = total.saturating_sub(live.elapsed.as_secs());
+    if left == 0 { big(crate::config::tr("Fertig", "Done"), "#f87171") } else { big(&clock_hms(left), if live.running { ACCENT } else { "#ffffff" }) }
+}
+
+/// Julian day number at noon of the date (Fliegel and Van Flandern).
+fn jdn(y: i64, m: i64, d: i64) -> i64 {
     let a = (14 - m) / 12;
     let (y2, m2) = (y + 4800 - a, m + 12 * a - 3);
-    let jdn = d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045;
+    d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045
+}
+
+/// Minutes from `n` to `target` ("YYYY-MM-DD HH:MM"); None when it does not parse.
+fn minutes_until(target: &str, n: Now) -> Option<i64> {
+    let (date, time) = target.trim().split_once([' ', 'T'])?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let (h, min) = time.split_once(':')?;
+    let (h, min) = (h.parse::<i64>().ok()?, min.parse::<i64>().ok()?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) || h > 23 || min > 59 {
+        return None;
+    }
+    Some((jdn(y, m, day) - jdn(n.year as i64, n.month as i64, n.day as i64)) * 1440 + h * 60 + min - (n.hour as i64 * 60 + n.minute as i64))
+}
+
+/// Days, hours, minutes left, or what it says when there is no valid or future target.
+fn countdown(target: &str, n: Now) -> String {
+    use crate::config::tr;
+    let (big, small) = match minutes_until(target, n) {
+        None => (tr("Kein Ziel", "No target").to_string(), String::new()),
+        Some(m) if m <= 0 => (tr("Erreicht", "Reached").to_string(), target.to_string()),
+        Some(m) => (
+            format!("{} {}", m / 1440, tr("Tage", "days")),
+            format!("{} h {} min", m % 1440 / 60, m % 60),
+        ),
+    };
+    line(229, 100, 56, "#ffffff", &big) + &line(229, 152, 40, ACCENT, &small)
+}
+
+/// Up to three places, each a name and its time.
+fn world(zones: &[String], n: Now) -> String {
+    let rows: Vec<_> = zones.iter().filter_map(|z| {
+        let (name, off) = z.trim().rsplit_once(' ')?;
+        let off: f64 = off.parse().ok()?;
+        let m = (n.hour as i32 * 60 + n.minute as i32 - n.utc_offset + (off * 60.0).round() as i32).rem_euclid(1440);
+        Some((name.to_string(), format!("{:02}:{:02}", m / 60, m % 60)))
+    }).take(3).collect();
+    let step = 188 / rows.len().max(1) as u16;
+    rows.iter().enumerate().map(|(i, (name, time))| {
+        let y = 8 + step * i as u16 + step / 2 + 14;
+        line(120, y, 34, ACCENT, name) + &line(340, y, 44, "#ffffff", time)
+    }).collect()
+}
+
+/// Bars for CPU, RAM and GPU; a missing value shows as an empty bar.
+fn system(m: &crate::sysmon::sample::Metrics) -> String {
+    [("CPU", m.cpu), ("RAM", m.ram), ("GPU", m.gpu)].iter().enumerate().map(|(i, (name, v))| {
+        let y = 30 + 52 * i as u16;
+        let w = (v.unwrap_or(0.0).clamp(0.0, 100.0) * 3.0) as u16;
+        let pct = v.map_or("-".into(), |v| format!("{v:.0}%"));
+        format!(r##"<rect x="90" y="{y}" width="300" height="24" rx="6" fill="#ffffff" fill-opacity="0.12"/><rect x="90" y="{y}" width="{w}" height="24" rx="6" fill="{ACCENT}"/>"##)
+            + &line(50, y + 22, 24, "#ffffff", name) + &line(425, y + 22, 24, "#ffffff", &pct)
+    }).collect()
+}
+
+/// Days since a known new moon (2000-01-06 18:14 UTC), as a part of the 29.53-day cycle: 0 = new, 0.5 = full.
+pub fn moon_phase(n: Now) -> f64 {
+    let jdn = jdn(n.year as i64, n.month as i64, n.day as i64);
     let days = jdn as f64 - 2451550.1;
     (days / 29.530_588_9).rem_euclid(1.0)
 }
@@ -258,12 +368,19 @@ fn moon(n: Now) -> String {
     shape + &line(305, 90, 34, ACCENT, name) + &line(305, 150, 56, "#ffffff", &format!("{lit}%"))
 }
 
+/// Reads the widget list; entries of a kind this version does not know (the dropped moving backgrounds, or
+/// kinds from a newer deckd) are skipped instead of making the whole profile unreadable.
+pub fn lenient_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Item>, D::Error> {
+    let raw: Vec<serde_json::Value> = Deserialize::deserialize(d)?;
+    Ok(raw.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn at(h: u16, m: u16) -> Now {
-        Now { year: 2026, month: 12, day: 9, weekday: 3, hour: h, minute: m, ms: 0 }
+        Now { year: 2026, month: 12, day: 9, weekday: 3, hour: h, minute: m, utc_offset: 60 }
     }
 
     #[test]
@@ -279,8 +396,8 @@ mod tests {
     #[test]
     fn moon_is_new_on_a_known_new_moon_and_full_half_a_cycle_later() {
         // New moon 2026-02-17, full moon 2026-03-03.
-        let new = moon_phase(Now { year: 2026, month: 2, day: 17, weekday: 2, hour: 12, minute: 0, ms: 0 });
-        let full = moon_phase(Now { year: 2026, month: 3, day: 3, weekday: 2, hour: 12, minute: 0, ms: 0 });
+        let new = moon_phase(Now { year: 2026, month: 2, day: 17, weekday: 2, hour: 12, minute: 0, utc_offset: 60 });
+        let full = moon_phase(Now { year: 2026, month: 3, day: 3, weekday: 2, hour: 12, minute: 0, utc_offset: 60 });
         assert!(new < 0.03 || new > 0.97, "{new}");
         assert!((full - 0.5).abs() < 0.04, "{full}");
     }
@@ -288,10 +405,67 @@ mod tests {
     #[test]
     fn every_widget_draws_a_picture_and_a_text() {
         let font = serde_json::Value::Null;
-        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Gradient, Widget::Wave, Widget::Aurora] {
-            let v = view(w, at(10, 15), &font);
+        let mut item = Item::from(Widget::Calendar);
+        item.target = "2026-12-24 18:00".into();
+        item.zones = vec!["Tokyo +9".into(), "New York -5".into()];
+        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Countdown, Widget::World, Widget::System, Widget::Timer, Widget::Stopwatch, Widget::Counter] {
+            item.kind = w;
+            let v = view(&item, at(10, 15), &font, &Default::default(), Live::default());
             let (ext, bytes) = v.icon.expect("a picture");
             assert!(ext == "png" && bytes.starts_with(b"\x89PNG"));
         }
+    }
+
+    #[test]
+    fn countdown_counts_across_days_and_rejects_bad_targets() {
+        assert_eq!(minutes_until("2026-12-10 10:00", at(10, 0)), Some(1440));
+        assert_eq!(minutes_until("2026-12-09 09:30", at(10, 0)), Some(-30));
+        assert_eq!(minutes_until("2027-01-01 00:00", at(23, 59)), Some(22 * 24 * 60 + 1));
+        assert_eq!(minutes_until("soon", at(10, 0)), None);
+        assert_eq!(minutes_until("2026-13-01 10:00", at(10, 0)), None);
+    }
+
+    #[test]
+    fn world_clock_applies_offset_and_wraps_midnight() {
+        // Local is UTC+1: 23:30 local = 22:30 UTC = 07:30 in Tokyo (+9).
+        let svg = world(&["Tokyo +9".into()], at(23, 30));
+        assert!(svg.contains("07:30") && svg.contains("Tokyo"), "{svg}");
+    }
+
+    #[test]
+    fn items_read_a_bare_kind_and_write_it_back_bare() {
+        let items: Vec<Item> = serde_json::from_str(r#"["moon", {"kind":"countdown","target":"2026-12-24 18:00"}]"#).unwrap();
+        assert_eq!(items[0], Item::from(Widget::Moon));
+        assert_eq!(items[1].target, "2026-12-24 18:00");
+        assert_eq!(serde_json::to_string(&items).unwrap(), r#"["moon",{"kind":"countdown","target":"2026-12-24 18:00","zones":[],"minutes":0}]"#);
+    }
+
+    #[test]
+    fn unknown_kinds_are_skipped_and_t_separates_the_countdown_time() {
+        #[derive(Deserialize)]
+        struct F(#[serde(deserialize_with = "lenient_list")] Vec<Item>);
+        let f: F = serde_json::from_str(r#"["wave", "moon", {"kind":"aurora"}]"#).unwrap();
+        assert_eq!(f.0, vec![Item::from(Widget::Moon)]);
+        assert_eq!(minutes_until("2026-12-09T11:00", at(10, 0)), Some(60));
+    }
+
+    #[test]
+    fn stopwatch_runs_stops_and_resets_and_the_counter_resets_on_a_double_press() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut s = State::default();
+        s.press(Widget::Stopwatch, t0);
+        assert!(s.live(t0 + Duration::from_secs(5)).running && s.live(t0 + Duration::from_secs(5)).elapsed.as_secs() == 5);
+        s.press(Widget::Stopwatch, t0 + Duration::from_secs(7));
+        assert_eq!(s.live(t0 + Duration::from_secs(60)).elapsed.as_secs(), 7);
+        s.press(Widget::Stopwatch, t0 + Duration::from_secs(61));
+        assert_eq!(s.live(t0 + Duration::from_secs(62)).elapsed.as_secs(), 0);
+        let mut c = State::default();
+        c.press(Widget::Counter, t0);
+        c.press(Widget::Counter, t0 + Duration::from_secs(2));
+        assert_eq!(c.live(t0).count, 2);
+        c.press(Widget::Counter, t0 + Duration::from_millis(2200));
+        assert_eq!(c.live(t0).count, 0);
+        assert_eq!(timer(1, Live { elapsed: Duration::from_secs(61), ..Default::default() }).matches("Done").count() + timer(1, Live { elapsed: Duration::from_secs(61), ..Default::default() }).matches("Fertig").count(), 1);
     }
 }

@@ -29,6 +29,8 @@ pub enum Incoming {
     Key(DeckEvent),
     /// Press/release on the wide display (index 13); the firmware opens its profile wheel itself.
     Screen,
+    /// The wide key was let go.
+    ScreenUp,
     DeviceInfo(String),
 }
 
@@ -65,7 +67,7 @@ pub fn parse(report: &[u8]) -> Option<Incoming> {
         0x0101 => {
             let (index, pressed) = (report[9], report[11] == 1);
             if index >= 13 {
-                return pressed.then_some(Incoming::Screen);
+                return Some(if pressed { Incoming::Screen } else { Incoming::ScreenUp });
             }
             let id = KeyId { col: index % 5, row: index / 5 };
             Some(Incoming::Key(if pressed { DeckEvent::KeyDown(id) } else { DeckEvent::KeyUp(id) }))
