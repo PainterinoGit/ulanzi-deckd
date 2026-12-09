@@ -12,6 +12,7 @@
   <h2>{t("addAction")}</h2>
   <p class="hint">{t("actionsHint")}</p>
   <input type="text" id="action-search" placeholder={t("findAction")} aria-label={t("findAction")} bind:value={search} />
+  <div class="scroll">
   {#each groups as g (g)}
     <h3>{groupName(g)}</h3>
     <ul>
@@ -22,4 +23,13 @@
   {:else}
     <p class="hint">{t("noAction")}</p>
   {/each}
+  </div>
 </section>
+
+<style>
+  /* The list scrolls on its own; group titles stay at the top while their group passes. */
+  .scroll { max-height: calc(100vh - 330px); min-height: 200px; overflow-y: auto; padding-right: var(--s1); scrollbar-width: thin; }
+  .scroll :global(h3) { position: sticky; top: 0; z-index: 1; margin: 0; padding: var(--s2) 0 var(--s1); background: var(--card, var(--bg)); border-top: 0; }
+  .scroll :global(ul) { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s1); padding-bottom: var(--s2); }
+  .scroll :global(.item) { min-height: 40px; font-size: 14px; text-align: left; }
+</style>
