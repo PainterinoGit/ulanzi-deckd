@@ -353,8 +353,8 @@ impl Runner {
     /// Waits up to `READ_TIMEOUT` for the deck, no longer than a begun double or long press allows.
     fn wait_input(&mut self, os: &mut dyn Os) -> anyhow::Result<Option<Incoming>> {
         let now = Instant::now();
-        // A moving widget wants a new picture about every 300 ms.
-        let base = if self.widget_moves() { Duration::from_millis(300) } else { READ_TIMEOUT };
+        // A moving widget or background wants its next frame in time.
+        let base = if self.background_frames().is_some() && !self.asleep { Duration::from_millis(60) } else if self.widget_moves() { Duration::from_millis(300) } else { READ_TIMEOUT };
         let longest = self.gestures.deadline().map_or(base, |d| d.saturating_duration_since(now).min(base));
         let until = now + longest;
         loop {
