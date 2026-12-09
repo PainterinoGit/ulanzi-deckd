@@ -34,6 +34,16 @@ impl Now {
 
 const BG: &str = "#0d0d11";
 const ACCENT: &str = "#38bdf8";
+const FONT: &str = "Segoe UI, Arial, sans-serif";
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// One centred line of text at `x`, baseline `y`.
+fn line(x: u16, y: u16, size: u16, fill: &str, s: &str) -> String {
+    format!(r#"<text x="{x}" y="{y}" font-family="{FONT}" font-size="{size}" font-weight="600" text-anchor="middle" fill="{fill}">{}</text>"#, esc(s))
+}
 
 fn frame(inner: &str) -> String {
     format!(
@@ -45,22 +55,50 @@ fn frame(inner: &str) -> String {
     )
 }
 
-pub fn view(w: Widget, now: Now, font: &serde_json::Value) -> KeyView {
-    let (text, inner) = match w {
-        Widget::Calendar => (calendar(now), String::new()),
-        Widget::Words => (words(now), String::new()),
-        Widget::Moon => moon(now),
-    };
-    KeyView { text, font: font.clone(), icon: Some(("svg".into(), frame(&inner).into_bytes())) }
+/// The D200 draws only rects and paths from SVG, and the display's own text only in its clock views: the
+/// whole widget, words included, becomes a PNG here.
+fn png(svg: &str) -> Option<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
+    thread_local! {
+        // Reading the system fonts takes a while: once per thread.
+        static OPTIONS: usvg::Options<'static> = {
+            let mut o = usvg::Options::default();
+            o.fontdb_mut().load_system_fonts();
+            o
+        };
+    }
+    let tree = OPTIONS.with(|o| usvg::Tree::from_str(svg, o)).ok()?;
+    let mut canvas = tiny_skia::Pixmap::new(458, 196)?;
+    resvg::render(&tree, tiny_skia::Transform::identity(), &mut canvas.as_mut());
+    canvas.encode_png().ok()
 }
 
-fn calendar(n: Now) -> String {
+pub fn view(w: Widget, now: Now, font: &serde_json::Value) -> KeyView {
+    let inner = match w {
+        Widget::Calendar => {
+            let (day, date) = calendar(now);
+            line(229, 84, 40, ACCENT, &day) + &line(229, 146, 56, "#ffffff", &date)
+        }
+        Widget::Words => {
+            let text = words(now);
+            // Two lines when it is long: "Viertel nach" / "zehn".
+            match text.rsplit_once(' ').filter(|_| text.chars().count() > 14) {
+                Some((a, b)) => line(229, 94, 54, "#ffffff", a) + &line(229, 154, 54, ACCENT, b),
+                None => line(229, 122, 60, "#ffffff", &text),
+            }
+        }
+        Widget::Moon => moon(now),
+    };
+    KeyView { text: String::new(), font: font.clone(), icon: png(&frame(&inner)).map(|b| ("png".into(), b)) }
+}
+
+fn calendar(n: Now) -> (String, String) {
     use crate::config::tr;
     let days = tr("Sonntag Montag Dienstag Mittwoch Donnerstag Freitag Samstag", "Sunday Monday Tuesday Wednesday Thursday Friday Saturday");
     let months = tr("Januar Februar März April Mai Juni Juli August September Oktober November Dezember", "January February March April May June July August September October November December");
     let day = days.split(' ').nth(n.weekday as usize % 7).unwrap_or_default();
     let month = months.split(' ').nth((n.month as usize).saturating_sub(1) % 12).unwrap_or_default();
-    format!("{day}\n{}. {month} {}", n.day, n.year)
+    (day.to_string(), format!("{}. {month}", n.day))
 }
 
 /// "Viertel nach zehn" / "quarter past ten". The German "Viertel zwölf" style is left out on purpose: the
@@ -120,7 +158,7 @@ pub fn moon_phase(n: Now) -> f64 {
     (days / 29.530_588_9).rem_euclid(1.0)
 }
 
-fn moon(n: Now) -> (String, String) {
+fn moon(n: Now) -> String {
     use crate::config::tr;
     let p = moon_phase(n);
     let lit = ((1.0 - (2.0 * std::f64::consts::PI * p).cos()) / 2.0 * 100.0).round();
@@ -140,7 +178,7 @@ fn moon(n: Now) -> (String, String) {
         t = cy - r,
         b = cy + r,
     );
-    (format!("{name}\n{lit}%"), shape)
+    shape + &line(305, 90, 34, ACCENT, name) + &line(305, 150, 56, "#ffffff", &format!("{lit}%"))
 }
 
 #[cfg(test)]
@@ -175,8 +213,8 @@ mod tests {
         let font = serde_json::Value::Null;
         for w in [Widget::Calendar, Widget::Words, Widget::Moon] {
             let v = view(w, at(10, 15), &font);
-            assert!(!v.text.is_empty());
-            assert!(v.icon.is_some());
+            let (ext, bytes) = v.icon.expect("a picture");
+            assert!(ext == "png" && bytes.starts_with(b"\x89PNG"));
         }
     }
 }
