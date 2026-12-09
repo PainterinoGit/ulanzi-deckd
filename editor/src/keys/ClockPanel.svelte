@@ -33,8 +33,12 @@
     {#each WIDGETS as w}
       <label><input type="checkbox" checked={widgets.includes(w)} onchange={() => toggle(w)} /> {t("widget_" + w)}</label>
     {/each}
-    <p class="hint">{t("widgetsHint")}</p>
   </div>
+  <div class="field"><label for="clock-press">{t("pressWhat")}</label>
+    <select id="clock-press" value={store.doc?.page_press ? "page" : "widget"} onchange={(e) => store.change({ ...store.doc!, page_press: e.currentTarget.value === "page" })}>
+      <option value="widget">{t("pressWidget")}</option>
+      <option value="page">{t("pressPage")}</option>
+    </select></div>
 {/if}
 <div class="field"><label for="clock-folder">{t("clockLabel")}</label>
   <select id="clock-folder" value={folder} onchange={(e) => store.change({ ...store.doc!, clock_folder: e.currentTarget.value })}>

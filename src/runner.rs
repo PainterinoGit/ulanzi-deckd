@@ -841,7 +841,7 @@ impl Runner {
                     self.fire(first, os)?;
                 }
                 // Several widgets: a press shows the next one instead of opening the folder.
-                if self.profile.clock.view == crate::profile::ClockView::Widgets && self.profile.screen.widgets.len() > 1 {
+                if self.profile.clock.view == crate::profile::ClockView::Widgets && !self.profile.screen.page_press && self.profile.screen.widgets.len() > 1 {
                     self.widget_at = (self.widget_at + 1) % self.profile.screen.widgets.len();
                     self.tick_widgets()?;
                 } else if let Some(def) = self.clock_key() {
@@ -1397,7 +1397,7 @@ mod tests {
         std::fs::write(dir.join("b.png"), b"png").unwrap();
         let profile = || {
             let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
-            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png"), clock_folder: String::new(), widgets: vec![] };
+            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png"), clock_folder: String::new(), widgets: vec![], page_press: false };
             p
         };
         let mut seen = Vec::new();

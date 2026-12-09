@@ -115,6 +115,8 @@ pub struct Screen {
     pub clock_folder: String,
     /// What the display shows in the widget view; a press goes on to the next.
     pub widgets: Vec<crate::widgets::Widget>,
+    /// Widget view: a press opens the folder instead of showing the next widget.
+    pub page_press: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
