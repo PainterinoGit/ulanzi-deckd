@@ -32,6 +32,8 @@ struct File {
     clock_background: String,
     #[serde(default)]
     clock_folder: String,
+    #[serde(default)]
+    widgets: Vec<crate::widgets::Widget>,
     font: Value,
     pages: BTreeMap<String, FilePage>,
 }
@@ -92,7 +94,7 @@ pub fn save(dir: &Path, p: &Profile, source: &str) -> anyhow::Result<()> {
     }
     let file = File { version: VERSION, name: p.name.clone(), source: source.into(), start_page: p.start_page.clone(),
         brightness: p.brightness, clock: p.clock, standby_minutes: p.screen.standby_minutes,
-        standby_picture: relative(dir, &p.screen.standby_picture)?, clock_background: relative(dir, &p.screen.background)?, clock_folder: p.screen.clock_folder.clone(),
+        standby_picture: relative(dir, &p.screen.standby_picture)?, clock_background: relative(dir, &p.screen.background)?, clock_folder: p.screen.clock_folder.clone(), widgets: p.screen.widgets.clone(),
         font: p.font.clone(), pages };
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(FILE), serde_json::to_string_pretty(&file)?)?;
@@ -404,7 +406,7 @@ fn parse(dir: &Path, text: &str) -> anyhow::Result<Profile> {
     }
     Ok(Profile { name: file.name, start_page: file.start_page, pages, brightness: file.brightness.min(100), clock: file.clock,
         screen: Screen { standby_minutes: file.standby_minutes, standby_picture: inside(dir, &file.standby_picture),
-            background: inside(dir, &file.clock_background), clock_folder: file.clock_folder },
+            background: inside(dir, &file.clock_background), clock_folder: file.clock_folder, widgets: file.widgets },
         font: file.font })
 }
 

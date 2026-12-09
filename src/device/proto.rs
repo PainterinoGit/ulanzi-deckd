@@ -90,6 +90,8 @@ pub enum ClockView {
     /// Processor, memory and graphics load beside the time.
     Stats,
     Background,
+    /// Pictures deckd draws (see `widgets.rs`), shown as the background.
+    Widgets,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -104,6 +106,8 @@ pub struct ScreenView {
     pub view: ClockView,
     /// (file extension, file bytes), 458 x 196.
     pub background: Option<(String, Vec<u8>)>,
+    /// Words drawn over the background by the device (a widget's text).
+    pub text: String,
 }
 
 /// Display data as Ulanzi sends it every few seconds: `mode|cpu|mem|time|gpu|24H|date`, the date only in the date
@@ -112,7 +116,7 @@ pub fn small_window(cfg: ClockCfg, [cpu, mem, gpu]: [u8; 3], time_hms: &str, dat
     let (mode, date) = match cfg.view {
         ClockView::Stats => (0, ""),
         ClockView::Clock => (1, ""),
-        ClockView::Background => (2, ""),
+        ClockView::Background | ClockView::Widgets => (2, ""),
         ClockView::Date => (200, date),
     };
     format!("{mode}|{cpu}|{mem}|{time_hms}|{gpu}|24H|{date}").into_bytes()
@@ -148,12 +152,12 @@ pub fn page_zip(keys: &[(KeyId, KeyView)], screen_font: &serde_json::Value, scre
         manifest.insert(id.to_string(), json!({"State": 0, "ViewParam": [{"Font": screen_font, "Text": ""}]}));
     }
     let mut keys = keys.to_vec();
-    keys.push((crate::key::SCREEN, KeyView { text: String::new(), font: screen_font.clone(), icon: screen.background.clone() }));
+    keys.push((crate::key::SCREEN, KeyView { text: screen.text.clone(), font: screen_font.clone(), icon: screen.background.clone() }));
     insert_keys(&mut manifest, &keys, 0);
     manifest[&crate::key::SCREEN.to_string()]["SmallViewMode"] = json!(match screen.view {
         ClockView::Stats => 0,
         ClockView::Clock | ClockView::Date => 1,
-        ClockView::Background => 2,
+        ClockView::Background | ClockView::Widgets => 2,
     });
     safe_zip(&keys, &manifest, 0)
 }
@@ -256,7 +260,7 @@ mod tests {
 
     #[test]
     fn display_entry_carries_view_and_background() {
-        let screen = ScreenView { view: ClockView::Background, background: Some(("png".into(), b"bg".to_vec())) };
+        let screen = ScreenView { view: ClockView::Background, background: Some(("png".into(), b"bg".to_vec())), text: String::new() };
         let mut a = zip::ZipArchive::new(std::io::Cursor::new(page_zip(&[], &json!({}), &screen))).unwrap();
         let mut m = String::new();
         a.by_name("manifest.json").unwrap().read_to_string(&mut m).unwrap();

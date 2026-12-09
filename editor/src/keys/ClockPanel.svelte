@@ -13,6 +13,9 @@
   let fallback = $state("");
   onMount(() => void api("GET", "/api/status").then((r) => (fallback = r.data.config?.clock_folder ?? "")).catch(() => {}));
   const folder = $derived(store.doc?.clock_folder || fallback);
+  const WIDGETS = ["calendar", "words", "moon"];
+  const widgets = $derived(store.doc?.widgets ?? []);
+  const toggle = (w: string) => store.change({ ...store.doc!, widgets: widgets.includes(w) ? widgets.filter((x) => x !== w) : [...widgets, w] });
   const folders = $derived([...new Set([folder, ...(store.doc ? clockChoices(store.doc) : [])])].filter(Boolean).sort());
 </script>
 
@@ -23,7 +26,16 @@
     <option value="date">{t("viewDate")}</option>
     <option value="stats">{t("viewStats")}</option>
     <option value="background">{t("viewBackground")}</option>
+    <option value="widgets">{t("viewWidgets")}</option>
   </select></div>
+{#if view === "widgets"}
+  <div class="field">
+    {#each WIDGETS as w}
+      <label><input type="checkbox" checked={widgets.includes(w)} onchange={() => toggle(w)} /> {t("widget_" + w)}</label>
+    {/each}
+    <p class="hint">{t("widgetsHint")}</p>
+  </div>
+{/if}
 <div class="field"><label for="clock-folder">{t("clockLabel")}</label>
   <select id="clock-folder" value={folder} onchange={(e) => store.change({ ...store.doc!, clock_folder: e.currentTarget.value })}>
     {#each folders as f}<option value={f}>{f}</option>{/each}

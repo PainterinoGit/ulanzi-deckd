@@ -16,8 +16,8 @@ export type Key = {
 /** What a double or long press runs. */
 export type Extra = { action: string; param: Record<string, any> };
 export type Page = { name: string; apps?: string[]; at?: [number, number]; keys: Record<string, Key>; [other: string]: any };
-export type Clock = { view: "clock" | "date" | "stats" | "background" };
-export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number; standby_picture?: string; clock_background?: string; clock_folder?: string; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
+export type Clock = { view: "clock" | "date" | "stats" | "background" | "widgets" };
+export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number; standby_picture?: string; clock_background?: string; clock_folder?: string; widgets?: string[]; version: number; name: string; start_page: string; font: Record<string, any>; pages: Record<string, Page>; [other: string]: any };
 
 export type Field = {
   key: string;

@@ -39,6 +39,9 @@ pub struct Runner {
     obs: ObsState,
     discord: DiscordState,
     last_timer: Option<Instant>,
+    /// The widget on the wide display (index into `screen.widgets`) and its picture as the deck has it.
+    widget_at: usize,
+    widget_shown: Option<crate::device::KeyView>,
     /// Timer keys as last drawn by tick_timers (only changed ones are sent).
     timer_shown: Vec<(KeyId, KeyView)>,
     /// Push to talk is held: any key release ends it (also after a page change).
@@ -209,7 +212,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, widget_shown: None, timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -403,6 +406,29 @@ impl Runner {
             "cpu" => x.cpu, "ram" => x.ram, "gpu" => x.gpu, "gputemp" => x.gputemp,
             "vram" => x.vram, "netdown" => x.netdown, "netup" => x.netup, _ => None,
         }
+    }
+
+    /// The picture of the chosen widget, when the display is in the widget view and has widgets.
+    fn widget_view(&self) -> Option<crate::device::KeyView> {
+        if self.profile.clock.view != crate::profile::ClockView::Widgets {
+            return None;
+        }
+        let list = &self.profile.screen.widgets;
+        let w = *list.get(self.widget_at % list.len().max(1))?;
+        Some(crate::widgets::view(w, crate::widgets::Now::local(), &self.profile.font))
+    }
+
+    /// Widgets show the time: send the display's picture when it differs from the one the deck has.
+    fn tick_widgets(&mut self) -> anyhow::Result<()> {
+        if self.asleep || self.deck.is_none() {
+            return Ok(());
+        }
+        let Some(view) = self.widget_view() else { return Ok(()) };
+        if self.widget_shown.as_ref() != Some(&view) {
+            self.deck.as_mut().expect("connected").update_keys(&[(crate::key::SCREEN, view.clone())])?;
+            self.widget_shown = Some(view);
+        }
+        Ok(())
     }
 
     /// Once a second while streaming or recording: redraw the keys whose time changed.
@@ -683,7 +709,14 @@ impl Runner {
                 }
             }
         };
-        deck.set_screen(crate::device::ScreenView { view: self.profile.clock.view, background: picture(&self.profile.screen.background) });
+        let widget = self.widget_view();
+        let mut screen = crate::device::ScreenView { view: self.profile.clock.view, background: picture(&self.profile.screen.background), text: String::new() };
+        if let Some(w) = &widget {
+            screen.background = w.icon.clone();
+            screen.text = w.text.clone();
+        }
+        self.widget_shown = widget;
+        deck.set_screen(screen);
         // The deck keeps the standby picture: written only when it is another one (content-named files).
         let name = self.profile.screen.standby_picture.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if self.standby_sent.is_none() {
@@ -807,7 +840,11 @@ impl Runner {
                 if let Some(first) = self.gestures.flush(crate::key::SCREEN) {
                     self.fire(first, os)?;
                 }
-                if let Some(def) = self.clock_key() {
+                // Several widgets: a press shows the next one instead of opening the folder.
+                if self.profile.clock.view == crate::profile::ClockView::Widgets && self.profile.screen.widgets.len() > 1 {
+                    self.widget_at = (self.widget_at + 1) % self.profile.screen.widgets.len();
+                    self.tick_widgets()?;
+                } else if let Some(def) = self.clock_key() {
                     self.fire(def, os)?;
                 }
                 alive_due = true;
@@ -852,6 +889,7 @@ impl Runner {
         self.poll_plugins(os)?;
         self.tick_timers()?;
         self.tick_dashboard(os)?;
+        self.tick_widgets()?;
         if alive_due {
             let load = |m: Option<f64>| m.unwrap_or_default().clamp(0.0, 100.0).round() as u8;
             let load = [load(self.metrics.cpu), load(self.metrics.ram), load(self.metrics.gpu)];
@@ -1359,7 +1397,7 @@ mod tests {
         std::fs::write(dir.join("b.png"), b"png").unwrap();
         let profile = || {
             let mut p = crate::profile::ulanzi::load_active(std::path::Path::new("tests/fixtures/ulanzi")).unwrap();
-            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png"), clock_folder: String::new() };
+            p.screen = crate::profile::Screen { standby_minutes: 5, standby_picture: dir.join("s.jpg"), background: dir.join("b.png"), clock_folder: String::new(), widgets: vec![] };
             p
         };
         let mut seen = Vec::new();

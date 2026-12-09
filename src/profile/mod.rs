@@ -113,6 +113,8 @@ pub struct Screen {
     pub background: PathBuf,
     /// Title of the folder key the display opens; "" = the one deckd.toml names.
     pub clock_folder: String,
+    /// What the display shows in the widget view; a press goes on to the next.
+    pub widgets: Vec<crate::widgets::Widget>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

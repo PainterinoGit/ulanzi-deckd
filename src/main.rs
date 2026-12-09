@@ -31,6 +31,7 @@ mod update;
 mod twitch;
 mod voice;
 mod winio;
+mod widgets;
 mod window;
 
 use runner::{Runner, Step};
