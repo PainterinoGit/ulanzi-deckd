@@ -115,7 +115,7 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
             }
         },
         // Toggles: the runner sends them, it knows the state OBS reported.
-        "com.ulanzi.ulanzideck.obsstudio.sceneitem" | "com.ulanzi.ulanzideck.obsstudio.filter" => return Outcome::Done,
+        "com.ulanzi.ulanzideck.obsstudio.sceneitem" | "com.ulanzi.ulanzideck.obsstudio.filter" | crate::widgets::ACTION => return Outcome::Done,
         a if a.starts_with("com.ulanzi.ulanzideck.obsstudio.") => {
             use serde_json::json;
             let (kind, data) = match &a["com.ulanzi.ulanzideck.obsstudio.".len()..] {

@@ -103,11 +103,13 @@ fn line(x: u16, y: u16, size: u16, fill: &str, s: &str) -> String {
     format!(r#"<text x="{x}" y="{y}" font-family="{FONT}" font-size="{size}" font-weight="600" text-anchor="middle" fill="{fill}">{}</text>"#, esc(s))
 }
 
-fn frame(inner: &str) -> String {
+fn frame(inner: &str, key: bool) -> String {
+    let w = if key { 196 } else { 458 };
+    let inset = w - 8;
     format!(
-        r##"<svg width="458" height="196" viewBox="0 0 458 196" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="458" height="196" fill="{BG}"/>
-<rect x="4" y="4" width="450" height="188" rx="16" fill="{ACCENT}" fill-opacity="0.10" stroke="{ACCENT}" stroke-width="4"/>
+        r##"<svg width="{w}" height="196" viewBox="0 0 {w} 196" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="{w}" height="196" fill="{BG}"/>
+<rect x="4" y="4" width="{inset}" height="188" rx="16" fill="{ACCENT}" fill-opacity="0.10" stroke="{ACCENT}" stroke-width="4"/>
 {inner}
 </svg>"##
     )
@@ -115,7 +117,7 @@ fn frame(inner: &str) -> String {
 
 /// The D200 draws only rects and paths from SVG, and the display's own text only in its clock views: the
 /// whole widget, words included, becomes a PNG here.
-fn png(svg: &str) -> Option<Vec<u8>> {
+fn png(svg: &str, width: u32) -> Option<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
     thread_local! {
         // Reading the system fonts takes a while: once per thread.
@@ -126,13 +128,81 @@ fn png(svg: &str) -> Option<Vec<u8>> {
         };
     }
     let tree = OPTIONS.with(|o| usvg::Tree::from_str(svg, o)).ok()?;
-    let mut canvas = tiny_skia::Pixmap::new(458, 196)?;
+    let mut canvas = tiny_skia::Pixmap::new(width, 196)?;
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut canvas.as_mut());
     canvas.encode_png().ok()
 }
 
+/// The key action that shows widgets on a normal key; the widget list is `param["widgets"]`.
+pub const ACTION: &str = "com.deckd.widget";
+
+/// The widgets a key's settings name; unknown kinds are skipped.
+pub fn items_of(param: &serde_json::Value) -> Vec<Item> {
+    param["widgets"].as_array().map(|a| a.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect()).unwrap_or_default()
+}
+
+/// The widget on the wide display.
 pub fn view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::sysmon::sample::Metrics, live: Live) -> KeyView {
-    let inner = match item.kind {
+    let inner = wide(item, now, load, live);
+    KeyView { text: String::new(), font: font.clone(), icon: png(&frame(&inner, false), 458).map(|b| ("png".into(), b)) }
+}
+
+/// The widget on a normal (square) key.
+pub fn key_view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::sysmon::sample::Metrics, live: Live) -> KeyView {
+    let inner = narrow(item, now, load, live);
+    KeyView { text: String::new(), font: font.clone(), icon: png(&frame(&inner, true), 196).map(|b| ("png".into(), b)) }
+}
+
+/// A line that shrinks until it fits `maxw` pixels (about 0.58 of the size per character).
+fn fit(y: u16, size: u16, fill: &str, s: &str, maxw: u16) -> String {
+    let n = s.chars().count().max(1) as u16;
+    line(98, y, size.min(maxw * 100 / (n * 58)).max(10), fill, s)
+}
+
+fn narrow(item: &Item, now: Now, load: &crate::sysmon::sample::Metrics, live: Live) -> String {
+    match item.kind {
+        Widget::Calendar => {
+            let (day, date) = calendar(now);
+            fit(86, 34, ACCENT, &day, 176) + &fit(134, 34, "#ffffff", &date, 176)
+        }
+        Widget::Words => {
+            let text = words(now);
+            let lines: Vec<_> = text.split(' ').collect();
+            let top = 112 - (lines.len() as u16 - 1) * 22;
+            lines.iter().enumerate().map(|(i, l)| fit(top + 44 * i as u16, 38, if i + 1 == lines.len() { ACCENT } else { "#ffffff" }, l, 176)).collect()
+        }
+        Widget::Countdown => {
+            let (big, small) = countdown_parts(&item.target, now);
+            fit(98, 44, "#ffffff", &big, 176) + &fit(146, 30, ACCENT, &small, 176)
+        }
+        Widget::Timer => {
+            let (text, fill) = timer_label(item.minutes, live);
+            fit(122, 64, fill, &text, 176)
+        }
+        Widget::Stopwatch => fit(122, 64, if live.running { ACCENT } else { "#ffffff" }, &clock_hms(live.elapsed.as_secs()), 176),
+        Widget::Counter => fit(130, 90, "#ffffff", &live.count.to_string(), 176),
+        Widget::Moon => {
+            let (shape, name, lit) = moon_parts(now, 98.0, 66.0, 46.0);
+            shape + &fit(144, 26, ACCENT, &name, 176) + &fit(180, 30, "#ffffff", &format!("{lit}%"), 176)
+        }
+        Widget::World => {
+            let rows = world_rows(&item.zones, now);
+            let step = 56;
+            let top = 98 - step * (rows.len() as u16).saturating_sub(1) / 2;
+            rows.iter().enumerate().map(|(i, (name, time))| fit(top + step * i as u16 - 6, 22, ACCENT, name, 176) + &fit(top + step * i as u16 + 24, 34, "#ffffff", time, 176)).collect()
+        }
+        Widget::System => [("CPU", load.cpu), ("RAM", load.ram), ("GPU", load.gpu)].iter().enumerate().map(|(i, (name, v))| {
+            let y = 46 + 58 * i as u16;
+            let w = (v.unwrap_or(0.0).clamp(0.0, 100.0) * 1.5) as u16;
+            let pct = v.map_or("-".into(), |v| format!("{v:.0}%"));
+            fit(y, 24, "#ffffff", &format!("{name} {pct}"), 176)
+                + &format!(r##"<rect x="23" y="{b}" width="150" height="14" rx="5" fill="#ffffff" fill-opacity="0.12"/><rect x="23" y="{b}" width="{w}" height="14" rx="5" fill="{ACCENT}"/>"##, b = y + 8)
+        }).collect(),
+    }
+}
+
+fn wide(item: &Item, now: Now, load: &crate::sysmon::sample::Metrics, live: Live) -> String {
+    match item.kind {
         Widget::Calendar => {
             let (day, date) = calendar(now);
             line(229, 84, 40, ACCENT, &day) + &line(229, 146, 56, "#ffffff", &date)
@@ -152,8 +222,7 @@ pub fn view(item: &Item, now: Now, font: &serde_json::Value, load: &crate::sysmo
         Widget::Timer => timer(item.minutes, live),
         Widget::Stopwatch => big(&clock_hms(live.elapsed.as_secs()), if live.running { ACCENT } else { "#ffffff" }),
         Widget::Counter => big(&live.count.to_string(), "#ffffff"),
-    };
-    KeyView { text: String::new(), font: font.clone(), icon: png(&frame(&inner)).map(|b| ("png".into(), b)) }
+    }
 }
 
 fn calendar(n: Now) -> (String, String) {
@@ -272,10 +341,16 @@ fn big(text: &str, fill: &str) -> String {
     line(229, 132, 84, fill, text)
 }
 
-fn timer(minutes: u32, live: Live) -> String {
+/// The timer's text and its colour.
+fn timer_label(minutes: u32, live: Live) -> (String, &'static str) {
     let total = u64::from(if minutes == 0 { 5 } else { minutes }) * 60;
     let left = total.saturating_sub(live.elapsed.as_secs());
-    if left == 0 { big(crate::config::tr("Fertig", "Done"), "#f87171") } else { big(&clock_hms(left), if live.running { ACCENT } else { "#ffffff" }) }
+    if left == 0 { (crate::config::tr("Fertig", "Done").to_string(), "#f87171") } else { (clock_hms(left), if live.running { ACCENT } else { "#ffffff" }) }
+}
+
+fn timer(minutes: u32, live: Live) -> String {
+    let (text, fill) = timer_label(minutes, live);
+    big(&text, fill)
 }
 
 /// Julian day number at noon of the date (Fliegel and Van Flandern).
@@ -300,26 +375,34 @@ fn minutes_until(target: &str, n: Now) -> Option<i64> {
 
 /// Days, hours, minutes left, or what it says when there is no valid or future target.
 fn countdown(target: &str, n: Now) -> String {
+    let (big, small) = countdown_parts(target, n);
+    line(229, 100, 56, "#ffffff", &big) + &line(229, 152, 40, ACCENT, &small)
+}
+
+fn countdown_parts(target: &str, n: Now) -> (String, String) {
     use crate::config::tr;
-    let (big, small) = match minutes_until(target, n) {
+    match minutes_until(target, n) {
         None => (tr("Kein Ziel", "No target").to_string(), String::new()),
         Some(m) if m <= 0 => (tr("Erreicht", "Reached").to_string(), target.to_string()),
         Some(m) => (
             format!("{} {}", m / 1440, tr("Tage", "days")),
             format!("{} h {} min", m % 1440 / 60, m % 60),
         ),
-    };
-    line(229, 100, 56, "#ffffff", &big) + &line(229, 152, 40, ACCENT, &small)
+    }
 }
 
 /// Up to three places, each a name and its time.
-fn world(zones: &[String], n: Now) -> String {
-    let rows: Vec<_> = zones.iter().filter_map(|z| {
+fn world_rows(zones: &[String], n: Now) -> Vec<(String, String)> {
+    zones.iter().filter_map(|z| {
         let (name, off) = z.trim().rsplit_once(' ')?;
         let off: f64 = off.parse().ok()?;
         let m = (n.hour as i32 * 60 + n.minute as i32 - n.utc_offset + (off * 60.0).round() as i32).rem_euclid(1440);
         Some((name.to_string(), format!("{:02}:{:02}", m / 60, m % 60)))
-    }).take(3).collect();
+    }).take(3).collect()
+}
+
+fn world(zones: &[String], n: Now) -> String {
+    let rows = world_rows(zones, n);
     let step = 188 / rows.len().max(1) as u16;
     rows.iter().enumerate().map(|(i, (name, time))| {
         let y = 8 + step * i as u16 + step / 2 + 14;
@@ -346,6 +429,12 @@ pub fn moon_phase(n: Now) -> f64 {
 }
 
 fn moon(n: Now) -> String {
+    let (shape, name, lit) = moon_parts(n, 92.0, 98.0, 62.0);
+    shape + &line(305, 90, 34, ACCENT, &name) + &line(305, 150, 56, "#ffffff", &format!("{lit}%"))
+}
+
+/// The moon's picture around (`cx`, `cy`) with radius `r`, the phase name and the lit part in percent.
+fn moon_parts(n: Now, cx: f64, cy: f64, r: f64) -> (String, String, f64) {
     use crate::config::tr;
     let p = moon_phase(n);
     let lit = ((1.0 - (2.0 * std::f64::consts::PI * p).cos()) / 2.0 * 100.0).round();
@@ -354,7 +443,6 @@ fn moon(n: Now) -> String {
         "New moon|Waxing crescent|First quarter|Waxing gibbous|Full moon|Waning gibbous|Last quarter|Waning crescent",
     );
     let name = names.split('|').nth(((p * 8.0 + 0.5) as usize) % 8).unwrap_or_default();
-    let (cx, cy, r) = (92.0, 98.0, 62.0);
     let rx = r * (2.0 * std::f64::consts::PI * p).cos().abs();
     let waxing = p < 0.5;
     let outer = if waxing { 1 } else { 0 };
@@ -365,7 +453,7 @@ fn moon(n: Now) -> String {
         t = cy - r,
         b = cy + r,
     );
-    shape + &line(305, 90, 34, ACCENT, name) + &line(305, 150, 56, "#ffffff", &format!("{lit}%"))
+    (shape, name.to_string(), lit)
 }
 
 /// Reads the widget list; entries of a kind this version does not know (the dropped moving backgrounds, or
@@ -413,6 +501,22 @@ mod tests {
             let v = view(&item, at(10, 15), &font, &Default::default(), Live::default());
             let (ext, bytes) = v.icon.expect("a picture");
             assert!(ext == "png" && bytes.starts_with(b"\x89PNG"));
+        }
+    }
+
+    #[test]
+    fn every_widget_draws_on_a_square_key() {
+        let mut item = Item::from(Widget::Calendar);
+        item.target = "2026-12-24 18:00".into();
+        item.zones = vec!["Tokyo +9".into(), "New York -5".into(), "London 0".into()];
+        for w in [Widget::Calendar, Widget::Words, Widget::Moon, Widget::Countdown, Widget::World, Widget::System, Widget::Timer, Widget::Stopwatch, Widget::Counter] {
+            item.kind = w;
+            let v = key_view(&item, at(10, 15), &serde_json::Value::Null, &Default::default(), Live { count: 123, ..Default::default() });
+            if let Some(dir) = std::env::var_os("DECKD_DUMP") {
+                std::fs::write(std::path::Path::new(&dir).join(format!("{w:?}.png")), &v.icon.as_ref().unwrap().1).unwrap();
+            }
+            let (_, bytes) = v.icon.expect("a picture");
+            assert_eq!(&bytes[16..24], &[0, 0, 0, 196, 0, 0, 0, 196], "{w:?} is 196 x 196");
         }
     }
 
