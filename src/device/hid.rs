@@ -86,7 +86,12 @@ impl Deck for HidDeck {
     fn read(&mut self, timeout: Duration) -> anyhow::Result<Option<Incoming>> {
         let mut buf = [0u8; REPORT + 1];
         let n = self.dev.read_timeout(&mut buf, timeout.as_millis().min(u32::MAX as u128 - 1) as u32)?;
-        Ok(proto::parse(strip_report_id(&buf[..n])))
+        let report = strip_report_id(&buf[..n]);
+        // Wide key (index 13+): note whether the deck also reports its release. Rare, a person presses it.
+        if report.len() >= 12 && report[..4] == [0x7c, 0x7c, 0x01, 0x01] && report[9] >= 13 {
+            tracing::info!("wide key report: index {} state {}", report[9], report[11]);
+        }
+        Ok(proto::parse(report))
     }
 
     fn show_page(&mut self, keys: &[(KeyId, KeyView)]) -> anyhow::Result<()> {
