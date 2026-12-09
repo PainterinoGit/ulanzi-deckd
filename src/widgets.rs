@@ -291,6 +291,13 @@ fn moon(n: Now) -> String {
     shape + &line(305, 90, 34, ACCENT, name) + &line(305, 150, 56, "#ffffff", &format!("{lit}%"))
 }
 
+/// Reads the widget list; entries of a kind this version does not know (the dropped moving backgrounds, or
+/// kinds from a newer deckd) are skipped instead of making the whole profile unreadable.
+pub fn lenient_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Item>, D::Error> {
+    let raw: Vec<serde_json::Value> = Deserialize::deserialize(d)?;
+    Ok(raw.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,13 +362,6 @@ mod tests {
         assert_eq!(items[1].target, "2026-12-24 18:00");
         assert_eq!(serde_json::to_string(&items).unwrap(), r#"["moon",{"kind":"countdown","target":"2026-12-24 18:00","zones":[]}]"#);
     }
-}
-
-/// Reads the widget list; entries of a kind this version does not know (the dropped moving backgrounds, or
-/// kinds from a newer deckd) are skipped instead of making the whole profile unreadable.
-pub fn lenient_list<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Item>, D::Error> {
-    let raw: Vec<serde_json::Value> = Deserialize::deserialize(d)?;
-    Ok(raw.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
 
     #[test]
     fn unknown_kinds_are_skipped_and_t_separates_the_countdown_time() {
