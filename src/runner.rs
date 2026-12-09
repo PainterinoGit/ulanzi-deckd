@@ -48,6 +48,12 @@ pub struct Runner {
     /// Stopwatch, timer and counter state per place in the widget list.
     widget_state: std::collections::HashMap<usize, crate::widgets::State>,
     widget_shown: Option<crate::device::KeyView>,
+    /// Widget keys on normal keys, by page and key: the shown widget and the state of each in the list.
+    key_widgets: std::collections::HashMap<(String, KeyId), (usize, std::collections::HashMap<usize, crate::widgets::State>)>,
+    /// A widget key that is held, and since when.
+    kw_down: Option<(KeyId, Instant)>,
+    kw_shown: Vec<(KeyId, crate::device::KeyView)>,
+    kw_last: Option<Instant>,
     /// HTTP keys: tag -> (success, when the answer came); shown as a tick or cross for two seconds.
     http_done: std::collections::HashMap<String, (bool, Instant)>,
     /// The clock of the HTTP keys' views: moves only in `tick_http`, so a change shows as a difference.
@@ -238,7 +244,7 @@ impl Runner {
             (s.profile, s.pages) = (Some(profile.name.clone()), profile.pages.len());
         }
         Runner { devices: Default::default(), profile, nav, deck: None, redraw: false, last_alive: Instant::now(), muted: None, last_mute_poll: None, voice: Default::default(), claude: Default::default(), obs: ObsState::default(),
-                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_state: Default::default(), widget_shown: None, http_done: Default::default(), http_now: Instant::now(), timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
+                 discord: DiscordState::default(), ptt_held: false, gestures: Default::default(), last_error: None, status, last_timer: None, widget_at: 0, wide_down: None, widget_state: Default::default(), widget_shown: None, key_widgets: Default::default(), kw_down: None, kw_shown: Vec::new(), kw_last: None, http_done: Default::default(), http_now: Instant::now(), timer_shown: Vec::new(), dash_poll: Duration::from_secs(2), last_sample: None, metrics: Default::default(), history: Default::default(), standby_marker: None, standby_sent: None, asleep: false, front: None, plugin_views: Default::default(), saves: Vec::new(), kept: Default::default() }
     }
 
     /// New profile from disk: stays on the current page if it still exists, else the start page.
@@ -296,7 +302,66 @@ impl Runner {
         std::mem::take(&mut self.saves)
     }
 
+    /// The picture of a widget key: the widget it shows now, with its state.
+    fn key_widget_view(&self, id: KeyId, def: &crate::profile::KeyDef) -> KeyView {
+        let items = crate::widgets::items_of(&def.param);
+        if items.is_empty() {
+            return key_view(def, 0);
+        }
+        let (at, states) = self.key_widgets.get(&(self.nav.current().to_string(), id)).map_or((0, None), |(a, s)| (*a, Some(s)));
+        let at = at % items.len();
+        let live = states.and_then(|s| s.get(&at)).map_or_else(Default::default, |s| s.live(Instant::now()));
+        crate::widgets::key_view(&items[at], crate::widgets::Now::local(), &def.font, &self.metrics, live)
+    }
+
+    /// A short press on a widget key acts on the widget (count, start, stop); a hold shows the next widget.
+    fn widget_key_up(&mut self, id: KeyId, held: Duration) -> anyhow::Result<()> {
+        let Some(def) = self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned() else { return Ok(()) };
+        let items = crate::widgets::items_of(&def.param);
+        if items.is_empty() {
+            return Ok(());
+        }
+        let entry = self.key_widgets.entry((self.nav.current().to_string(), id)).or_default();
+        let at = entry.0 % items.len();
+        if held >= crate::gesture::LONG {
+            entry.0 = (at + 1) % items.len();
+        } else if items[at].kind.takes_press() {
+            entry.1.entry(at).or_default().press(items[at].kind, Instant::now());
+        }
+        let view = self.view_at(id, &def);
+        self.kw_shown.retain(|(k, _)| *k != id);
+        self.kw_shown.push((id, view.clone()));
+        self.deck.as_mut().expect("connected").update_keys(&[(id, view)])
+    }
+
+    /// Widget keys show the time and running timers: redraw the ones whose picture changed.
+    fn tick_key_widgets(&mut self) -> anyhow::Result<()> {
+        if self.kw_last.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+            return Ok(());
+        }
+        let keys: Vec<_> = self.profile.pages.get(self.nav.current()).into_iter().flat_map(|p| p.keys.iter())
+            .filter(|(_, d)| d.action == crate::widgets::ACTION).collect();
+        if keys.is_empty() {
+            self.kw_shown.clear();
+            return Ok(());
+        }
+        self.kw_last = Some(Instant::now());
+        let views: Vec<_> = keys.into_iter().map(|(id, d)| (*id, self.view_at(*id, d))).collect();
+        let changed: Vec<_> = views.iter().filter(|v| !self.kw_shown.contains(v)).cloned().collect();
+        if !changed.is_empty() {
+            // The first look after a page change is the one show_page drew.
+            if !self.kw_shown.is_empty() {
+                self.deck.as_mut().expect("connected").update_keys(&changed)?;
+            }
+        }
+        self.kw_shown = views;
+        Ok(())
+    }
+
     fn view_at(&self, id: KeyId, def: &crate::profile::KeyDef) -> KeyView {
+        if def.action == crate::widgets::ACTION {
+            return self.key_widget_view(id, def);
+        }
         match self.plugin_views.get(&(self.nav.current().to_string(), id)) {
             Some((action, view)) if *action == def.action => view.clone(),
             _ => self.view(def),
@@ -538,6 +603,8 @@ impl Runner {
     fn tick_dashboard(&mut self, os: &mut dyn Os) -> anyhow::Result<()> {
         let on_page = self.profile.pages.get(self.nav.current())
             .is_some_and(|p| p.keys.values().any(|k| k.action.starts_with(SYSMON) && k.action != MUTE_ACTION));
+        let on_page = on_page || self.profile.pages.get(self.nav.current())
+            .is_some_and(|p| p.keys.values().any(|k| k.action == crate::widgets::ACTION && crate::widgets::items_of(&k.param).iter().any(|w| w.kind == crate::widgets::Widget::System)));
         let on_display = self.profile.clock.view == crate::profile::ClockView::Stats;
         let on_widget = self.profile.clock.view == crate::profile::ClockView::Widgets && !self.asleep
             && self.profile.screen.widgets.get(self.widget_at % self.profile.screen.widgets.len().max(1)).is_some_and(|w| w.kind == crate::widgets::Widget::System);
@@ -936,7 +1003,10 @@ impl Runner {
                 // A plugin's key is the plugin's alone.
                 let def = (!os.plugins_press(id, true)).then(|| self.profile.pages.get(self.nav.current()).and_then(|p| p.keys.get(&id)).cloned()).flatten();
                 tracing::debug!("key {id:?} -> {}", def.as_ref().map_or("(empty)", |d| d.action.as_str()));
-                if let Some(def) = def {
+                if def.as_ref().is_some_and(|d| d.action == crate::widgets::ACTION) {
+                    self.kw_down = Some((id, Instant::now()));
+                    alive_due = true;
+                } else if let Some(def) = def {
                     // Fresh time: firing the waiting press above must not count as holding this key.
                     if let Some(def) = self.gestures.down(id, def, Instant::now()) {
                         self.fire(def, os)?;
@@ -990,6 +1060,10 @@ impl Runner {
                 if std::mem::take(&mut self.ptt_held) {
                     os.discord(crate::discord::client::Cmd::Ptt(false));
                 }
+                if let Some((down, since)) = self.kw_down.take_if(|d| d.0 == id) {
+                    self.widget_key_up(down, since.elapsed())?;
+                    alive_due = true;
+                }
                 if let Some(def) = self.gestures.up(id, now) {
                     self.fire(def, os)?;
                     alive_due = true;
@@ -1019,6 +1093,7 @@ impl Runner {
         self.tick_timers()?;
         self.tick_http(os)?;
         self.tick_dashboard(os)?;
+        self.tick_key_widgets()?;
         self.tick_widgets()?;
         if alive_due {
             let load = |m: Option<f64>| m.unwrap_or_default().clamp(0.0, 100.0).round() as u8;
@@ -2122,6 +2197,31 @@ mod tests {
         assert_eq!(r.view(&def).text, "✗");
         r.http_now = t + HTTP_SHOWN;
         assert_eq!(r.view(&def).text, "Hook");
+    }
+
+    #[test]
+    fn widget_key_counts_on_a_press_and_shows_the_next_widget_on_a_hold() {
+        let (mut r, mock, opens) = setup();
+        run(&mut r, &mock, &opens, false, 1);
+        let id = KeyId::parse("4_2").unwrap();
+        let def = crate::profile::KeyDef { action: crate::widgets::ACTION.into(), param: serde_json::json!({"widgets": ["counter", "calendar", "nonsense"]}),
+            title: String::new(), font: serde_json::json!({}), icons: vec![], double: None, long: None };
+        let page = r.nav.current().to_string();
+        r.profile.pages.get_mut(&page).unwrap().keys.insert(id, def.clone());
+        let before = r.view_at(id, &def);
+        assert!(before.icon.is_some());
+        r.widget_key_up(id, Duration::from_millis(50)).unwrap();
+        assert_eq!(r.key_widgets[&(page.clone(), id)].1[&0].live(Instant::now()).count, 1);
+        assert_ne!(r.view_at(id, &def), before, "the count shows");
+        r.widget_key_up(id, crate::gesture::LONG).unwrap();
+        assert_eq!(r.key_widgets[&(page.clone(), id)].0, 1);
+        // The calendar takes no press: a short press changes nothing.
+        let calendar = r.view_at(id, &def);
+        r.widget_key_up(id, Duration::from_millis(50)).unwrap();
+        assert_eq!(r.view_at(id, &def), calendar);
+        // Unknown kinds are skipped: two widgets, so the next hold goes back to the counter.
+        r.widget_key_up(id, crate::gesture::LONG).unwrap();
+        assert_eq!(r.key_widgets[&(page, id)].0, 0);
     }
 
     #[test]

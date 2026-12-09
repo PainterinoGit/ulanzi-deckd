@@ -3,6 +3,7 @@
   import type { Field } from "../lib/doc";
   import { t } from "../lib/i18n";
   import Hotkey from "./Hotkey.svelte";
+  import WidgetPicker from "./WidgetPicker.svelte";
 
   // `at` names the key; an answer that arrives late still belongs to the key it was asked for.
   let { field, param, at, onchange }: { field: Field; param: Record<string, any>; at: string; onchange: (patch: Record<string, unknown>, at?: string) => void } = $props();
@@ -66,6 +67,8 @@
       {#if value !== "" && !items.some((i) => i.value === value)}<option value={String(value)}>{stored}</option>{/if}
       {#each items as i}<option value={i.value}>{i.label}</option>{/each}
     </select>
+  {:else if field.type === "widgets"}
+    <WidgetPicker value={Array.isArray(value) ? value : []} onchange={set} />
   {:else if field.type === "secret"}
     <textarea {id} rows="3" spellcheck="false" placeholder={saved ? t("secretSet") : "Authorization: Bearer ..."} onchange={saveSecret}></textarea>
   {:else if field.type === "hotkey"}

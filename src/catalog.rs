@@ -90,7 +90,8 @@ pub fn catalog() -> &'static [Action] {
 /// A key with this action may have a double and a long press: not push-to-talk and plugins, which need
 /// the press and the release themselves.
 pub fn carries_extras(id: &str) -> bool {
-    id != "com.buzs.ulanzideck.discord.pushtotalk" && catalog().iter().any(|a| a.id == id)
+    // A widget key uses the long press itself, to show the next widget.
+    !matches!(id, "com.buzs.ulanzideck.discord.pushtotalk" | crate::widgets::ACTION) && catalog().iter().any(|a| a.id == id)
 }
 
 /// May run on a double or long press: it does something, and it is not Claude's Allow or Deny.
@@ -148,6 +149,11 @@ fn build() -> Vec<Action> {
             ],
             json!({"Method": "GET", "Url": "", "Body": "", "Secret": ""}),
             json!({"Method": "POST", "Url": "https://example.org/hook", "Body": "{}", "Secret": ""}),
+        ),
+        action(crate::widgets::ACTION, "system", "Widget").with(
+            vec![field("widgets", "Widgets (lang drücken: nächstes)", "widgets")],
+            json!({"widgets": []}),
+            json!({"widgets": ["counter", "timer"]}),
         ),
         action("com.ulanzi.ulanzideck.system.hotkey", "system", "Tastenkombination")
             .with(vec![field("Hotkey", "Tasten", "hotkey")], json!({"Hotkey": ""}), json!({"Hotkey": "Win+Shift+S"})),
