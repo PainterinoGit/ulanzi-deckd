@@ -23,7 +23,7 @@ export type Doc = { brightness?: number; clock?: Clock; standby_minutes?: number
 export type Field = {
   key: string;
   label: string;
-  type: "text" | "url" | "program" | "sound" | "hotkey" | "choice" | "list" | "number" | "secret" | "widgets";
+  type: "text" | "url" | "program" | "sound" | "hotkey" | "choice" | "list" | "number" | "secret" | "widgets" | "steps";
   options?: { value: string; label: string }[];
   list?: string;
   also?: Record<string, string>;

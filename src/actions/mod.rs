@@ -137,6 +137,8 @@ pub fn press(key: &KeyDef, nav: &mut Navigator, os: &mut dyn Os, has_page: &dyn 
             };
             os.obs(kind, data)
         }
+        // The runner takes the steps itself (pauses, turns): nothing to do here.
+        crate::sequence::ACTION => return Outcome::Done,
         crate::http_key::ACTION => {
             let url = p("Url");
             os.http(crate::http_key::Request {

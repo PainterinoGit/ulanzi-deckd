@@ -23,6 +23,7 @@ mod profile;
 mod render;
 mod report;
 mod runner;
+mod sequence;
 mod service;
 mod setup;
 mod status;
