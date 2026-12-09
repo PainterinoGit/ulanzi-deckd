@@ -190,6 +190,7 @@ fn rows(kind: Widget, m: &crate::sysmon::sample::Metrics) -> Vec<(String, String
     let dash = || "-".to_string();
     let pct = |v: Option<f64>| v.map_or_else(dash, |v| format!("{v:.0}%"));
     match kind {
+        Widget::Battery if m.battery.is_none() => vec![(tr("Kein Akku", "No battery").into(), String::new(), None)],
         Widget::Battery => vec![(tr("Akku", "Battery").into(), pct(m.battery) + if m.charging { tr(" lädt", " charging") } else { "" }, m.battery.map(|v| v / 100.0))],
         Widget::Volume => vec![(tr("Ton", "Volume").into(), if m.muted { tr("Stumm", "Muted").into() } else { pct(m.volume) }, (!m.muted).then_some(m.volume).flatten().map(|v| v / 100.0))],
         Widget::Latency => vec![("Ping".into(), m.latency.map_or_else(dash, |v| format!("{v:.0} ms")), m.latency.map(|v| v / 200.0))],
@@ -197,15 +198,24 @@ fn rows(kind: Widget, m: &crate::sysmon::sample::Metrics) -> Vec<(String, String
         Widget::Top if m.top.is_empty() => vec![(tr("Läuft…", "Loading…").into(), String::new(), None)],
         Widget::Top => m.top.iter().map(|(n, v)| (n.chars().take(10).collect(), format!("{v:.0}%"), Some(v / 100.0))).collect(),
         Widget::Playing => match &m.playing {
-            Some((title, artist)) => vec![(title.chars().take(80).collect(), String::new(), None), (artist.chars().take(80).collect(), String::new(), None)],
+            Some(p) => vec![(p.title.chars().take(80).collect(), String::new(), None), (p.artist.chars().take(80).collect(), String::new(), None)],
             None => vec![(tr("Nichts läuft", "Nothing playing").into(), String::new(), None)],
         },
         _ => Vec::new(),
     }
 }
 
+/// The cover as a picture; only an address the sampler made itself is put into the drawing.
+fn cover_image(kind: Widget, m: &crate::sysmon::sample::Metrics, x: u16, y: u16, side: u16) -> Option<String> {
+    let c = m.playing.as_ref()?.cover.as_ref().filter(|c| kind == Widget::Playing && c.starts_with("data:image/"))?;
+    Some(format!(r##"<clipPath id="cv"><rect x="{x}" y="{y}" width="{side}" height="{side}" rx="10"/></clipPath><image x="{x}" y="{y}" width="{side}" height="{side}" preserveAspectRatio="xMidYMid slice" clip-path="url(#cv)" href="{c}"/>"##))
+}
+
 fn gauges_narrow(kind: Widget, m: &crate::sysmon::sample::Metrics) -> String {
     let rows = rows(kind, m);
+    if let Some(img) = cover_image(kind, m, 38, 14, 120) {
+        return img + &rows.iter().enumerate().map(|(i, (label, ..))| fit(if i == 0 { 154 } else { 180 }, if i == 0 { 22 } else { 18 }, if i == 0 { "#ffffff" } else { ACCENT }, label, 176)).collect::<String>();
+    }
     let step = 58u16;
     let top = 98 - step * (rows.len() as u16).saturating_sub(1) / 2;
     rows.iter().enumerate().map(|(i, (label, value, frac))| {
@@ -223,6 +233,9 @@ fn gauges_narrow(kind: Widget, m: &crate::sysmon::sample::Metrics) -> String {
 
 fn gauges_wide(kind: Widget, m: &crate::sysmon::sample::Metrics) -> String {
     let rows = rows(kind, m);
+    if let Some(img) = cover_image(kind, m, 14, 14, 168) {
+        return img + &rows.iter().enumerate().map(|(i, (label, ..))| fit_at(321, if i == 0 { 100 } else { 146 }, if i == 0 { 34 } else { 26 }, if i == 0 { "#ffffff" } else { ACCENT }, label, 240)).collect::<String>();
+    }
     let step = 188 / rows.len().max(1) as u16;
     rows.iter().enumerate().map(|(i, (label, value, frac))| {
         let y = 8 + step * i as u16 + step / 2 + 12;
@@ -656,15 +669,23 @@ mod tests {
     #[test]
     fn sampler_widgets_show_their_value_or_a_dash() {
         crate::config::set_language("en");
-        let m = crate::sysmon::sample::Metrics { battery: Some(85.0), charging: true, volume: Some(40.0), muted: true, latency: Some(23.4), top: vec![("chrome".into(), 12.0)], playing: Some(("Song".into(), "Band".into())), ..Default::default() };
+        let m = crate::sysmon::sample::Metrics { battery: Some(85.0), charging: true, volume: Some(40.0), muted: true, latency: Some(23.4), top: vec![("chrome".into(), 12.0)], playing: Some(crate::sysmon::extras::Playing { title: "Song".into(), artist: "Band".into(), cover: None }), ..Default::default() };
         assert_eq!(rows(Widget::Battery, &m)[0].1, "85% charging");
         assert_eq!(rows(Widget::Volume, &m)[0].1, "Muted");
         assert_eq!(rows(Widget::Latency, &m)[0].1, "23 ms");
         assert_eq!(rows(Widget::Top, &m)[0].0, "chrome");
         assert_eq!(rows(Widget::Playing, &m).len(), 2);
         let none = crate::sysmon::sample::Metrics::default();
-        assert_eq!(rows(Widget::Battery, &none)[0].1, "-");
+        assert_eq!(rows(Widget::Battery, &none)[0].0, "No battery");
         assert_eq!(rows(Widget::Temps, &none)[0].1, "-");
+    }
+
+    #[test]
+    fn a_cover_is_drawn_only_from_an_image_address() {
+        let play = |cover: &str| crate::sysmon::sample::Metrics { playing: Some(crate::sysmon::extras::Playing { title: "T".into(), artist: "A".into(), cover: Some(std::sync::Arc::new(cover.into())) }), ..Default::default() };
+        assert!(gauges_narrow(Widget::Playing, &play("data:image/png;base64,AAAA")).contains("<image"));
+        assert!(gauges_wide(Widget::Playing, &play("data:image/png;base64,AAAA")).contains("<image"));
+        assert!(!gauges_narrow(Widget::Playing, &play("http://x/y\"/><script>")).contains("<image"));
     }
 
     #[test]

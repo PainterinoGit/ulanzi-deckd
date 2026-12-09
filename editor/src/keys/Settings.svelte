@@ -52,7 +52,7 @@
   const font = (name: string, v: unknown) => { const all = store.doc!.font; change((k) => void (k.font = { ...all, ...k.font, [name]: v })); };
   const colour = $derived("#" + Number(look.Color ?? 0xffffff).toString(16).padStart(6, "0"));
 
-  const testable = $derived(!!known && !known.display && key?.action !== FOLDER && key?.action !== BACK);
+  const testable = $derived(!!known && !known.display && key?.action !== FOLDER && key?.action !== BACK && !["com.deckd.widget", "com.deckd.sequence"].includes(key?.action ?? ""));
   let tried = $state("");
   async function test() {
     tried = "";

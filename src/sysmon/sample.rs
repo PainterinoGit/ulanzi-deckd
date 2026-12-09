@@ -19,7 +19,7 @@ pub struct Metrics {
     /// The programs using the most CPU: (name, %).
     pub top: Vec<(String, f64)>,
     /// (title, artist) of what plays now.
-    pub playing: Option<(String, String)>,
+    pub playing: Option<super::extras::Playing>,
 }
 
 /// CPU load in % from two (idle, total) samples; None for the first sample or no elapsed time.

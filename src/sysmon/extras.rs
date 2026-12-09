@@ -25,6 +25,14 @@ impl Wants {
     }
 }
 
+/// What plays now; the cover is a ready `data:` address for the picture.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Playing {
+    pub title: String,
+    pub artist: String,
+    pub cover: Option<Arc<String>>,
+}
+
 /// (percent, on mains power); None for a PC without a battery.
 pub fn battery() -> Option<(f64, bool)> {
     use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -45,7 +53,9 @@ pub fn volume() -> Option<(f64, bool)> {
 pub struct Extras {
     ping: Arc<AtomicU32>,
     ping_busy: Arc<AtomicBool>,
-    playing: Arc<Mutex<Option<(String, String)>>>,
+    playing: Arc<Mutex<Option<Playing>>>,
+    /// Smoothed load per program, so the order does not jump from one second to the next.
+    top_avg: HashMap<String, f64>,
     playing_busy: Arc<AtomicBool>,
     cpu_seen: HashMap<u32, (u64, Instant)>,
 }
@@ -69,11 +79,12 @@ impl Extras {
         Some(self.ping.load(Ordering::Acquire)).filter(|&v| v != NO_PING).map(f64::from)
     }
 
-    pub fn playing(&mut self) -> Option<(String, String)> {
+    pub fn playing(&mut self) -> Option<Playing> {
         if !self.playing_busy.swap(true, Ordering::AcqRel) {
             let (slot, busy) = (self.playing.clone(), self.playing_busy.clone());
             std::thread::spawn(move || {
-                *slot.lock().expect("playing lock") = now_playing();
+                let before = slot.lock().expect("playing lock").clone();
+                *slot.lock().expect("playing lock") = now_playing(before.as_ref());
                 busy.store(false, Ordering::Release);
             });
         }
@@ -126,15 +137,23 @@ impl Extras {
         }
         unsafe { CloseHandle(snap) };
         self.cpu_seen = seen;
-        let mut top: Vec<_> = by_name.into_iter().collect();
-        top.sort_by(|a, b| b.1.total_cmp(&a.1));
+        // Half the old value, plus half the new one (nothing new: just half).
+        for v in self.top_avg.values_mut() {
+            *v *= 0.5;
+        }
+        for (name, v) in by_name {
+            *self.top_avg.entry(name).or_default() += 0.5 * v;
+        }
+        self.top_avg.retain(|_, v| *v > 0.05);
+        let mut top: Vec<_> = self.top_avg.iter().map(|(n, v)| (n.clone(), *v)).collect();
+        top.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         top.truncate(3);
         top
     }
 }
 
-/// Title and artist of the media session Windows calls current, while it plays.
-fn now_playing() -> Option<(String, String)> {
+/// The media session Windows calls current, while it plays. The cover is read again only when the song changes.
+fn now_playing(before: Option<&Playing>) -> Option<Playing> {
     use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
     // Own thread, own apartment; "already initialised" is fine.
@@ -145,7 +164,30 @@ fn now_playing() -> Option<(String, String)> {
     }
     let p = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
     let (title, artist) = (p.Title().ok()?.to_string_lossy(), p.Artist().ok()?.to_string_lossy());
-    (!title.is_empty()).then_some((title, artist))
+    if title.is_empty() {
+        return None;
+    }
+    let cover = match before {
+        Some(b) if b.title == title && b.artist == artist && b.cover.is_some() => b.cover.clone(),
+        _ => cover_of(&p),
+    };
+    Some(Playing { title, artist, cover })
+}
+
+/// Pictures above this size are left out: they would only slow the drawing down.
+const MAX_COVER: u32 = 2_000_000;
+
+fn cover_of(p: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Arc<String>> {
+    use base64::Engine;
+    use windows::Storage::Streams::DataReader;
+    let stream = p.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
+    let size = u32::try_from(stream.Size().ok()?).ok().filter(|&n| n > 0 && n <= MAX_COVER)?;
+    let reader = DataReader::CreateDataReader(&stream).ok()?;
+    reader.LoadAsync(size).ok()?.join().ok()?;
+    let mut bytes = vec![0u8; size as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    let mime = if bytes.starts_with(&[0xFF, 0xD8]) { "image/jpeg" } else if bytes.starts_with(b"\x89PNG") { "image/png" } else { return None };
+    Some(Arc::new(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes))))
 }
 
 #[cfg(test)]

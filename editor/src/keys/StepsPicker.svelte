@@ -25,7 +25,7 @@
   {#each value as step, i (i)}
     {@const known = catalog.find((a) => a.id === step.action)}
     <div class="seqstep">
-      <div class="bar">
+      <div class="seqbar">
         <span class="n">{i + 1}</span>
         <select aria-label={t("action")} value={step.action} onchange={(e) => setAction(i, e.currentTarget.value)}>
           <option value="">{t("pauseOnly")}</option>
@@ -55,8 +55,8 @@
   .seq { display: grid; gap: var(--s2); }
   .seqstep { display: grid; gap: var(--s2); padding: var(--s3); border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--muted); }
   .seqstep :global(.field) { margin: 0; }
-  .bar { display: flex; gap: var(--s1); align-items: center; }
-  .bar select { flex: 1; min-width: 0; }
+  .seqbar { display: flex; gap: var(--s1); align-items: center; }
+  .seqbar select { flex: 1; min-width: 0; }
   .tool { flex: none; width: 40px; min-width: 0; min-height: 40px; padding: 0; }
   .n { flex: none; min-width: 1.5em; text-align: center; color: var(--text-dim); font-weight: 600; }
   .wait { display: flex; gap: var(--s2); align-items: center; font-size: 14px; color: var(--text-dim); }
