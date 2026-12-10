@@ -80,10 +80,9 @@ fn elgato(dir: PathBuf, m: &Value, id: String) -> anyhow::Result<Plugin> {
     let code = inside(&dir, program);
     let kind = code.as_ref().and_then(|c| c.extension()).map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let problem = match kind.as_str() {
-        "js" | "mjs" | "cjs" if code.as_ref().is_some_and(|c| c.is_file()) => None,
+        "js" | "mjs" | "cjs" | "exe" if code.as_ref().is_some_and(|c| c.is_file()) => None,
         "html" | "htm" => Some("Elgato plugins that are web pages are not supported yet"),
-        "exe" => Some("Elgato plugins that are Windows programs are not supported yet"),
-        _ => Some("the plugin's program file is missing or not a JavaScript file inside its folder"),
+        _ => Some("the plugin's program file is missing or not a JavaScript file or Windows program inside its folder"),
     };
     Ok(Plugin {
         name: text(&m["Name"]),
@@ -265,8 +264,14 @@ mod tests {
         assert_eq!(p.actions.iter().map(|a| (a.uuid.as_str(), a.page.as_str(), a.toggles)).collect::<Vec<_>>(),
             [("com.x.demo.toggle", "ui/all.html", true), ("com.x.demo.own", "ui/own.html", false)], "no dials");
         assert!(p.actions[0].states[0].ends_with("off@2x.png") && p.actions[0].states[1].ends_with("on.svg"));
-        std::fs::write(dir.join("manifest.json"), r#"{"CodePath":"bin/plugin.js","CodePathWin":"bin/x.exe"}"#).unwrap();
-        assert!(scan(&root, &mut Default::default())[0].problem.as_deref().unwrap().contains("Windows programs"));
+        std::fs::write(dir.join("bin/x.exe"), "").unwrap();
+        std::fs::write(root.join("out.exe"), "").unwrap();
+        for (program, runs) in [("bin/x.exe", true), ("bin/gone.exe", false), ("../out.exe", false)] {
+            std::fs::write(dir.join("manifest.json"), format!(r#"{{"CodePath":"bin/plugin.js","CodePathWin":"{program}"}}"#)).unwrap();
+            let p = scan(&root, &mut Default::default()).remove(0);
+            assert_eq!(p.problem.is_none(), runs, "{program}");
+            assert!(!runs || p.exe());
+        }
     }
 
     #[test]

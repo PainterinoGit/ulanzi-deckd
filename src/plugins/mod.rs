@@ -31,6 +31,13 @@ pub struct Plugin {
     pub problem: Option<String>,
 }
 
+impl Plugin {
+    /// A Windows program, started as it is: needs no Node.js. Only Elgato folders have these.
+    pub fn exe(&self) -> bool {
+        self.elgato && self.code.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Action {
     pub uuid: String,

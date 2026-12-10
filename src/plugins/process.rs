@@ -1,4 +1,4 @@
-//! The Node processes plugins run in. A job object ends a plugin and its helpers together with deckd.
+//! The processes plugins run in: Node, or the plugin's own program. A job object ends a plugin and its helpers together with deckd.
 use super::Plugin;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -113,11 +113,18 @@ fn kill_on_close_job(child: &std::process::Child) -> std::io::Result<windows_sys
 }
 
 impl Process {
-    /// `node <program> 127.0.0.1 <port> de` (Elgato: named arguments), without a window; what the plugin prints is dropped.
-    pub fn spawn(node: &Path, plugin: &Plugin, port: u16) -> std::io::Result<Process> {
+    /// `node <program> 127.0.0.1 <port> de` (Elgato: named arguments; without `node` the program itself), without a
+    /// window; what the plugin prints is dropped.
+    pub fn spawn(node: Option<&Path>, plugin: &Plugin, port: u16) -> std::io::Result<Process> {
+        Process::command(Process::line(node, plugin, port))
+    }
+
+    fn line(node: Option<&Path>, plugin: &Plugin, port: u16) -> std::process::Command {
         use std::process::Stdio;
-        let mut command = std::process::Command::new(node);
-        command.arg(&plugin.code);
+        let mut command = std::process::Command::new(node.unwrap_or(&plugin.code));
+        if node.is_some() {
+            command.arg(&plugin.code);
+        }
         if plugin.elgato {
             command.args(super::elgato::args(plugin, port));
         } else {
@@ -125,7 +132,7 @@ impl Process {
         }
         command.current_dir(&plugin.dir)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        Process::command(command)
+        command
     }
 
     /// Starts `command` without a console, in a job of its own.
@@ -311,6 +318,16 @@ mod tests {
         assert!(r.gave_up());
     }
 
+    #[test]
+    fn a_program_runs_without_node() {
+        let dir = PathBuf::from(r"C:\p\x.sdPlugin");
+        let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), code: dir.join("x.exe"), dir, actions: vec![], html: false, elgato: true, problem: None };
+        let line = Process::line(None, &plugin, 4711);
+        assert_eq!(line.get_program(), plugin.code.as_os_str());
+        assert_eq!(line.get_args().take(2).collect::<Vec<_>>(), ["-port", "4711"]);
+        assert_eq!(line.get_current_dir(), Some(plugin.dir.as_path()));
+    }
+
     fn alive(pid: &str) -> bool {
         let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
         String::from_utf8_lossy(&out.stdout).contains(pid)
@@ -328,7 +345,7 @@ mod tests {
             setInterval(() => {}, 1000);
         "#).unwrap();
         let plugin = Plugin { id: "a".into(), name: String::new(), version: String::new(), dir: dir.clone(), code: dir.join("app.js"), actions: vec![], html: false, elgato: false, problem: None };
-        let mut p = Process::spawn(&node, &plugin, 4711).unwrap();
+        let mut p = Process::spawn(Some(&node), &plugin, 4711).unwrap();
         let since = Instant::now();
         let text = loop {
             match std::fs::read_to_string(dir.join("pids")) {
@@ -338,7 +355,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         };
         let part: Vec<&str> = text.split(' ').collect();
-        assert_eq!(part[2], "127.0.0.1,4711,de");
+        assert_eq!(part[2], format!("127.0.0.1,4711,{}", crate::config::tr("de", "en")));
         assert!(!p.exited() && alive(part[0]) && alive(part[1]));
         drop(p);
         std::thread::sleep(Duration::from_millis(500));

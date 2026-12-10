@@ -189,10 +189,14 @@ fn spawn(node: String) -> Spawn {
         if plugin.html {
             return Ok(Box::new(shared.open(plugin, port)?) as Box<dyn Child>);
         }
-        let path = std::env::var("PATH").unwrap_or_default();
-        let found = process::find_node(&node, &path, &process::ulanzi_nodes())
-            .ok_or_else(|| anyhow::anyhow!("no Node.js found (set [plugins] node in deckd.toml)"))?;
-        Ok(Box::new(process::Process::spawn(&found, plugin, port)?) as Box<dyn Child>)
+        let found = if plugin.exe() {
+            None
+        } else {
+            let path = std::env::var("PATH").unwrap_or_default();
+            Some(process::find_node(&node, &path, &process::ulanzi_nodes())
+                .ok_or_else(|| anyhow::anyhow!("no Node.js found (set [plugins] node in deckd.toml)"))?)
+        };
+        Ok(Box::new(process::Process::spawn(found.as_deref(), plugin, port)?) as Box<dyn Child>)
     })
 }
 

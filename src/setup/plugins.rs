@@ -90,7 +90,7 @@ impl PluginPanel {
             let now = running.iter().find(|r| r.0 == p.id);
             json!({
                 "id": p.id, "folder": folder(p), "name": p.name, "version": p.version, "enabled": on.contains(&p.id),
-                "state": now.map(|r| r.1), "memory": now.map(|r| r.2), "reason": now.and_then(|r| r.3.as_deref()), "problem": p.problem, "html": p.html,
+                "state": now.map(|r| r.1), "memory": now.map(|r| r.2), "reason": now.and_then(|r| r.3.as_deref()), "problem": p.problem, "html": p.html, "exe": p.exe(),
                 "actions": p.actions.iter().filter(|a| !plugins::native(&a.uuid)).count(),
             })
         }).collect();

@@ -5,7 +5,7 @@
   import { t } from "../lib/i18n";
   import Store, { type Entry } from "./Store.svelte";
 
-  type Installed = { id: string; folder: string; name: string; version: string; enabled: boolean; state: string | null; memory: number | null; reason?: string | null; problem: string | null; actions: number; html?: boolean };
+  type Installed = { id: string; folder: string; name: string; version: string; enabled: boolean; state: string | null; memory: number | null; reason?: string | null; problem: string | null; actions: number; html?: boolean; exe?: boolean };
   type View = { installed: Installed[]; ulanzi: { id: string; name: string; version: string }[]; node: boolean; browser?: number | null; webview?: boolean; job: { source: string; id: string; running: boolean; error: string | null } };
 
   let v = $state.raw<View | null>(null);
@@ -71,7 +71,7 @@
 <main class="plugins">
   {#if problem}<p class="st bad" role="alert">{problem}</p>{/if}
   {#if v?.job.error}<p class="st bad" role="alert">{t("problem", v.job.error)}</p>{/if}
-  {#if v && !v.node && v.installed.some((p) => !p.html)}
+  {#if v && !v.node && v.installed.some((p) => !p.html && !p.exe)}
     <div class="step plain">
       <p class="st wait">{t("pluginNoNode")}</p>
       <div class="row"><button type="button" id="get-node" disabled={busy || v.job.running} onclick={() => send("node")}>{v.job.running && v.job.source === "node" ? t("pluginLoading") : t("pluginGetNode")}</button></div>
@@ -94,7 +94,7 @@
     {#each v?.installed ?? [] as p (p.id)}
       <div class="plugin">
         <div class="grow">
-          <strong>{p.name || p.id}</strong> <span class="hint">{p.version}</span>{#if p.html} <span class="tag">HTML</span>{/if}
+          <strong>{p.name || p.id}</strong> <span class="hint">{p.version}</span>{#if p.html} <span class="tag">HTML</span>{/if}{#if p.exe} <span class="tag">EXE</span>{/if}
           <p class="hint">
             {#if p.problem}{t("pluginUnsupported")}
             {:else if p.state === "running"}{p.html ? t("pluginRunningShared") : t("pluginRunning", mb(p.memory ?? 0))}
