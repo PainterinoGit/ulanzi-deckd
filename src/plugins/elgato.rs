@@ -18,10 +18,11 @@ pub fn device_connected() -> String {
 
 /// What Stream Deck says about itself when it starts a plugin or its settings page.
 pub fn info(plugin: &Plugin) -> String {
+    // 7.1: the current SDK quits at once with anything older.
     let mut listed = device();
     listed["id"] = DEVICE.into();
     json!({
-        "application": {"font": "Segoe UI", "language": crate::config::tr("de", "en"), "platform": "windows", "platformVersion": "10.0", "version": "6.9.0"},
+        "application": {"font": "Segoe UI", "language": crate::config::tr("de", "en"), "platform": "windows", "platformVersion": "10.0", "version": "7.1.0"},
         "colors": {},
         "devicePixelRatio": 1,
         "devices": [listed],
@@ -71,7 +72,15 @@ pub fn outgoing(message: &str, state: impl Fn(&str) -> usize) -> Vec<String> {
         // "run" is Ulanzi's second word for a key press.
         _ => Vec::new(),
     };
-    out.into_iter().map(|v| v.to_string()).collect()
+    out.into_iter()
+        .map(|mut v| {
+            // Only an answer to a request has one; the SDK then knows it is no change.
+            if !m["id"].is_null() {
+                v["id"] = m["id"].clone();
+            }
+            v.to_string()
+        })
+        .collect()
 }
 
 /// What a settings page learns about its key.
@@ -110,9 +119,9 @@ pub fn parse(v: &Value) -> Option<Msg> {
         "setTitle" => Msg::Title { actionid: actionid(), text: text(&payload["title"]) },
         "setState" => Msg::SetState { actionid: actionid(), state: payload["state"].as_u64()? as usize },
         "setSettings" => Msg::Settings { ctx: context(v), settings: payload.clone() },
-        "getSettings" => Msg::GetSettings { ctx: context(v) },
+        "getSettings" => Msg::GetSettings { ctx: context(v), id: v["id"].clone() },
         "setGlobalSettings" => Msg::Global { settings: payload.clone() },
-        "getGlobalSettings" => Msg::GetGlobal,
+        "getGlobalSettings" => Msg::GetGlobal { id: v["id"].clone() },
         "openUrl" => Msg::OpenUrl { url: text(&payload["url"]) },
         "logMessage" => Msg::Log { text: text(&payload["message"]) },
         "showAlert" => Msg::Alert { ctx: context(v) },

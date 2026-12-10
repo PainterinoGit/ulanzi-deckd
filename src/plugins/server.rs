@@ -453,7 +453,7 @@ mod tests {
         s.send(ID, "to plugin".into());
         assert_eq!(c.read().unwrap().to_text().unwrap(), "to plugin");
         c.send(Message::text(r#"{"cmd":"getGlobalSettings"}"#)).unwrap();
-        assert_eq!(wait(&s, 1), [(From::Plugin(ID.into()), Msg::GetGlobal)]);
+        assert_eq!(wait(&s, 1), [(From::Plugin(ID.into()), Msg::GetGlobal { id: serde_json::Value::Null })]);
         s.forget(ID);
         assert!(closed(&mut c));
     }
@@ -567,7 +567,7 @@ mod tests {
         s.send_page("to page".into());
         assert_eq!(c.read().unwrap().to_text().unwrap(), "to page");
         c.send(Message::text(r#"{"cmd":"getGlobalSettings"}"#)).unwrap();
-        assert_eq!(wait(&s, 1), [(From::Page, Msg::GetGlobal)]);
+        assert_eq!(wait(&s, 1), [(From::Page, Msg::GetGlobal { id: serde_json::Value::Null })]);
         assert!(closed(&mut page_hello(s.port(), ORIGIN, "0_0").unwrap()), "one connection");
     }
 

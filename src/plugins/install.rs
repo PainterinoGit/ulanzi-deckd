@@ -225,6 +225,16 @@ mod tests {
     }
 
     #[test]
+    fn an_elgato_archive_installs_and_is_removed() {
+        let (root, _) = setup("inst-elgato");
+        // Its UUID is not the folder's name: removal goes by the ID.
+        let z = zip_of(&[("folder.sdPlugin/manifest.json", &manifest("1")), ("folder.sdPlugin/app.js", "")]);
+        assert_eq!(from_zip(&root, z, &|| {}).unwrap(), ID);
+        remove(&root, ID).unwrap();
+        assert!(!root.join("folder.sdPlugin").exists());
+    }
+
+    #[test]
     fn hostile_or_odd_zips_leave_nothing() {
         let (root, dir) = setup("inst-bad");
         let m = manifest("1");

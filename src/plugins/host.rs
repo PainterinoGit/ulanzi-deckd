@@ -211,6 +211,17 @@ impl Child for process::Process {
     }
 }
 
+/// `message` as the answer to the request `id`.
+fn answer(message: String, id: Value) -> String {
+    match serde_json::from_str::<Value>(&message) {
+        Ok(mut m) if !id.is_null() => {
+            m["id"] = id;
+            m.to_string()
+        }
+        _ => message,
+    }
+}
+
 impl Host {
     pub fn new(root: PathBuf, node: String) -> Host {
         Host {
@@ -653,7 +664,7 @@ impl Host {
                 self.tell_page(&s, "pageShown");
             }
             Msg::ToPlugin { payload, .. } => self.send(&s.plugin, proto::to_plugin(&s.ctx, &payload)),
-            Msg::GetSettings { ctx } if own(&ctx) => self.send_page(self.settings_message(&s)),
+            Msg::GetSettings { ctx, id } if own(&ctx) => self.send_page(answer(self.settings_message(&s), id)),
             Msg::Settings { ctx, settings } if own(&ctx) => {
                 self.keep(&s, settings);
                 self.tell_settings(&s);
@@ -666,7 +677,7 @@ impl Host {
                 self.keep_global(&s.plugin, settings);
                 self.send(&s.plugin, self.global_message(&s.plugin));
             }
-            Msg::GetGlobal => self.send_page(self.global_message(&s.plugin)),
+            Msg::GetGlobal { id } => self.send_page(answer(self.global_message(&s.plugin), id)),
             Msg::OpenUrl { url } => {
                 if web(&url) && self.page_urls < PAGE_URLS && self.page_opened.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1)) {
                     self.page_opened = Some(now);
@@ -732,9 +743,9 @@ impl Host {
                         }
                     }
                 }
-                Msg::GetSettings { ctx } => {
+                Msg::GetSettings { ctx, id } => {
                     if let Some(s) = self.known(&plugin, &ctx.actionid) {
-                        self.tell_settings(&s);
+                        self.send(&plugin, answer(self.settings_message(&s), id));
                     }
                 }
                 Msg::Global { settings } => {
@@ -743,7 +754,7 @@ impl Host {
                         self.send_page(self.global_message(&plugin));
                     }
                 }
-                Msg::GetGlobal => self.send(&plugin, self.global_message(&plugin)),
+                Msg::GetGlobal { id } => self.send(&plugin, answer(self.global_message(&plugin), id)),
                 Msg::ToPage { ctx, payload } => {
                     if let Some(e) = self.editing.as_ref().filter(|e| e.plugin == plugin && e.ctx.actionid == ctx.actionid) {
                         self.send_page(proto::to_page(&e.ctx, &payload));
@@ -1034,10 +1045,13 @@ mod tests {
 
         p.say(json!({"event": "setSettings", "context": id, "payload": {"n": 2}}));
         assert_eq!(settle(&mut h).saves[0].param, json!({"n": 2}));
-        p.say(json!({"event": "getSettings", "context": id}));
+        p.say(json!({"event": "getSettings", "context": id, "id": "r1"}));
         settle(&mut h);
         let told = p.hear();
-        assert_eq!((told["event"].as_str(), &told["payload"]["settings"]), (Some("didReceiveSettings"), &json!({"n": 2})));
+        assert_eq!((told["event"].as_str(), &told["payload"]["settings"], told["id"].as_str()), (Some("didReceiveSettings"), &json!({"n": 2}), Some("r1")));
+        p.say(json!({"event": "getGlobalSettings", "context": SD, "id": "r2"}));
+        settle(&mut h);
+        assert_eq!(p.hear()["id"], "r2");
     }
 
     #[test]
@@ -1071,6 +1085,9 @@ mod tests {
         let gone = p.hear();
         assert_eq!((gone["event"].as_str(), gone["action"].as_str(), gone["context"].as_str()), (Some("willDisappear"), Some(TOGGLE), Some(id.as_str())));
 
+        // The test is one process, which gets two connections: the old page's must be gone first.
+        while page.0.read().is_ok() {}
+        std::thread::sleep(Duration::from_millis(100));
         // A page that names another key is turned away.
         let port = h.open_page("page", K, &key, ORIGIN).unwrap()[0];
         let mut wrong = knock(port, ORIGIN);
