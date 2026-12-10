@@ -173,6 +173,16 @@ describe("plugins view", () => {
     expect($("#found button.get").textContent).toContain("Aktualisieren");
   });
 
+  it("turns pages, and a new search starts at the first", async () => {
+    await open(() => view(), catalogue(Array.from({ length: 61 }, (_, i) => entry({ id: `p${i}`, name: `Plugin ${i}` }))));
+    expect(names()).toHaveLength(60);
+    await click("#page-next");
+    expect(names()).toEqual(["Plugin 60"]);
+    await fireEvent.input($("#plugin-search"), { target: { value: "Plugin" } });
+    await settle();
+    expect(names()).toHaveLength(60);
+  });
+
   it("asks before removing", async () => {
     const s = await open(() => view());
     await click("#remove-a\\.b");

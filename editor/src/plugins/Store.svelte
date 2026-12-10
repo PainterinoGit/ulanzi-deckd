@@ -35,7 +35,15 @@
         && `${e.name} ${e.author} ${e.description}`.toLowerCase().includes(search.trim().toLowerCase()))
       .sort(order[sort]),
   );
-  const shown = $derived(found.slice(0, SHOWN));
+  const pages = $derived(Math.max(1, Math.ceil(found.length / SHOWN)));
+  // A new search or order starts at the first page; writable until then.
+  let page = $derived.by(() => { void [search, source, category, sort]; return 0; });
+  const at = $derived(Math.min(page, pages - 1));
+  const shown = $derived(found.slice(at * SHOWN, (at + 1) * SHOWN));
+  function turn(by: number) {
+    page = at + by;
+    document.getElementById("plugin-search")?.scrollIntoView?.();
+  }
 
   const key = (e: Entry, which: string) => `${e.source} ${e.id} ${which}`;
   const shots = (e: Entry) => Array.from({ length: e.shots }, (_, i) => String(i));
@@ -118,7 +126,13 @@
     </article>
   {/each}
 </div>
-{#if found.length > SHOWN}<p class="hint">{t("pluginMore", found.length - SHOWN)}</p>{/if}
+{#if pages > 1}
+  <nav class="pager" aria-label={t("pluginPages")}>
+    <button type="button" class="secondary" id="page-back" disabled={at === 0} onclick={() => turn(-1)}>{t("pagePrev")}</button>
+    <span class="hint">{t("pageOf", at + 1, pages)}</span>
+    <button type="button" class="secondary" id="page-next" disabled={at === pages - 1} onclick={() => turn(1)}>{t("pageNext")}</button>
+  </nav>
+{/if}
 
 {#if open}
   <div class="veil" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) open = null; }}>
