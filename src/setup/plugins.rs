@@ -258,10 +258,13 @@ impl PluginPanel {
         let (market, root, ask, job) = (self.market.clone(), self.root.clone(), self.ask.clone(), self.job.clone());
         std::thread::spawn(move || {
             let done = market.download(&entry)
-                .and_then(|bytes| install::from_zip(&root, std::io::Cursor::new(bytes), &Self::ending(&ask)));
-            if done.is_ok() {
-                ask(true);
-            }
+                .and_then(|bytes| install::from_zip(&root, std::io::Cursor::new(bytes), &Self::ending(&ask)))
+                .inspect(|_| { ask(true); })
+                // The Stream Deck lists do not tell what runs here: say so at once.
+                .and_then(|id| match found(&root).into_iter().find(|p| p.id == id).and_then(|p| p.problem) {
+                    Some(problem) => Err(anyhow::anyhow!("installed, but it cannot run: {problem}")),
+                    None => Ok(()),
+                });
             let mut job = locked(&job);
             job.running = false;
             job.error = done.err().map(|e| format!("{e:#}"));
@@ -400,6 +403,38 @@ mod tests {
         let job = finished(&p);
         assert!(job["error"].as_str().unwrap().contains("zip"), "{job}");
         assert_eq!(p.view()["installed"], json!([]));
+    }
+
+    #[test]
+    fn an_install_that_cannot_run_says_so_and_stays() {
+        for (program, runs) in [("app.js", true), ("app.html", false)] {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for (name, text) in [("manifest.json", format!(r#"{{"CodePath":"{program}"}}"#)), (program, String::new())] {
+                zip.start_file(format!("{ID}.sdPlugin/{name}"), zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+            let body = zip.finish().unwrap().into_inner();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for mut s in listener.incoming().flatten() {
+                    let mut buf = [0; 2048];
+                    let _ = s.read(&mut buf);
+                    let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = s.write_all(&body);
+                }
+            });
+            let (p, asked) = panel(&format!("panel-sd-{runs}"), market::Market::with(String::new(), String::new(), |u| u.starts_with("http://127.0.0.1:")));
+            locked(&p.list).entries = vec![market::Entry { source: "elgato", id: ID.into(), url: format!("{base}/x.zip"), ..Default::default() }];
+            p.install("elgato", ID).unwrap();
+            let job = finished(&p);
+            match runs {
+                true => assert!(job["error"].is_null(), "{job}"),
+                false => assert!(job["error"].as_str().unwrap().contains("cannot run"), "{job}"),
+            }
+            assert_eq!(p.view()["installed"][0]["id"], ID, "it stays: an update must not destroy what was there");
+            assert!(asked.lock().unwrap().iter().any(|a| a.0), "the deck loop looks again");
+        }
     }
 
     #[test]

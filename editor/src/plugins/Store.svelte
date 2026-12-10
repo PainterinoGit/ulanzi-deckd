@@ -83,6 +83,8 @@
     <option value="">{t("pluginAllSources")}</option>
     <option value="ulanzi">{t("source_ulanzi")}</option>
     <option value="community">{t("source_community")}</option>
+    <option value="openaction">{t("source_openaction")}</option>
+    <option value="elgato">{t("source_elgato")}</option>
   </select>
   <label class="sr-only" for="plugin-category">{t("factCategory")}</label>
   <select id="plugin-category" bind:value={category}>

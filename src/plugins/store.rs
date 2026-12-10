@@ -77,7 +77,15 @@ fn elgato(dir: PathBuf, m: &Value, id: String) -> anyhow::Result<Plugin> {
         Some(Action { uuid, name: text(&a["Name"]), page, states, toggles })
     }).collect();
     let program = m["CodePathWin"].as_str().or(m["CodePath"].as_str()).unwrap_or_default();
-    let code = inside(&dir, program);
+    let mut code = inside(&dir, program);
+    // Stream Deck lets a Windows program leave out ".exe". Appended: "com.x.demo" has no extension to replace.
+    if let Some(c) = code.as_mut().filter(|c| !c.is_file()) {
+        let mut exe = c.clone().into_os_string();
+        exe.push(".exe");
+        if Path::new(&exe).is_file() {
+            *c = exe.into();
+        }
+    }
     let kind = code.as_ref().and_then(|c| c.extension()).map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let problem = match kind.as_str() {
         "js" | "mjs" | "cjs" | "exe" if code.as_ref().is_some_and(|c| c.is_file()) => None,
@@ -266,7 +274,8 @@ mod tests {
         assert!(p.actions[0].states[0].ends_with("off@2x.png") && p.actions[0].states[1].ends_with("on.svg"));
         std::fs::write(dir.join("bin/x.exe"), "").unwrap();
         std::fs::write(root.join("out.exe"), "").unwrap();
-        for (program, runs) in [("bin/x.exe", true), ("bin/gone.exe", false), ("../out.exe", false)] {
+        std::fs::write(dir.join("bin/com.x.demo.exe"), "").unwrap();
+        for (program, runs) in [("bin/com.x.demo", true), ("bin/x.exe", true), ("bin/gone.exe", false), ("../out.exe", false)] {
             std::fs::write(dir.join("manifest.json"), format!(r#"{{"CodePath":"bin/plugin.js","CodePathWin":"{program}"}}"#)).unwrap();
             let p = scan(&root, &mut Default::default()).remove(0);
             assert_eq!(p.problem.is_none(), runs, "{program}");

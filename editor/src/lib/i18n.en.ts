@@ -81,10 +81,10 @@ export const EN: Record<string, string> = {
   pluginRunningShared: "Running in the plugin browser", pluginTotal: "All plugins: {0} MB", pluginBrowser: "Plugin browser: {0} MB",
   pluginNoWebview: "HTML plugins need Microsoft's WebView2 runtime, none was found on this PC.",
   pluginNoNode: "Plugins need Node.js, none was found on this PC.", pluginGetNode: "Download Node.js (about 38 MB)",
-  pluginSources: "Plugins from the Ulanzi marketplace and the unofficial community store. deckd does not check them, and not every one works.",
+  pluginSources: "Plugins from the Ulanzi marketplace, the unofficial community store, the OpenAction list and an archive of old Elgato plugins. deckd does not check them, and not every one works: many in the archive are web pages or for Mac only.",
   pluginAllSources: "All sources", pluginAllCategories: "All categories", pluginSort: "Order", sortPopular: "Popular", sortNew: "Newest", sortName: "Name",
   pluginChanges: "New in this version", pluginPage: "Open the plugin's page", factSource: "Source", factAuthor: "By", factVersion: "Version", factUpdated: "Updated", factDownloads: "Downloads", factSize: "Size", factCategory: "Category", factSecurity: "Store check", securityClean: "No findings", securityFindings: "Has findings",
-  pluginSourceDown: "{0} does not answer.", source_ulanzi: "Ulanzi", source_community: "Community Store",
+  pluginSourceDown: "{0} does not answer.", source_ulanzi: "Ulanzi", source_community: "Community Store", source_openaction: "OpenAction", source_elgato: "Elgato archive",
   settings: "Settings", language: "Language", profiles: "Profiles", profileNew: "New profile (copy of the current one)", profileName: "Name", profileCreate: "Create", profileUse: "Use", profileRename: "Rename", profileDeleteAsk: "Delete “{0}”?", profileDirty: "Save or discard your changes first.", profilesNone: "No deckd profile yet: take the Ulanzi profile over first.", logOpen: "Open log",
 };
 

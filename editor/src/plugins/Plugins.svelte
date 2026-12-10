@@ -64,7 +64,8 @@
   {@const have = mine(e)}
   {#if working(e)}<span class="hint">{t("pluginLoading")}</span>
   {:else if !have}<button type="button" class="get" disabled={busy || v?.job.running} onclick={() => send("install", { source: e.source, id: e.id })}>{t("pluginInstall")}</button>
-  {:else if newer(e.version, have.version)}<button type="button" class="secondary get" disabled={busy || v?.job.running} onclick={() => send("install", { source: e.source, id: e.id })}>{t("pluginUpdate")}</button>
+  <!-- The archive is frozen, and its version numbers do not compare with the manifests'. -->
+  {:else if e.source !== "elgato" && newer(e.version, have.version)}<button type="button" class="secondary get" disabled={busy || v?.job.running} onclick={() => send("install", { source: e.source, id: e.id })}>{t("pluginUpdate")}</button>
   {:else}<span class="hint">{t("pluginInstalled")}</span>{/if}
 {/snippet}
 

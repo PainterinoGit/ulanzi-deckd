@@ -1,12 +1,19 @@
-//! The two plugin lists deckd offers: Ulanzi's marketplace (the undocumented list Ulanzi Studio reads) and the
-//! community store. Everything in them is foreign text; downloads go only to the hosts named here.
+//! The plugin lists deckd offers: Ulanzi's marketplace (the undocumented list Ulanzi Studio reads), the community
+//! store, and for Stream Deck plugins the OpenAction list and the archive OpenDeck uses. Everything in them is
+//! foreign text; downloads go only to the hosts named here.
+use anyhow::Context;
 use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
 
 const ULANZI: &str = "https://www.ulanzistudio.com/product/list?os=3&type=1";
 const COMMUNITY: &str = "https://narlei.github.io/ulanzicommunitystore/catalog.json";
-const HOSTS: [&str; 4] = ["www.ulanzistudio.com", "cdn.ulanzistudio.com", "github.com", "narlei.github.io"];
+const OPENACTION: &str = "https://openactionapi.github.io/plugins/catalogue.json";
+const ARCHIVE: &str = "https://plugins.amankhanna.me/catalogue.json";
+const HOSTS: [&str; 7] = ["www.ulanzistudio.com", "cdn.ulanzistudio.com", "github.com", "narlei.github.io",
+    "openactionapi.github.io", "plugins.amankhanna.me", "api.github.com"];
+/// An address ending like this names a repository's releases, not the plugin itself.
+const RELEASES: &str = "/releases?per_page=10";
 const LIST_MAX: u64 = 4 << 20;
 const PLUGIN_MAX: u64 = 80 << 20;
 const ENTRIES_MAX: usize = 1000;
@@ -15,9 +22,9 @@ const SHOTS_MAX: usize = 8;
 /// Where an entry's own web page may be.
 const LINKS: [&str; 2] = ["https://github.com/", "https://bbs.ulanzistudio.com/"];
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Entry {
-    /// "ulanzi" or "community".
+    /// "ulanzi", "community", "openaction" or "elgato".
     pub source: &'static str,
     pub id: String,
     /// The plugin folder it installs, where the list tells.
@@ -171,8 +178,12 @@ fn parse(body: &[u8], source: &'static str, f: Fields) -> Option<Vec<Entry>> {
             url,
         })
     });
+    Some(unique(found))
+}
+
+fn unique(found: impl Iterator<Item = Entry>) -> Vec<Entry> {
     let mut seen = std::collections::HashSet::new();
-    Some(found.filter(|e| seen.insert(e.id.clone())).take(ENTRIES_MAX).collect())
+    found.filter(|e| seen.insert(e.id.clone())).take(ENTRIES_MAX).collect()
 }
 
 fn parse_ulanzi(body: &[u8]) -> Option<Vec<Entry>> {
@@ -183,6 +194,80 @@ fn parse_ulanzi(body: &[u8]) -> Option<Vec<Entry>> {
 pub(crate) fn parse_community(body: &[u8]) -> Option<Vec<Entry>> {
     parse(body, "community", Fields { list: "plugins", id: "id", name: "name", description: "description", url: "downloadUrl", platforms: "platforms",
         category: "category", downloads: "downloads", updated: "publishedAt", icon: "icon" })
+}
+
+/// An ID or repository name that can go into an address as it is.
+fn word(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 200 && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+/// What both Stream Deck lists tell about a plugin.
+fn stream_deck(source: &'static str, id: &str, p: &Value, url: String, icon: String, link: &str) -> Option<Entry> {
+    let name = text(&p["name"], 100);
+    let icon = Some(icon).filter(|i| allowed(i));
+    let link = link.chars().filter(|c| !c.is_control()).take(300).collect::<String>();
+    (word(id) && !name.is_empty() && allowed(&url)).then(|| Entry {
+        source,
+        id: id.to_string(),
+        folder: Some(format!("{id}.sdPlugin")),
+        name,
+        author: text(&p["author"], 100),
+        description: text(&p["description"], 600),
+        version: text(&p["version"], 30),
+        link: if LINKS.iter().any(|l| link.starts_with(l)) { link } else { String::new() },
+        icon: icon.is_some(),
+        pictures: Pictures { icon, ..Default::default() },
+        url,
+        ..Default::default()
+    })
+}
+
+/// An object by plugin ID. Most entries name only their repository.
+fn parse_openaction(body: &[u8]) -> Option<Vec<Entry>> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    Some(unique(v.as_object()?.iter().filter_map(|(id, p)| {
+        let repository = p["repository"].as_str().unwrap_or_default().trim_end_matches('/');
+        let url = match p["download_url"].as_str() {
+            Some(url) => url.to_string(),
+            None => {
+                let (owner, name) = repository.strip_prefix("https://github.com/")?.split_once('/')?;
+                (word(owner) && word(name)).then(|| format!("https://api.github.com/repos/{owner}/{name}{RELEASES}"))?
+            }
+        };
+        stream_deck("openaction", id, p, url, format!("https://openactionapi.github.io/plugins/icons/{id}.png"), repository)
+    })))
+}
+
+/// Old Elgato marketplace plugins. The list's own addresses point to Elgato; the mirror has the files.
+fn parse_archive(body: &[u8]) -> Option<Vec<Entry>> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    Some(unique(v.as_array()?.iter().filter_map(|p| {
+        let id = p["id"].as_str()?;
+        let url = format!("https://plugins.amankhanna.me/rezipped/{id}.zip");
+        stream_deck("elgato", id, p, url, format!("https://plugins.amankhanna.me/icons/{id}.png"), p["link"].as_str().unwrap_or_default())
+    })))
+}
+
+/// The address of the file that is the plugin, from GitHub's list of releases: the newest that is no prerelease.
+/// None: no such file, or several and nothing tells which is meant.
+fn release_file(body: &[u8], id: &str) -> Option<String> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let releases = v.as_array()?;
+    let release = releases.iter().find(|r| r["prerelease"] != true).or(releases.first())?;
+    let id = id.to_ascii_lowercase();
+    let ranked: Vec<_> = release["assets"].as_array()?.iter().filter_map(|a| {
+        let name = a["name"].as_str()?.to_ascii_lowercase();
+        let package = name.ends_with(".streamdeckplugin");
+        let other = ["linux", "darwin", "macos", "-mac", "_mac", "dsym", "apple"].iter().any(|o| name.contains(o));
+        let windows = name.contains("windows") || name.contains("win64") || name.contains("-win");
+        (package || name.ends_with(".zip")).then(|| ((!other, name.contains(&id), windows, package), a["browser_download_url"].as_str()))
+    }).collect();
+    let best = ranked.iter().map(|r| r.0).max()?;
+    let mut first = ranked.iter().filter(|r| r.0 == best);
+    match (first.next(), first.next()) {
+        (Some(only), None) => only.1.map(str::to_string),
+        _ => None,
+    }
 }
 
 /// Follows at most three redirects, each one checked.
@@ -218,26 +303,31 @@ pub(super) fn get(url: &str, max: u64, timeout: u64, ok: fn(&str) -> bool) -> an
 pub struct Market {
     ulanzi: String,
     community: String,
+    openaction: String,
+    archive: String,
     ok: fn(&str) -> bool,
 }
 
 impl Market {
     pub fn new() -> Market {
-        Market { ulanzi: ULANZI.into(), community: COMMUNITY.into(), ok: allowed }
+        Market { ulanzi: ULANZI.into(), community: COMMUNITY.into(), openaction: OPENACTION.into(), archive: ARCHIVE.into(), ok: allowed }
     }
 
     #[cfg(test)]
     pub fn with(ulanzi: String, community: String, ok: fn(&str) -> bool) -> Market {
-        Market { ulanzi, community, ok }
+        Market { ulanzi, community, openaction: String::new(), archive: String::new(), ok }
     }
 
-    /// Everything both lists offer, and the sources that did not answer.
+    /// Everything the lists offer, and the sources that did not answer.
     pub fn list(&self) -> (Vec<Entry>, Vec<&'static str>) {
         let (mut all, mut failed) = (Vec::new(), Vec::new());
         type Parse = fn(&[u8]) -> Option<Vec<Entry>>;
-        let sources: [(&str, &'static str, Parse); 2] = [(&self.ulanzi, "ulanzi", parse_ulanzi), (&self.community, "community", parse_community)];
+        let sources: [(&str, &'static str, Parse); 4] = [(&self.ulanzi, "ulanzi", parse_ulanzi), (&self.community, "community", parse_community),
+            (&self.openaction, "openaction", parse_openaction), (&self.archive, "elgato", parse_archive)];
         std::thread::scope(|s| {
-            let asked = sources.map(|(url, name, parse)| (name, s.spawn(move || get(url, LIST_MAX, 15, self.ok).ok().and_then(|b| parse(&b)))));
+            // An empty address: a test that does without this source.
+            let asked: Vec<_> = sources.into_iter().filter(|source| !source.0.is_empty())
+                .map(|(url, name, parse)| (name, s.spawn(move || get(url, LIST_MAX, 15, self.ok).ok().and_then(|b| parse(&b))))).collect();
             for (name, answer) in asked {
                 match answer.join().ok().flatten() {
                     Some(entries) => all.extend(entries),
@@ -254,7 +344,12 @@ impl Market {
     }
 
     pub fn download(&self, entry: &Entry) -> anyhow::Result<Vec<u8>> {
-        get(&entry.url, PLUGIN_MAX, 120, self.ok)
+        if !entry.url.ends_with(RELEASES) {
+            return get(&entry.url, PLUGIN_MAX, 120, self.ok);
+        }
+        let releases = get(&entry.url, LIST_MAX, 15, self.ok)?;
+        let file = release_file(&releases, &entry.id).context("its newest release has no file deckd can choose; download it from the plugin's page and install it from a file")?;
+        get(&file, PLUGIN_MAX, 120, self.ok)
     }
 }
 
@@ -265,10 +360,10 @@ mod tests {
 
     #[test]
     fn only_https_to_listed_hosts() {
-        for good in ["https://github.com/a/b.zip", "https://objects.githubusercontent.com/x", "https://cdn.ulanzistudio.com/u/1.zip", "https://www.ulanzistudio.com/product/list?os=3"] {
+        for good in ["https://api.github.com/repos/a/b/releases", "https://plugins.amankhanna.me/rezipped/a.zip", "https://openactionapi.github.io/plugins/catalogue.json", "https://github.com/a/b.zip", "https://objects.githubusercontent.com/x", "https://cdn.ulanzistudio.com/u/1.zip", "https://www.ulanzistudio.com/product/list?os=3"] {
             assert!(allowed(good), "{good}");
         }
-        for bad in ["http://github.com/a.zip", "https://github.com.evil.de/a", "https://github.com@evil.de/a", "https://evil.de/https://github.com/",
+        for bad in ["https://appstore.elgato.com/a.streamDeckPlugin", "http://github.com/a.zip", "https://github.com.evil.de/a", "https://github.com@evil.de/a", "https://evil.de/https://github.com/",
             "https://github.com:8443/a", r"https://evil.de\@github.com/", "https://.githubusercontent.com/", "https://evilgithubusercontent.com/", "file:///c:/x", ""] {
             assert!(!allowed(bad), "{bad}");
         }
@@ -329,6 +424,46 @@ mod tests {
     fn one_entry_per_id() {
         let c = parse_community(br#"{"plugins":[{"id":"a","name":"first","downloadUrl":"https://github.com/a.zip"},{"id":"a","name":"second","downloadUrl":"https://github.com/b.zip"}]}"#).unwrap();
         assert_eq!(c.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["first"]);
+    }
+
+    #[test]
+    fn stream_deck_lists() {
+        let o = parse_openaction(br#"{
+            "com.x.repo":{"name":"Repo","author":"a","repository":"https://github.com/me/thing/","description":"d"},
+            "com.x.file":{"name":"File","repository":"https://github.com/me/f","download_url":"https://github.com/me/f/raw/main/f.streamDeckPlugin"},
+            "com.x.deep":{"name":"Deep","repository":"https://github.com/me/thing/tree/main"},
+            "com.x.dots":{"name":"Dots","repository":"https://github.com/../x"},
+            "com.x.evil":{"name":"Evil","repository":"https://github.com/me/e","download_url":"https://evil.de/e.zip"},
+            "../up":{"name":"Up","repository":"https://github.com/me/u"}}"#).unwrap();
+        assert_eq!(o.iter().map(|e| (e.id.as_str(), e.url.as_str())).collect::<Vec<_>>(), [
+            ("com.x.repo", "https://api.github.com/repos/me/thing/releases?per_page=10"),
+            ("com.x.file", "https://github.com/me/f/raw/main/f.streamDeckPlugin")]);
+        assert_eq!((o[0].folder.as_deref(), o[0].link.as_str(), o[0].icon), (Some("com.x.repo.sdPlugin"), "https://github.com/me/thing", true));
+        let a = parse_archive(br#"[{"id":"com.x.a","name":"A","version":"1.6","link":"https://evil.de","download":"https://appstore.elgato.com/a"},{"id":"a/../b","name":"B"}]"#).unwrap();
+        assert_eq!((a.len(), a[0].url.as_str(), a[0].link.as_str(), a[0].version.as_str()), (1, "https://plugins.amankhanna.me/rezipped/com.x.a.zip", "", "1.6"));
+    }
+
+    #[test]
+    fn the_release_file_for_windows() {
+        let release = |names: &[&str]| serde_json::json!({"prerelease": false, "assets": names.iter().map(|n| serde_json::json!({"name": n, "browser_download_url": n})).collect::<Vec<_>>()});
+        let pick = |names: &[&str], id: &str| release_file(serde_json::json!([release(names)]).to_string().as_bytes(), id);
+        for (names, id, want) in [
+            (&["cz-0.2.0.zip", "cz-0.2.0.zip.sha256"][..], "x", Some("cz-0.2.0.zip")),
+            (&["com.f.mute.streamDeckPlugin", "sdmicmute.dSYM.zip", "sdmicmute.pdb"], "com.f.mute", Some("com.f.mute.streamDeckPlugin")),
+            (&["com.s.scriptdeck.streamDeckPlugin", "com.s.windowsscriptdeck.streamDeckPlugin"], "com.s.scriptdeck", Some("com.s.scriptdeck.streamDeckPlugin")),
+            (&["p-linux.zip", "p-windows.zip", "p-macos.zip"], "x", Some("p-windows.zip")),
+            (&["macrodeck.zip"], "x", Some("macrodeck.zip")),
+            (&["build.zip", "Harvest.zip"], "x", None),
+            (&["a.jar"], "x", None),
+        ] {
+            assert_eq!(pick(names, id).as_deref(), want, "{names:?}");
+        }
+        let mut early = release(&["beta.zip"]);
+        early["prerelease"] = true.into();
+        let both = serde_json::json!([early, release(&["stable.zip"])]).to_string();
+        assert_eq!(release_file(both.as_bytes(), "x").as_deref(), Some("stable.zip"));
+        assert_eq!(release_file(serde_json::json!([early]).to_string().as_bytes(), "x").as_deref(), Some("beta.zip"));
+        assert_eq!(release_file(br#"{"message":"Not Found"}"#, "x"), None);
     }
 
     #[test]
@@ -399,12 +534,28 @@ mod tests {
             let e = entries.iter().find(|e| e.source == source).unwrap();
             assert!(m.download(e).unwrap().starts_with(b"PK"), "{source}");
         }
+        // One of each Stream Deck list, all the way into a plugin folder: a release's .exe, and a zip with
+        // backslashes whose manifest leaves out ".exe".
+        let root = crate::profile::testutil::temp("market-real");
+        for (source, id) in [("openaction", "me.amankhanna.oadiscord"), ("elgato", "com.barraider.soundpad")] {
+            let e = entries.iter().find(|e| e.source == source && e.id == id).unwrap();
+            let zip = std::io::Cursor::new(m.download(e).unwrap());
+            assert_eq!(crate::plugins::install::from_zip(&root, zip, &|| {}).unwrap(), id);
+        }
+        for p in crate::plugins::store::scan(&root, &mut Default::default()) {
+            assert!(p.problem.is_none() && p.exe(), "{}: {:?}", p.id, p.problem);
+        }
+        // A download address of OpenAction's own, through GitHub's redirect. Whether it runs here is its affair.
+        let e = entries.iter().find(|e| e.source == "openaction" && e.id == "com.5e.hwinfo-reader").unwrap();
+        let zip = std::io::Cursor::new(m.download(e).unwrap());
+        crate::plugins::install::from_zip(&crate::profile::testutil::temp("market-direct"), zip, &|| {}).unwrap();
         let lost: Vec<_> = std::thread::scope(|s| {
             let m = &m;
             let asked: Vec<_> = entries.iter().filter_map(|e| e.picture_url("icon").map(|u| (u, s.spawn(move || m.picture(u))))).collect();
             asked.into_iter().filter_map(|(u, t)| t.join().ok().flatten().is_none().then_some(u)).collect()
         });
         assert!(lost.len() < entries.len() / 10, "{lost:?}");
-        println!("{} entries, icons lost: {lost:?}", entries.len());
+        println!("{} entries, icons lost: {}, of these still lost alone: {:?}", entries.len(), lost.len(), lost.iter().filter(|u| m.picture(u).is_none()).collect::<Vec<_>>());
+        println!("entries with downloads: {}", entries.iter().filter(|e| e.downloads > 0).count());
     }
 }
