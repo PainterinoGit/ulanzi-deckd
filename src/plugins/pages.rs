@@ -20,22 +20,29 @@ fn policy(ports: &[u16]) -> String {
     format!("default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; img-src 'self' data: blob: https:{pictures}; connect-src 'self'{talk}; frame-ancestors http://127.0.0.1:*; form-action 'self'; base-uri 'self'")
 }
 
-/// Added to a Stream Deck page. A file of its own: a page's own content policy may forbid inline scripts.
-const ELGATO_TAG: &str = r#"<script src="/deckd-elgato.js"></script>"#;
+/// Added to a Stream Deck page twice, as a file and inline: a page's own content policy may forbid either one.
+/// The full address: a `<base>` of the page must not send it elsewhere.
+fn elgato_tags(host: &str, script: &str) -> String {
+    format!(r#"<script src="http://{host}{ELGATO_PATH}"></script><script>{script}</script>"#)
+}
 const ELGATO_PATH: &str = "/deckd-elgato.js";
 
 /// Stream Deck calls this function of a settings page once it is loaded; the values come in the page's address.
 const ELGATO_CONNECT: &str = r#"addEventListener("load", () => {
   const q = new URLSearchParams(location.search);
-  if (q.has("info") && typeof connectElgatoStreamDeckSocket === "function")
+  if (!window.deckdConnected && q.has("info") && typeof connectElgatoStreamDeckSocket === "function") {
+    window.deckdConnected = true;
     connectElgatoStreamDeckSocket(q.get("port"), q.get("actionid"), "registerPropertyInspector", q.get("info"), q.get("actionInfo"));
+  }
 });"#;
 
 /// The same for the page a web plugin runs in.
 const ELGATO_RUN: &str = r#"addEventListener("load", () => {
   const q = new URLSearchParams(location.search);
-  if (q.has("info") && typeof connectElgatoStreamDeckSocket === "function")
+  if (!window.deckdConnected && q.has("info") && typeof connectElgatoStreamDeckSocket === "function") {
+    window.deckdConnected = true;
     connectElgatoStreamDeckSocket(q.get("port"), q.get("uuid"), "registerPlugin", q.get("info"));
+  }
 });"#;
 
 /// The editor asks for its page every 10 s; one nobody asks for is gone (a closed browser tab).
@@ -65,6 +72,7 @@ impl PageServer {
     }
 
     /// For the page a plugin runs in: no content policy (a Node plugin has the internet too), and it stays.
+    #[cfg(test)]
     pub fn run(dir: &Path) -> anyhow::Result<PageServer> {
         PageServer::serve(dir, true, None)
     }
@@ -75,29 +83,25 @@ impl PageServer {
     }
 
     fn serve(dir: &Path, run: bool, keep: Option<&Path>) -> anyhow::Result<PageServer> {
-        let saved = keep.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| {
-            let (name, port) = s.split_once(':')?;
-            (name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit())).then_some((name.to_string(), port.parse::<u16>().ok()?))
-        });
+        let saved = keep.and_then(saved);
         // The old port may be taken: this run then has another origin, and a later one the old one again.
-        let server = match saved.as_ref().and_then(|(_, port)| tiny_http::Server::http(("127.0.0.1", *port)).ok()) {
+        // A port Windows has reserved does not come back: the new one replaces it.
+        let mut lost = false;
+        let old = saved.as_ref().and_then(|(_, port)| tiny_http::Server::http(("127.0.0.1", *port))
+            .map_err(|e| lost = e.downcast_ref::<std::io::Error>().is_some_and(reserved)).ok());
+        let server = match old {
             Some(server) => server,
             None => tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("settings page server: {e}"))?,
         };
         let server = Arc::new(server);
         let port = server.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| anyhow::anyhow!("settings page server: no port"))?;
-        let name = match &saved {
-            Some((name, _)) => name.clone(),
-            None => {
-                let name = crate::setup::server::new_token();
-                if let Some(f) = keep {
-                    // Not written: the next start has a new origin, nothing worse.
-                    let _ = f.parent().map(std::fs::create_dir_all);
-                    let _ = std::fs::write(f, format!("{name}:{port}"));
-                }
-                name
-            }
-        };
+        let new = saved.is_none() || lost;
+        let name = saved.map_or_else(crate::setup::server::new_token, |(name, _)| name);
+        if let Some(f) = keep.filter(|_| new) {
+            // Not written: the next start has a new origin, nothing worse.
+            let _ = f.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(f, format!("{name}:{port}"));
+        }
         let host = format!("{name}.localhost:{port}");
         let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let stop = Arc::new(AtomicBool::new(false));
@@ -127,6 +131,11 @@ impl PageServer {
         lock(&self.live).ports = ports.to_vec();
     }
 
+    /// Whether it serves this folder under the name `keep` still holds.
+    pub fn is_for(&self, dir: &Path, keep: &Path) -> bool {
+        self.dir == dir && saved(keep).is_some_and(|(name, _)| self.host.starts_with(&name))
+    }
+
     pub fn origin(&self) -> String {
         format!("http://{}", self.host)
     }
@@ -150,6 +159,18 @@ impl Drop for PageServer {
             let _ = t.join();
         }
     }
+}
+
+/// The name and port written into `keep`.
+fn saved(keep: &Path) -> Option<(String, u16)> {
+    let text = std::fs::read_to_string(keep).ok()?;
+    let (name, port) = text.split_once(':')?;
+    (name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit())).then_some((name.to_string(), port.parse().ok()?))
+}
+
+/// Windows says "access denied" for a port in a range it has reserved (they move with Hyper-V and restarts).
+fn reserved(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::PermissionDenied
 }
 
 fn lock(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
@@ -176,7 +197,7 @@ fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str, por
         return;
     };
     if elgato && kind.starts_with("text/html") {
-        bytes.extend_from_slice(ELGATO_TAG.as_bytes());
+        bytes.extend_from_slice(elgato_tags(host, if run { ELGATO_RUN } else { ELGATO_CONNECT }).as_bytes());
     }
     let mut response = Response::from_data(bytes);
     for (name, value) in [("Content-Type", kind), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
@@ -310,13 +331,15 @@ mod tests {
         std::fs::write(dir.join("a.html"), "<p></p>").unwrap();
         std::fs::write(dir.join("a.js"), "1").unwrap();
         let s = PageServer::start(&dir).unwrap();
-        assert!(get(&s, "/demo.sdPlugin/a.html").ends_with(ELGATO_TAG));
+        assert!(get(&s, "/demo.sdPlugin/a.html").ends_with(&elgato_tags(&host(&s), ELGATO_CONNECT)));
+        let tags = elgato_tags("x.localhost:1", "1");
+        assert_eq!(tags, r#"<script src="http://x.localhost:1/deckd-elgato.js"></script><script>1</script>"#);
         assert!(get(&s, "/demo.sdPlugin/a.js").ends_with("\r\n\r\n1"));
         let r = get(&s, ELGATO_PATH);
         assert!(r.contains("text/javascript") && r.ends_with(ELGATO_CONNECT), "{r}");
         assert!(ask(&s, "GET", ELGATO_PATH, "localhost").starts_with("HTTP/1.1 403"));
         let run = PageServer::run(&dir).unwrap();
-        assert!(get(&run, "/demo.sdPlugin/a.html").ends_with(ELGATO_TAG));
+        assert!(get(&run, "/demo.sdPlugin/a.html").ends_with(&elgato_tags(&host(&run), ELGATO_RUN)));
         assert!(get(&run, ELGATO_PATH).ends_with(ELGATO_RUN));
         let ulanzi = dir.with_file_name("demo.ulanziPlugin");
         std::fs::create_dir_all(&ulanzi).unwrap();
@@ -419,6 +442,17 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         assert!(get(&again, "/ui/index.html").starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn only_a_reserved_port_is_given_up() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let e = tiny_http::Server::http(taken.local_addr().unwrap()).err().unwrap();
+        // `serve` finds the system's error inside the library's.
+        let e = e.downcast_ref::<std::io::Error>().expect("an io error");
+        assert_eq!(e.kind(), std::io::ErrorKind::AddrInUse);
+        assert!(!reserved(e));
+        assert!(reserved(&std::io::ErrorKind::PermissionDenied.into()));
     }
 
     #[test]

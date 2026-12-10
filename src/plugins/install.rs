@@ -170,7 +170,11 @@ pub fn remove(root: &Path, id: &str) -> anyhow::Result<()> {
     // Renamed away first: half a deleted plugin is never listed, and a plugin that stays keeps its settings.
     let part = Part::new(root)?;
     crate::profile::own::rename_patiently(&plugin.dir, &part.dir.join("old")).context("the plugin is in use")?;
-    store::forget(root, id)
+    store::forget(root, id)?;
+    if plugin.html {
+        super::browser::forget(root, id)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -346,5 +350,12 @@ mod tests {
         assert!(version(&root).is_none() && store::enabled(&root, &mut Default::default()).is_empty() && store::global(&root).is_empty());
         assert_eq!(beside(&dir), ["plugins"]);
         assert!(remove(&root, ID).is_err());
+        // A web plugin also gives up what its pages stored.
+        let page = root.join("web.ulanziPlugin");
+        std::fs::create_dir_all(&page).unwrap();
+        std::fs::write(page.join("app.html"), "").unwrap();
+        std::fs::write(page.join("manifest.json"), manifest("1").replace("app.js", "app.html")).unwrap();
+        remove(&root, ID).unwrap();
+        assert_eq!(std::fs::read_dir(root.join(".web-origins")).unwrap().count(), 1);
     }
 }

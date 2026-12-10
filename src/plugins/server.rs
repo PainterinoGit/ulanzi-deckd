@@ -83,6 +83,8 @@ struct Shared {
     page: Mutex<Option<PageSlot>>,
     /// Origins of web pages that connected and have not said who they are.
     quiet: Mutex<Vec<Vec<u8>>>,
+    /// Per plugin, the last thing it logged without registering. Outlives its restarts.
+    said: Mutex<HashMap<String, String>>,
 }
 
 impl Shared {
@@ -96,6 +98,12 @@ impl Shared {
 
     fn plugins(&self) -> MutexGuard<'_, Plugins> {
         self.plugins.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether this is news: a plugin restarted over and over says the same every time.
+    fn note(&self, id: &str, text: &str) -> bool {
+        let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        said.insert(id.to_string(), text.to_string()).as_deref() != Some(text)
     }
 
     fn quiet(&self) -> MutexGuard<'_, Vec<Vec<u8>>> {
@@ -293,11 +301,17 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
     // The origin of a web plugin's page.
     let hosted = std::cell::RefCell::new(None::<Vec<u8>>);
     let quiet = std::cell::RefCell::new(None);
+    // The plugin it should be; looked up now, as one that ends is forgotten before its connection is read out.
+    let who = std::cell::RefCell::new(None::<String>);
     #[allow(clippy::result_large_err)]
     let gate = |request: &Request, response: Response| {
         let welcome = match request.headers().get("origin") {
-            None => shared.plugins().values().any(|slot| slot.web.is_none() && slot.pid == pid),
+            None => {
+                *who.borrow_mut() = shared.plugins().iter().find(|(_, slot)| slot.web.is_none() && slot.pid == pid).map(|(id, _)| id.clone());
+                who.borrow().is_some()
+            }
             Some(o) if shared.plugins().values().any(|slot| slot.web.as_ref().is_some_and(|w| w.is(o.as_bytes(), pid))) => {
+                *who.borrow_mut() = shared.plugins().iter().find(|(_, slot)| slot.web.as_ref().is_some_and(|w| w.is(o.as_bytes(), pid))).map(|(id, _)| id.clone());
                 *hosted.borrow_mut() = Some(o.as_bytes().to_vec());
                 *quiet.borrow_mut() = Quiet::take(shared, o.as_bytes());
                 quiet.borrow().is_some()
@@ -313,23 +327,32 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
     let since = Instant::now();
     // Often why the plugin cannot work; passed on once it has a name. Only the first.
     let mut early = None;
-    let (uuid, key) = loop {
+    let hello = loop {
         if since.elapsed() > HELLO || shared.stop.load(Ordering::SeqCst) {
-            return;
+            break None;
         }
         // Not zero: that is an error, and the old timeout would stay.
         let _ = ws.get_mut().set_read_timeout(Some(HELLO.saturating_sub(since.elapsed()).max(TURN)));
         match ws.read() {
             Ok(m) => match m.to_text().ok().and_then(|t| Some((proto::parse(t)?, proto::context(t)?))) {
-                Some((Msg::Connected { uuid }, key)) => break (uuid, key),
+                Some((Msg::Connected { uuid }, key)) => break Some((uuid, key)),
                 Some((log @ Msg::Log { .. }, _)) => {
                     early.get_or_insert(log);
                 }
                 _ if m.is_ping() || m.is_pong() => {}
-                _ => return,
+                _ => break None,
             },
-            Err(_) => return,
+            Err(_) => break None,
         }
+    };
+    let Some((uuid, key)) = hello else {
+        if let (Some(id), Some(Msg::Log { text })) = (who.take(), early) {
+            let text: String = text.chars().take(200).collect();
+            if shared.note(&id, &text) {
+                tracing::warn!("plugin {id} did not register; it said: {text}");
+            }
+        }
+        return;
     };
     drop(quiet.take());
     let (to, outgoing) = std::sync::mpsc::channel();
@@ -477,6 +500,23 @@ mod tests {
         c.send(Message::text(format!(r#"{{"event":"registerPlugin","uuid":"{ID}"}}"#))).unwrap();
         let from = From::Plugin(ID.into());
         assert_eq!(wait(&s, 2), [(from.clone(), Msg::Connected { uuid: ID.into() }), (from, Msg::Log { text: "early".into() })]);
+    }
+
+    #[test]
+    fn a_plugin_that_logs_and_never_registers_is_noted() {
+        let s = server();
+        let mut c = connect(s.port(), None).unwrap();
+        c.send(Message::text(r#"{"event":"logMessage","payload":{"message":"no program"}}"#)).unwrap();
+        c.close(None).unwrap();
+        c.flush().unwrap();
+        let since = std::time::Instant::now();
+        while !s.shared.said.lock().unwrap().contains_key(ID) {
+            assert!(since.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        s.forget(ID);
+        assert!(!s.shared.note(ID, "no program"), "the same again after a restart is not news");
+        assert!(s.shared.note(ID, "something else"));
     }
 
     #[test]

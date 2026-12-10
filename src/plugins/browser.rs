@@ -6,12 +6,13 @@ use super::host::Child;
 use super::pages::PageServer;
 use super::process::Process;
 use super::server::Web;
-use super::Plugin;
-use crate::window::{close_when_page_dies, prune_data_dir, DATA_LIMIT};
+use super::{inside, Plugin};
+use crate::window::{close_when_page_dies, prune_data_dir, size, DATA_LIMIT};
 use serde_json::{json, Value};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -44,60 +45,81 @@ pub trait Helping {
     }
 }
 
-type Shared = Rc<RefCell<Box<dyn Helping>>>;
+/// A helper and the page servers of its tabs.
+struct Running {
+    helper: RefCell<Box<dyn Helping>>,
+    /// Per plugin, kept as long as the browser: it holds connections open, and a new server on the same port
+    /// would leave them to the old one, which no longer answers.
+    pages: RefCell<HashMap<String, Rc<PageServer>>>,
+}
 
 pub struct Browser {
     start: Box<dyn FnMut() -> anyhow::Result<Box<dyn Helping>>>,
     /// Held by the tabs: the last one to go ends the process.
-    running: Weak<RefCell<Box<dyn Helping>>>,
-    /// Where each plugin's origin is remembered; inside the browser data, so both are cleared together.
-    origins: Option<PathBuf>,
+    running: Weak<Running>,
+    /// The browser's data folder.
+    data: Option<PathBuf>,
 }
 
 /// One plugin's page in the helper.
 pub struct Tab {
     id: String,
-    helper: Shared,
-    pages: PageServer,
+    running: Rc<Running>,
+    pages: Rc<PageServer>,
 }
 
 impl Browser {
     pub fn with(start: impl FnMut() -> anyhow::Result<Box<dyn Helping>> + 'static) -> Browser {
-        Browser { start: Box::new(start), running: Weak::new(), origins: None }
+        Browser { start: Box::new(start), running: Weak::new(), data: None }
     }
 
     /// Runs `exe --plugin-browser <data>`.
     pub fn new(exe: PathBuf, data: PathBuf) -> Browser {
         let ending = Rc::new(Ending::default());
-        let origins = Some(data.join("origins"));
+        let kept = Some(data.clone());
         let browser = Browser::with(move || {
             // A browser still closing would serve the next helper from outside its job, and be refused.
             wait(&ending);
-            // What plugins stored, also removed ones, piles up.
-            prune_data_dir(&data, DATA);
+            // What plugins stored, also removed ones, piles up. Caches go first: losing them costs nothing.
+            if size(&data) > DATA {
+                clear_caches(&data);
+                prune_data_dir(&data, DATA);
+            }
             anyhow::ensure!(wry::webview_version().is_ok(), "the WebView2 runtime is missing");
             let mut command = std::process::Command::new(&exe);
             command.arg(OPTION).arg(&data);
             Ok(Box::new(Real::start(command, ending.clone())?) as Box<dyn Helping>)
         });
-        Browser { origins, ..browser }
+        Browser { data: kept, ..browser }
     }
 
     pub fn open(&mut self, plugin: &Plugin, port: u16) -> anyhow::Result<Tab> {
-        // The helper first: starting it may clear the data the origin is remembered in.
-        let helper = match self.running.upgrade().filter(|h| !h.borrow_mut().exited()) {
-            Some(helper) => helper,
+        let relative = plugin.code.strip_prefix(&plugin.dir)?.to_string_lossy().into_owned();
+        // Before the browser: starting one for nothing would happen on every retry.
+        anyhow::ensure!(inside(&plugin.dir, &relative).is_some_and(|f| f.is_file()), "the plugin's page is missing");
+        let running = match self.running.upgrade().filter(|r| !r.helper.borrow_mut().exited()) {
+            Some(running) => running,
             None => {
-                let helper: Shared = Rc::new(RefCell::new((self.start)()?));
-                self.running = Rc::downgrade(&helper);
-                helper
+                let running = Rc::new(Running { helper: RefCell::new((self.start)()?), pages: Default::default() });
+                self.running = Rc::downgrade(&running);
+                running
             }
         };
-        let pages = match &self.origins {
-            Some(dir) => PageServer::run_at(&plugin.dir, &dir.join(profile(&plugin.id)))?,
-            None => PageServer::run(&plugin.dir)?,
+        let keep = origin_file(plugin.dir.parent().unwrap_or(&plugin.dir), &plugin.id);
+        let kept = running.pages.borrow_mut().remove(&plugin.id).filter(|p| p.is_for(&plugin.dir, &keep));
+        let pages = match kept {
+            Some(pages) => pages,
+            None => {
+                // Empty: a plugin with this ID was removed, and the next one gets nothing of what it stored.
+                if let Some(data) = self.data.as_ref().filter(|_| std::fs::metadata(&keep).is_ok_and(|m| m.len() == 0)) {
+                    // shortcut: files the running browser still holds stay; its storage is out of reach anyway
+                    // under the new origin, cookies for other sites may survive.
+                    let _ = std::fs::remove_dir_all(profile_dir(data, &plugin.id));
+                }
+                Rc::new(PageServer::run_at(&plugin.dir, &keep)?)
+            }
         };
-        let relative = plugin.code.strip_prefix(&plugin.dir)?.to_string_lossy().into_owned();
+        running.pages.borrow_mut().insert(plugin.id.clone(), pages.clone());
         let (port, info) = (port.to_string(), elgato::info(plugin));
         let mut query = vec![("address", "127.0.0.1"), ("port", port.as_str()), ("language", crate::config::tr("de", "en"))];
         if plugin.elgato {
@@ -105,32 +127,32 @@ impl Browser {
         }
         let url = pages.url(&relative, &query)
             .ok_or_else(|| anyhow::anyhow!("the plugin's page is missing"))?;
-        helper.borrow_mut().send(&json!({"open": plugin.id, "url": url}).to_string());
-        Ok(Tab { id: plugin.id.clone(), helper, pages })
+        running.helper.borrow_mut().send(&json!({"open": plugin.id, "url": url}).to_string());
+        Ok(Tab { id: plugin.id.clone(), running, pages })
     }
 }
 
 impl Child for Tab {
     fn pid(&self) -> u32 {
-        self.helper.borrow().pid()
+        self.running.helper.borrow().pid()
     }
     fn exited(&mut self) -> bool {
-        self.helper.borrow_mut().exited()
+        self.running.helper.borrow_mut().exited()
     }
     fn web(&self) -> Option<Web> {
-        Some(Web { origin: self.pages.origin(), member: self.helper.borrow().member() })
+        Some(Web { origin: self.pages.origin(), member: self.running.helper.borrow().member() })
     }
     fn shared_memory(&self) -> Option<u64> {
-        Some(self.helper.borrow().memory())
+        Some(self.running.helper.borrow().memory())
     }
     fn reason(&mut self) -> Option<String> {
-        self.helper.borrow_mut().reason()
+        self.running.helper.borrow_mut().reason()
     }
 }
 
 impl Drop for Tab {
     fn drop(&mut self) {
-        self.helper.borrow_mut().send(&json!({"close": self.id}).to_string());
+        self.running.helper.borrow_mut().send(&json!({"close": self.id}).to_string());
     }
 }
 
@@ -246,6 +268,38 @@ impl Drop for Real {
 fn profile(id: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(id.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+fn profile_dir(data: &Path, id: &str) -> PathBuf {
+    data.join("EBWebView").join(format!("WV2Profile_{}", profile(id)))
+}
+
+/// Where a plugin's origin is remembered: beside the plugins, so that clearing the browser's data keeps it.
+fn origin_file(plugins: &Path, id: &str) -> PathBuf {
+    plugins.join(".web-origins").join(profile(id))
+}
+
+/// For a removed plugin: whatever comes under its ID next starts empty.
+pub fn forget(plugins: &Path, id: &str) -> std::io::Result<()> {
+    let file = origin_file(plugins, id);
+    std::fs::create_dir_all(plugins.join(".web-origins"))?;
+    std::fs::write(file, "")
+}
+
+/// Removes the browser's caches (`Cache`, `Code Cache`, `ShaderCache`, ...), not what pages stored.
+fn clear_caches(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // Not through links.
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with("Cache") || name.ends_with("_cache") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        } else {
+            clear_caches(&entry.path());
+        }
+    }
 }
 
 /// The helper process itself: hidden views, no log, ends with its input.
@@ -439,6 +493,71 @@ mod tests {
         assert_eq!(seen.started.get(), 3, "a dead helper is not used again");
     }
 
+    fn fake_browser(data: Option<PathBuf>) -> Browser {
+        let seen = Rc::new(Seen::default());
+        let mut browser = Browser::with(move || Ok(Box::new(Fake(seen.clone())) as Box<dyn Helping>));
+        browser.data = data;
+        browser
+    }
+
+    #[test]
+    fn a_missing_page_starts_no_browser() {
+        let root = temp("browser-missing");
+        let a = plugin(&root, "a.b.c.a", "");
+        std::fs::remove_file(&a.code).unwrap();
+        let mut browser = Browser::with(|| panic!("started for nothing"));
+        let why = browser.open(&a, 5).err().unwrap();
+        assert!(why.to_string().contains("missing"), "{why}");
+    }
+
+    #[test]
+    fn a_removed_plugin_leaves_nothing_to_the_next_one() {
+        let root = temp("browser-forget");
+        let a = plugin(&root, "a.b.c.a", "");
+        let data = root.join("data");
+        let stored = profile_dir(&data, &a.id).join("stored");
+        std::fs::create_dir_all(&stored).unwrap();
+        let mut browser = fake_browser(Some(data));
+        let first = browser.open(&a, 5).unwrap();
+        let origin = first.web().unwrap().origin;
+        assert!(stored.exists(), "a plugin that was never removed keeps its data");
+        forget(&root, &a.id).unwrap();
+        drop(first);
+        let _other = browser.open(&plugin(&root, "a.b.c.b", ""), 5).unwrap();
+        let next = browser.open(&a, 5).unwrap();
+        assert_ne!(next.web().unwrap().origin.split('.').next(), origin.split('.').next());
+        assert!(!stored.exists());
+    }
+
+    #[test]
+    fn a_connection_the_browser_kept_open_still_works_after_off_and_on() {
+        use std::io::{Read, Write};
+        let root = temp("browser-reopen");
+        let (a, b) = (plugin(&root, "a.b.c.a", "<p>hi</p>"), plugin(&root, "a.b.c.b", ""));
+        let mut browser = fake_browser(None);
+        let first = browser.open(&a, 5).unwrap();
+        let _other = browser.open(&b, 5).unwrap();
+        let origin = first.web().unwrap().origin;
+        let host = origin.trim_start_matches("http://").to_string();
+        let mut kept = std::net::TcpStream::connect(("127.0.0.1", host.rsplit(':').next().unwrap().parse::<u16>().unwrap())).unwrap();
+        kept.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut ask = || {
+            write!(kept, "GET /plugin/app.html HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+            let mut answer = Vec::new();
+            let mut part = [0; 1024];
+            while !answer.ends_with(b"<p>hi</p>") {
+                let n = kept.read(&mut part).expect("no answer");
+                assert!(n > 0, "closed");
+                answer.extend_from_slice(&part[..n]);
+            }
+        };
+        ask();
+        drop(first);
+        let again = browser.open(&a, 5).unwrap();
+        assert_eq!(again.web().unwrap().origin, origin);
+        ask();
+    }
+
     fn powershell(script: &str) -> std::process::Command {
         let mut command = std::process::Command::new("powershell");
         command.args(["-NoProfile", "-Command", script]);
@@ -460,7 +579,10 @@ mod tests {
     fn the_helper_may_finish_when_its_last_tab_goes() {
         let done = temp("browser-bye").join("done");
         let ending = Rc::<Ending>::default();
-        let real = Real::start(powershell(&format!("$null = [Console]::In.ReadToEnd(); Set-Content -LiteralPath '{}' bye", done.display())), ending.clone()).unwrap();
+        // Not PowerShell: with all tests running it can take longer to start than a helper gets to end.
+        let mut command = std::process::Command::new("cmd");
+        std::os::windows::process::CommandExt::raw_arg(&mut command, format!(r#"/C "sort >nul & echo bye>"{}"""#, done.display()));
+        let real = Real::start(command, ending.clone()).unwrap();
         drop(real);
         wait(&ending);
         assert!(done.exists());
@@ -494,6 +616,13 @@ mod tests {
         std::fs::File::create(data.join("big")).unwrap().set_len(150 << 20).unwrap();
         assert!(Browser::new(root.join("no-such.exe"), data.clone()).open(&plugin, 5).is_err());
         assert!(data.exists());
+        // Caches go first; what pages stored stays when that is enough.
+        let (cache, stored) = (data.join("EBWebView/p/Cache"), data.join("EBWebView/p/Local Storage"));
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::create_dir_all(&stored).unwrap();
+        std::fs::File::create(cache.join("big")).unwrap().set_len(DATA).unwrap();
+        assert!(Browser::new(root.join("no-such.exe"), data.clone()).open(&plugin, 5).is_err());
+        assert!(!cache.exists() && stored.exists());
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -600,7 +729,7 @@ mod tests {
         assert_eq!(report.iter().filter(|r| r.1 == "running").count(), 2);
         // Each plugin has its own cookies and storage.
         for id in ids {
-            assert!(root.join("data/EBWebView").join(format!("WV2Profile_{}", profile(id))).is_dir(), "{id}");
+            assert!(profile_dir(&root.join("data"), id).is_dir(), "{id}");
         }
 
         // The browser under a living helper dies: the helper has to go too, so that deckd starts afresh.

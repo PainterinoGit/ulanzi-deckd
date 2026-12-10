@@ -84,7 +84,7 @@ pub fn navigation(url: &str, origin: &str) -> Nav {
     }
 }
 
-fn size(dir: &Path) -> u64 {
+pub fn size(dir: &Path) -> u64 {
     std::fs::read_dir(dir).into_iter().flatten().flatten()
         .map(|e| match e.metadata() {
             Ok(m) if m.is_dir() => size(&e.path()),
