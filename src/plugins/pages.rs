@@ -313,9 +313,9 @@ mod tests {
     fn a_page_nobody_asks_for_anymore_is_not_served() {
         let (s, _) = server("pages-old");
         let path = "/demo.ulanziPlugin/ui/index.html";
-        s.expire_after(std::time::Duration::from_millis(200));
+        s.expire_after(std::time::Duration::from_secs(2)); // room for a slow first request when all tests run at once
         assert!(get(&s, path).starts_with("HTTP/1.1 200"));
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(std::time::Duration::from_millis(2500));
         assert!(get(&s, path).starts_with("HTTP/1.1 403"));
         s.url("ui/index.html", &[]).unwrap();
         assert!(get(&s, path).starts_with("HTTP/1.1 200"), "asked for again");
