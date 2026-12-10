@@ -13,7 +13,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $exe = Join-Path $env:CARGO_TARGET_DIR 'release\deckd.exe'
 $text = [IO.File]::ReadAllText($exe, [Text.Encoding]::GetEncoding(28591))
 $user = Split-Path $env:USERPROFILE -Leaf
-# Paths are stored as written (case-sensitive check, so words like "MaxSpeed" do not count); DLL names vary in case.
+# Paths are stored as written (case-sensitive check, so a word that holds the user name in another case does not count); DLL names vary in case.
 foreach ($leak in @($user, $repo)) {
     if ($text.Contains($leak)) { throw "release exe still contains '$leak'" }
 }
