@@ -318,6 +318,7 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
         match ws.read() {
             Ok(m) => match m.to_text().ok().and_then(|t| Some((proto::parse(t)?, proto::context(t)?))) {
                 Some((Msg::Connected { uuid }, key)) => break (uuid, key),
+                Some((Msg::Log { .. }, _)) => {}
                 _ if m.is_ping() || m.is_pong() => {}
                 _ => return,
             },
@@ -456,6 +457,16 @@ mod tests {
         assert_eq!(wait(&s, 1), [(From::Plugin(ID.into()), Msg::GetGlobal { id: serde_json::Value::Null })]);
         s.forget(ID);
         assert!(closed(&mut c));
+    }
+
+    /// Real Elgato plugins report a missing program before they register.
+    #[test]
+    fn a_log_line_before_registering_is_ignored() {
+        let s = server();
+        let mut c = connect(s.port(), None).unwrap();
+        c.send(Message::text(r#"{"event":"logMessage","payload":{"message":"early"}}"#)).unwrap();
+        c.send(Message::text(format!(r#"{{"event":"registerPlugin","uuid":"{ID}"}}"#))).unwrap();
+        assert_eq!(wait(&s, 1), [(From::Plugin(ID.into()), Msg::Connected { uuid: ID.into() })]);
     }
 
     #[test]
