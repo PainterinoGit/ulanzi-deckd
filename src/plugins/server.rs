@@ -311,14 +311,20 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
     };
     let Ok(mut ws) = tungstenite::accept_hdr_with_config(stream, gate, Some(config)) else { return };
     let since = Instant::now();
+    // Often why the plugin cannot work; passed on once it has a name. Only the first.
+    let mut early = None;
     let (uuid, key) = loop {
         if since.elapsed() > HELLO || shared.stop.load(Ordering::SeqCst) {
             return;
         }
+        // Not zero: that is an error, and the old timeout would stay.
+        let _ = ws.get_mut().set_read_timeout(Some(HELLO.saturating_sub(since.elapsed()).max(TURN)));
         match ws.read() {
             Ok(m) => match m.to_text().ok().and_then(|t| Some((proto::parse(t)?, proto::context(t)?))) {
                 Some((Msg::Connected { uuid }, key)) => break (uuid, key),
-                Some((Msg::Log { .. }, _)) => {}
+                Some((log @ Msg::Log { .. }, _)) => {
+                    early.get_or_insert(log);
+                }
                 _ if m.is_ping() || m.is_pong() => {}
                 _ => return,
             },
@@ -349,7 +355,9 @@ fn connection(stream: TcpStream, pid: u32, shared: &Shared, incoming: &SyncSende
             _ => return,
         },
     };
-    if incoming.send((from.clone(), serial, Msg::Connected { uuid: uuid.clone() })).is_ok() {
+    if incoming.send((from.clone(), serial, Msg::Connected { uuid: uuid.clone() })).is_ok()
+        && early.is_none_or(|log| incoming.send((from.clone(), serial, log)).is_ok())
+    {
         let _ = ws.get_mut().set_read_timeout(Some(TURN));
         exchange(&mut ws, &from, serial, &outgoing, incoming);
     }
@@ -461,12 +469,14 @@ mod tests {
 
     /// Real Elgato plugins report a missing program before they register.
     #[test]
-    fn a_log_line_before_registering_is_ignored() {
+    fn the_first_log_line_before_registering_comes_after_it() {
         let s = server();
         let mut c = connect(s.port(), None).unwrap();
         c.send(Message::text(r#"{"event":"logMessage","payload":{"message":"early"}}"#)).unwrap();
+        c.send(Message::text(r#"{"event":"logMessage","payload":{"message":"second"}}"#)).unwrap();
         c.send(Message::text(format!(r#"{{"event":"registerPlugin","uuid":"{ID}"}}"#))).unwrap();
-        assert_eq!(wait(&s, 1), [(From::Plugin(ID.into()), Msg::Connected { uuid: ID.into() })]);
+        let from = From::Plugin(ID.into());
+        assert_eq!(wait(&s, 2), [(from.clone(), Msg::Connected { uuid: ID.into() }), (from, Msg::Log { text: "early".into() })]);
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub struct Browser {
     start: Box<dyn FnMut() -> anyhow::Result<Box<dyn Helping>>>,
     /// Held by the tabs: the last one to go ends the process.
     running: Weak<RefCell<Box<dyn Helping>>>,
+    /// Where each plugin's origin is remembered; inside the browser data, so both are cleared together.
+    origins: Option<PathBuf>,
 }
 
 /// One plugin's page in the helper.
@@ -61,34 +63,28 @@ pub struct Tab {
 
 impl Browser {
     pub fn with(start: impl FnMut() -> anyhow::Result<Box<dyn Helping>> + 'static) -> Browser {
-        Browser { start: Box::new(start), running: Weak::new() }
+        Browser { start: Box::new(start), running: Weak::new(), origins: None }
     }
 
     /// Runs `exe --plugin-browser <data>`.
     pub fn new(exe: PathBuf, data: PathBuf) -> Browser {
         let ending = Rc::new(Ending::default());
-        Browser::with(move || {
+        let origins = Some(data.join("origins"));
+        let browser = Browser::with(move || {
             // A browser still closing would serve the next helper from outside its job, and be refused.
             wait(&ending);
-            // Every start has a new origin, so what pages stored piles up.
+            // What plugins stored, also removed ones, piles up.
             prune_data_dir(&data, DATA);
             anyhow::ensure!(wry::webview_version().is_ok(), "the WebView2 runtime is missing");
             let mut command = std::process::Command::new(&exe);
             command.arg(OPTION).arg(&data);
             Ok(Box::new(Real::start(command, ending.clone())?) as Box<dyn Helping>)
-        })
+        });
+        Browser { origins, ..browser }
     }
 
     pub fn open(&mut self, plugin: &Plugin, port: u16) -> anyhow::Result<Tab> {
-        let pages = PageServer::run(&plugin.dir)?;
-        let relative = plugin.code.strip_prefix(&plugin.dir)?.to_string_lossy().into_owned();
-        let (port, info) = (port.to_string(), elgato::info(plugin));
-        let mut query = vec![("address", "127.0.0.1"), ("port", port.as_str()), ("language", crate::config::tr("de", "en"))];
-        if plugin.elgato {
-            query.extend([("uuid", plugin.id.as_str()), ("info", info.as_str())]);
-        }
-        let url = pages.url(&relative, &query)
-            .ok_or_else(|| anyhow::anyhow!("the plugin's page is missing"))?;
+        // The helper first: starting it may clear the data the origin is remembered in.
         let helper = match self.running.upgrade().filter(|h| !h.borrow_mut().exited()) {
             Some(helper) => helper,
             None => {
@@ -97,6 +93,18 @@ impl Browser {
                 helper
             }
         };
+        let pages = match &self.origins {
+            Some(dir) => PageServer::run_at(&plugin.dir, &dir.join(profile(&plugin.id)))?,
+            None => PageServer::run(&plugin.dir)?,
+        };
+        let relative = plugin.code.strip_prefix(&plugin.dir)?.to_string_lossy().into_owned();
+        let (port, info) = (port.to_string(), elgato::info(plugin));
+        let mut query = vec![("address", "127.0.0.1"), ("port", port.as_str()), ("language", crate::config::tr("de", "en"))];
+        if plugin.elgato {
+            query.extend([("uuid", plugin.id.as_str()), ("info", info.as_str())]);
+        }
+        let url = pages.url(&relative, &query)
+            .ok_or_else(|| anyhow::anyhow!("the plugin's page is missing"))?;
         helper.borrow_mut().send(&json!({"open": plugin.id, "url": url}).to_string());
         Ok(Tab { id: plugin.id.clone(), helper, pages })
     }
@@ -500,7 +508,9 @@ mod tests {
         let dir = root.join("a.b.c.sd.sdPlugin");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("manifest.json"), json!({"CodePath": "app.html", "Actions": [{"UUID": "a.b.c.sd.one"}]}).to_string()).unwrap();
-        std::fs::write(dir.join("app.html"), r#"<!doctype html><script>
+        // A strict policy of the page's own: deckd's connect script has to pass it.
+        std::fs::write(dir.join("app.html"), r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src 'self'; connect-src ws:; img-src data:"><script src="app.js"></script>"#).unwrap();
+        std::fs::write(dir.join("app.js"), r#"
             function connectElgatoStreamDeckSocket(port, uuid, register, info) {
                 if (JSON.parse(info).plugin.uuid !== uuid) return;
                 const ws = new WebSocket(`ws://127.0.0.1:${port}`);
@@ -513,7 +523,7 @@ mod tests {
                     ws.send(JSON.stringify({event: "setImage", context: m.context, payload: {image: c.toDataURL()}}));
                 };
             }
-        </script>"#).unwrap();
+        "#).unwrap();
         std::fs::write(root.join("state.json"), json!({"enabled": ["a.b.c.sd"]}).to_string()).unwrap();
         let mut browser = Browser::new(std::env::current_dir().unwrap().join("target/debug/deckd.exe"), root.join("data"));
         let mut host = Host::new(root.clone(), String::new());
@@ -566,9 +576,12 @@ mod tests {
         let mut host = Host::new(root.clone(), String::new());
         let helper = Rc::new(Cell::new(0));
         let seen = helper.clone();
+        let origins = Rc::new(RefCell::new(Vec::<(String, String)>::new()));
+        let opened = origins.clone();
         host.spawn = Box::new(move |p, port| {
             let tab = browser.open(p, port)?;
             seen.set(tab.pid());
+            opened.borrow_mut().push((p.id.clone(), tab.web().unwrap().origin));
             Ok(Box::new(tab) as Box<dyn Child>)
         });
         let actions: Vec<String> = ids.iter().map(|id| format!("{id}.one")).collect();
@@ -600,5 +613,16 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_ne!(helper.get(), first, "a dead browser behind a living helper");
+        // A page opened again keeps its origin, and with it what it stored.
+        let since = Instant::now();
+        while origins.borrow().len() < 4 && since.elapsed() < Duration::from_secs(40) {
+            host.poll(Instant::now());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut seen = origins.borrow().clone();
+        assert!(seen.len() >= 4, "{seen:?}");
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), ids.len(), "{seen:?}");
     }
 }

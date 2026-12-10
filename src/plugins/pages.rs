@@ -20,19 +20,23 @@ fn policy(ports: &[u16]) -> String {
     format!("default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; img-src 'self' data: blob: https:{pictures}; connect-src 'self'{talk}; frame-ancestors http://127.0.0.1:*; form-action 'self'; base-uri 'self'")
 }
 
+/// Added to a Stream Deck page. A file of its own: a page's own content policy may forbid inline scripts.
+const ELGATO_TAG: &str = r#"<script src="/deckd-elgato.js"></script>"#;
+const ELGATO_PATH: &str = "/deckd-elgato.js";
+
 /// Stream Deck calls this function of a settings page once it is loaded; the values come in the page's address.
-const ELGATO_CONNECT: &str = r#"<script>addEventListener("load", () => {
+const ELGATO_CONNECT: &str = r#"addEventListener("load", () => {
   const q = new URLSearchParams(location.search);
   if (q.has("info") && typeof connectElgatoStreamDeckSocket === "function")
     connectElgatoStreamDeckSocket(q.get("port"), q.get("actionid"), "registerPropertyInspector", q.get("info"), q.get("actionInfo"));
-});</script>"#;
+});"#;
 
 /// The same for the page a web plugin runs in.
-const ELGATO_RUN: &str = r#"<script>addEventListener("load", () => {
+const ELGATO_RUN: &str = r#"addEventListener("load", () => {
   const q = new URLSearchParams(location.search);
   if (q.has("info") && typeof connectElgatoStreamDeckSocket === "function")
     connectElgatoStreamDeckSocket(q.get("port"), q.get("uuid"), "registerPlugin", q.get("info"));
-});</script>"#;
+});"#;
 
 /// The editor asks for its page every 10 s; one nobody asks for is gone (a closed browser tab).
 const KEPT: Duration = Duration::from_secs(30);
@@ -57,18 +61,44 @@ pub struct PageServer {
 
 impl PageServer {
     pub fn start(dir: &Path) -> anyhow::Result<PageServer> {
-        PageServer::serve(dir, false)
+        PageServer::serve(dir, false, None)
     }
 
     /// For the page a plugin runs in: no content policy (a Node plugin has the internet too), and it stays.
     pub fn run(dir: &Path) -> anyhow::Result<PageServer> {
-        PageServer::serve(dir, true)
+        PageServer::serve(dir, true, None)
     }
 
-    fn serve(dir: &Path, run: bool) -> anyhow::Result<PageServer> {
-        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("settings page server: {e}"))?);
+    /// `run` under the same origin every time, remembered in `keep`: the page finds what it stored again.
+    pub fn run_at(dir: &Path, keep: &Path) -> anyhow::Result<PageServer> {
+        PageServer::serve(dir, true, Some(keep))
+    }
+
+    fn serve(dir: &Path, run: bool, keep: Option<&Path>) -> anyhow::Result<PageServer> {
+        let saved = keep.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|s| {
+            let (name, port) = s.split_once(':')?;
+            (name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit())).then_some((name.to_string(), port.parse::<u16>().ok()?))
+        });
+        // The old port may be taken: this run then has another origin, and a later one the old one again.
+        let server = match saved.as_ref().and_then(|(_, port)| tiny_http::Server::http(("127.0.0.1", *port)).ok()) {
+            Some(server) => server,
+            None => tiny_http::Server::http("127.0.0.1:0").map_err(|e| anyhow::anyhow!("settings page server: {e}"))?,
+        };
+        let server = Arc::new(server);
         let port = server.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| anyhow::anyhow!("settings page server: no port"))?;
-        let host = format!("{}.localhost:{port}", crate::setup::server::new_token());
+        let name = match &saved {
+            Some((name, _)) => name.clone(),
+            None => {
+                let name = crate::setup::server::new_token();
+                if let Some(f) = keep {
+                    // Not written: the next start has a new origin, nothing worse.
+                    let _ = f.parent().map(std::fs::create_dir_all);
+                    let _ = std::fs::write(f, format!("{name}:{port}"));
+                }
+                name
+            }
+        };
+        let host = format!("{name}.localhost:{port}");
         let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let stop = Arc::new(AtomicBool::new(false));
         let live = Arc::new(Mutex::new(Live { ports: Vec::new(), asked: Instant::now(), kept: KEPT }));
@@ -135,12 +165,18 @@ fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str, por
         return;
     };
     let policy = policy(&ports);
-    let Some((mut bytes, kind)) = file(request.url(), dir, folder) else {
+    let elgato = folder.ends_with(super::ELGATO);
+    let found = if elgato && request.url() == ELGATO_PATH {
+        Some((if run { ELGATO_RUN } else { ELGATO_CONNECT }.as_bytes().to_vec(), "text/javascript; charset=utf-8"))
+    } else {
+        file(request.url(), dir, folder)
+    };
+    let Some((mut bytes, kind)) = found else {
         let _ = request.respond(Response::empty(404));
         return;
     };
-    if folder.ends_with(super::ELGATO) && kind.starts_with("text/html") {
-        bytes.extend_from_slice(if run { ELGATO_RUN } else { ELGATO_CONNECT }.as_bytes());
+    if elgato && kind.starts_with("text/html") {
+        bytes.extend_from_slice(ELGATO_TAG.as_bytes());
     }
     let mut response = Response::from_data(bytes);
     for (name, value) in [("Content-Type", kind), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
@@ -274,10 +310,14 @@ mod tests {
         std::fs::write(dir.join("a.html"), "<p></p>").unwrap();
         std::fs::write(dir.join("a.js"), "1").unwrap();
         let s = PageServer::start(&dir).unwrap();
-        assert!(get(&s, "/demo.sdPlugin/a.html").ends_with(ELGATO_CONNECT));
+        assert!(get(&s, "/demo.sdPlugin/a.html").ends_with(ELGATO_TAG));
         assert!(get(&s, "/demo.sdPlugin/a.js").ends_with("\r\n\r\n1"));
+        let r = get(&s, ELGATO_PATH);
+        assert!(r.contains("text/javascript") && r.ends_with(ELGATO_CONNECT), "{r}");
+        assert!(ask(&s, "GET", ELGATO_PATH, "localhost").starts_with("HTTP/1.1 403"));
         let run = PageServer::run(&dir).unwrap();
-        assert!(get(&run, "/demo.sdPlugin/a.html").ends_with(ELGATO_RUN));
+        assert!(get(&run, "/demo.sdPlugin/a.html").ends_with(ELGATO_TAG));
+        assert!(get(&run, ELGATO_PATH).ends_with(ELGATO_RUN));
         let ulanzi = dir.with_file_name("demo.ulanziPlugin");
         std::fs::create_dir_all(&ulanzi).unwrap();
         std::fs::write(ulanzi.join("a.html"), "<p></p>").unwrap();
@@ -357,6 +397,28 @@ mod tests {
         assert!(!r.contains("Content-Security-Policy"), "it may use the internet, as a Node plugin can");
         assert!(r.contains("Referrer-Policy: no-referrer"));
         assert!(ask(&s, "GET", "/ui/index.html", "localhost").starts_with("HTTP/1.1 403"), "only under its secret name");
+    }
+
+    #[test]
+    fn a_kept_page_has_the_same_origin_again() {
+        let (_old, dir) = server("pages-keep");
+        let keep = dir.with_file_name("origins").join("demo");
+        let first = PageServer::run_at(&dir, &keep).unwrap();
+        let origin = first.origin();
+        // Port taken: still served, and the remembered origin stays.
+        assert_ne!(PageServer::run_at(&dir, &keep).unwrap().origin(), origin);
+        drop(first);
+        // The port is free a moment later.
+        let since = std::time::Instant::now();
+        let again = loop {
+            let again = PageServer::run_at(&dir, &keep).unwrap();
+            if again.origin() == origin {
+                break again;
+            }
+            assert!(since.elapsed() < std::time::Duration::from_secs(2));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(get(&again, "/ui/index.html").starts_with("HTTP/1.1 200"));
     }
 
     #[test]
