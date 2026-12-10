@@ -68,6 +68,8 @@ Open Ulanzi Studio again at any time: `deckd` automatically hands the deck back 
 
 Details: [Install](#install).
 
+> **This page describes the current source.** Release 0.4.0 lacks the newer features, among them widgets, page per app, double and long press, web request, type text, action sequence, AI assistants (MCP) and Stream Deck plugins. Until the next release, [build from source](#build) to use them.
+
 > **Language:** deckd starts in English. For German, open **Keys** → **Settings** (bottom left) → **Language** → **Deutsch**.
 
 ---
@@ -284,8 +286,6 @@ In the setup window, **Update** checks for a newer release, downloads it, verifi
 ## Plugins (early)
 
 `deckd` can run Ulanzi plugins written in JavaScript (Node programs and web pages), and Stream Deck / OpenAction plugins (`.sdPlugin`) that are Node programs, web pages or Windows programs. Open the **Plugins** tab of the editor.
-
-Stream Deck and OpenAction plugins are newer than release 0.4.0: until the next release, [build from source](#build) to use them.
 
 1. Install a plugin from the catalogue (Ulanzi marketplace, the unofficial [community store](https://github.com/narlei/ulanzicommunitystore), the [OpenAction list](https://github.com/OpenActionAPI/plugins) or an unofficial archive of old Elgato plugins), from a `.zip` file, or copy it from Ulanzi Studio.
 2. Switch it on.
