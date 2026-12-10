@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn an_install_that_cannot_run_says_so_and_stays() {
-        for (program, runs) in [("app.js", true), ("app.html", false)] {
+        for (program, runs) in [("app.js", true), ("app.py", false)] {
             let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
             for (name, text) in [("manifest.json", format!(r#"{{"CodePath":"{program}"}}"#)), (program, String::new())] {
                 zip.start_file(format!("{ID}.sdPlugin/{name}"), zip::write::SimpleFileOptions::default()).unwrap();

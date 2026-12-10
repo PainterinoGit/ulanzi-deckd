@@ -94,7 +94,7 @@ export const T: Record<string, string> = {
     pluginRunningShared: "Läuft im Plugin-Browser", pluginTotal: "Plugins zusammen: {0} MB", pluginBrowser: "Plugin-Browser: {0} MB",
     pluginNoWebview: "HTML-Plugins brauchen die WebView2-Laufzeit von Microsoft, auf diesem PC wurde keine gefunden.",
     pluginNoNode: "Plugins brauchen Node.js, auf diesem PC wurde keines gefunden.", pluginGetNode: "Node.js herunterladen (ca. 38 MB)",
-    pluginSources: "Plugins aus dem Ulanzi-Marktplatz, dem inoffiziellen Community Store, der OpenAction-Liste und einem Archiv alter Elgato-Plugins. deckd prüft sie nicht, und nicht jedes funktioniert: Viele im Archiv sind Webseiten oder nur für Mac.",
+    pluginSources: "Plugins aus dem Ulanzi-Marktplatz, dem inoffiziellen Community Store, der OpenAction-Liste und einem Archiv alter Elgato-Plugins. deckd prüft sie nicht, und nicht jedes funktioniert: Manche im Archiv sind nur für Mac.",
     pluginAllSources: "Alle Quellen", pluginAllCategories: "Alle Kategorien", pluginSort: "Reihenfolge", sortPopular: "Meiste Downloads", sortNew: "Neueste", sortName: "Name",
     pluginChanges: "Neu in dieser Version", pluginPage: "Seite des Plugins öffnen", factSource: "Quelle", factAuthor: "Von", factVersion: "Version", factUpdated: "Stand", factDownloads: "Downloads", factSize: "Größe", factCategory: "Kategorie", factSecurity: "Prüfung des Stores", securityClean: "Keine Funde", securityFindings: "Mit Funden",
     pluginSourceDown: "{0} antwortet nicht.", source_ulanzi: "Ulanzi", source_community: "Community Store", source_openaction: "OpenAction", source_elgato: "Elgato-Archiv",

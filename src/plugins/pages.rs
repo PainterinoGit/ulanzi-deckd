@@ -27,6 +27,13 @@ const ELGATO_CONNECT: &str = r#"<script>addEventListener("load", () => {
     connectElgatoStreamDeckSocket(q.get("port"), q.get("actionid"), "registerPropertyInspector", q.get("info"), q.get("actionInfo"));
 });</script>"#;
 
+/// The same for the page a web plugin runs in.
+const ELGATO_RUN: &str = r#"<script>addEventListener("load", () => {
+  const q = new URLSearchParams(location.search);
+  if (q.has("info") && typeof connectElgatoStreamDeckSocket === "function")
+    connectElgatoStreamDeckSocket(q.get("port"), q.get("uuid"), "registerPlugin", q.get("info"));
+});</script>"#;
+
 /// The editor asks for its page every 10 s; one nobody asks for is gone (a closed browser tab).
 const KEPT: Duration = Duration::from_secs(30);
 
@@ -132,8 +139,8 @@ fn answer(request: tiny_http::Request, dir: &Path, folder: &str, host: &str, por
         let _ = request.respond(Response::empty(404));
         return;
     };
-    if !run && folder.ends_with(super::ELGATO) && kind.starts_with("text/html") {
-        bytes.extend_from_slice(ELGATO_CONNECT.as_bytes());
+    if folder.ends_with(super::ELGATO) && kind.starts_with("text/html") {
+        bytes.extend_from_slice(if run { ELGATO_RUN } else { ELGATO_CONNECT }.as_bytes());
     }
     let mut response = Response::from_data(bytes);
     for (name, value) in [("Content-Type", kind), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")] {
@@ -269,6 +276,12 @@ mod tests {
         let s = PageServer::start(&dir).unwrap();
         assert!(get(&s, "/demo.sdPlugin/a.html").ends_with(ELGATO_CONNECT));
         assert!(get(&s, "/demo.sdPlugin/a.js").ends_with("\r\n\r\n1"));
+        let run = PageServer::run(&dir).unwrap();
+        assert!(get(&run, "/demo.sdPlugin/a.html").ends_with(ELGATO_RUN));
+        let ulanzi = dir.with_file_name("demo.ulanziPlugin");
+        std::fs::create_dir_all(&ulanzi).unwrap();
+        std::fs::write(ulanzi.join("a.html"), "<p></p>").unwrap();
+        assert!(get(&PageServer::run(&ulanzi).unwrap(), "/demo.ulanziPlugin/a.html").ends_with("<p></p>"));
     }
 
     #[test]

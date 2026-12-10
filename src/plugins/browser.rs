@@ -1,6 +1,7 @@
 //! The shared browser of HTML plugins: a helper process (`deckd --plugin-browser`) with one hidden view per plugin.
 //! It starts with the first tab and ends with the last. deckd tells it over stdin, one JSON line each:
 //! `{"open": id, "url": address}` or `{"close": id}`; the end of the input ends it.
+use super::elgato;
 use super::host::Child;
 use super::pages::PageServer;
 use super::process::Process;
@@ -81,7 +82,12 @@ impl Browser {
     pub fn open(&mut self, plugin: &Plugin, port: u16) -> anyhow::Result<Tab> {
         let pages = PageServer::run(&plugin.dir)?;
         let relative = plugin.code.strip_prefix(&plugin.dir)?.to_string_lossy().into_owned();
-        let url = pages.url(&relative, &[("address", "127.0.0.1"), ("port", &port.to_string()), ("language", crate::config::tr("de", "en"))])
+        let (port, info) = (port.to_string(), elgato::info(plugin));
+        let mut query = vec![("address", "127.0.0.1"), ("port", port.as_str()), ("language", crate::config::tr("de", "en"))];
+        if plugin.elgato {
+            query.extend([("uuid", plugin.id.as_str()), ("info", info.as_str())]);
+        }
+        let url = pages.url(&relative, &query)
             .ok_or_else(|| anyhow::anyhow!("the plugin's page is missing"))?;
         let helper = match self.running.upgrade().filter(|h| !h.borrow_mut().exited()) {
             Some(helper) => helper,
@@ -404,6 +410,11 @@ mod tests {
         let url = seen.lines.borrow()[0]["url"].as_str().unwrap().to_string();
         let web = first.web().unwrap();
         assert!(url.starts_with(&web.origin) && url.ends_with("/a.b.c.a.ulanziPlugin/plugin/app.html?address=127.0.0.1&port=5&language=en"), "{url}");
+        let sd = Plugin { elgato: true, ..plugin(&root, "a.b.c.sd", "") };
+        let _sd = browser.open(&sd, 5).unwrap();
+        let elgato_url = seen.lines.borrow().last().unwrap()["url"].as_str().unwrap().to_string();
+        assert!(elgato_url.contains("&port=5&") && elgato_url.contains("&uuid=a.b.c.sd&info=%7B%22application"), "{elgato_url}");
+        drop(_sd);
         assert!(web.origin.contains(".localhost:") && web.origin != second.web().unwrap().origin, "one origin per plugin");
         assert!((web.member)(7) && !(web.member)(8));
         assert_eq!((first.pid(), first.shared_memory(), first.memory()), (7, Some(99), 0));
@@ -476,6 +487,47 @@ mod tests {
         assert!(Browser::new(root.join("no-such.exe"), data.clone()).open(&plugin, 5).is_err());
         assert!(data.exists());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    #[ignore = "needs WebView2 and a built deckd.exe: cargo build && cargo test a_real_elgato_web_plugin -- --ignored"]
+    fn a_real_elgato_web_plugin_connects_and_draws() {
+        use crate::key::KeyId;
+        use crate::plugins::host::Host;
+        use crate::profile::KeyDef;
+        use std::time::{Duration, Instant};
+        let root = temp("browser-real-sd");
+        let dir = root.join("a.b.c.sd.sdPlugin");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), json!({"CodePath": "app.html", "Actions": [{"UUID": "a.b.c.sd.one"}]}).to_string()).unwrap();
+        std::fs::write(dir.join("app.html"), r#"<!doctype html><script>
+            function connectElgatoStreamDeckSocket(port, uuid, register, info) {
+                if (JSON.parse(info).plugin.uuid !== uuid) return;
+                const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+                ws.onopen = () => ws.send(JSON.stringify({event: register, uuid}));
+                ws.onmessage = (e) => {
+                    const m = JSON.parse(e.data);
+                    if (m.event !== "willAppear") return;
+                    const c = document.createElement("canvas"); c.width = c.height = 144;
+                    c.getContext("2d").fillRect(0, 0, 144, 144);
+                    ws.send(JSON.stringify({event: "setImage", context: m.context, payload: {image: c.toDataURL()}}));
+                };
+            }
+        </script>"#).unwrap();
+        std::fs::write(root.join("state.json"), json!({"enabled": ["a.b.c.sd"]}).to_string()).unwrap();
+        let mut browser = Browser::new(std::env::current_dir().unwrap().join("target/debug/deckd.exe"), root.join("data"));
+        let mut host = Host::new(root.clone(), String::new());
+        host.spawn = Box::new(move |p, port| Ok(Box::new(browser.open(p, port)?) as Box<dyn Child>));
+        let actions = vec!["a.b.c.sd.one".to_string()];
+        let keys = [(KeyId { col: 0, row: 0 }, "page".to_string(), KeyDef { action: actions[0].clone(), param: Value::Null, title: String::new(), font: Value::Null, icons: vec![], double: None, long: None })];
+        host.show(&actions, &keys, Instant::now());
+        let since = Instant::now();
+        let mut drawn = false;
+        while !drawn && since.elapsed() < Duration::from_secs(40) {
+            drawn = host.poll(Instant::now()).views.iter().any(|v| v.2.icon.is_some());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(drawn, "{:?}", host.report());
     }
 
     #[test]

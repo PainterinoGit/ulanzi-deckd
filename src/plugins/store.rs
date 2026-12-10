@@ -88,17 +88,17 @@ fn elgato(dir: PathBuf, m: &Value, id: String) -> anyhow::Result<Plugin> {
     }
     let kind = code.as_ref().and_then(|c| c.extension()).map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let problem = match kind.as_str() {
-        "js" | "mjs" | "cjs" | "exe" if code.as_ref().is_some_and(|c| c.is_file()) => None,
-        "html" | "htm" => Some("Elgato plugins that are web pages are not supported yet"),
-        _ => Some("the plugin's program file is missing or not a JavaScript file or Windows program inside its folder"),
+        "js" | "mjs" | "cjs" | "exe" | "html" | "htm" if code.as_ref().is_some_and(|c| c.is_file()) => None,
+        _ => Some("the plugin's program file is missing or not a JavaScript file, web page or Windows program inside its folder"),
     };
+    let html = problem.is_none() && kind.starts_with("htm");
     Ok(Plugin {
         name: text(&m["Name"]),
         version: text(&m["Version"]),
         code: code.unwrap_or_default(),
         actions,
         problem: problem.map(str::to_string),
-        html: false,
+        html,
         elgato: true,
         id,
         dir,
@@ -281,6 +281,20 @@ mod tests {
             assert_eq!(p.problem.is_none(), runs, "{program}");
             assert!(!runs || p.exe());
         }
+    }
+
+    #[test]
+    fn elgato_web_plugins_are_recognised() {
+        let root = temp("plug-sd-html");
+        for (name, code) in [("a", "app.html"), ("b", "gone.html"), ("c", "app.py")] {
+            let dir = root.join(format!("com.x.{name}.sdPlugin"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("app.html"), "").unwrap();
+            std::fs::write(dir.join("app.py"), "").unwrap();
+            std::fs::write(dir.join("manifest.json"), format!(r#"{{"CodePath":"{code}"}}"#)).unwrap();
+        }
+        let all = scan(&root, &mut Default::default());
+        assert_eq!(all.iter().map(|p| (p.html, p.problem.is_some())).collect::<Vec<_>>(), [(true, false), (false, true), (false, true)]);
     }
 
     #[test]

@@ -283,7 +283,7 @@ In the setup window, **Update** checks for a newer release, downloads it, verifi
 
 ## Plugins (early)
 
-`deckd` can run Ulanzi plugins written in JavaScript (Node programs and web pages), and Stream Deck / OpenAction plugins (`.sdPlugin`) that are Node programs or Windows programs. Open the **Plugins** tab of the editor:
+`deckd` can run Ulanzi plugins written in JavaScript (Node programs and web pages), and Stream Deck / OpenAction plugins (`.sdPlugin`) that are Node programs, web pages or Windows programs. Open the **Plugins** tab of the editor:
 
 1. Install a plugin from the catalogue (Ulanzi marketplace, the unofficial [community store](https://github.com/narlei/ulanzicommunitystore), the [OpenAction list](https://github.com/OpenActionAPI/plugins) or an unofficial archive of old Elgato plugins), from a `.zip` file, or copy it from Ulanzi Studio.
 2. Switch it on.
@@ -291,13 +291,13 @@ In the setup window, **Update** checks for a newer release, downloads it, verifi
 
 > **Security note:** a plugin is third-party code running with your Windows user privileges. It can change settings of your PC and of other programs. deckd does not review plugins; only switch on plugins you trust.
 
-The Ulanzi catalogue is read from the undocumented list Ulanzi Studio uses; it may change or stop working at any time. The Elgato archive is a third-party mirror (`plugins.amankhanna.me`, the one OpenDeck uses): about half of its plugins are web pages or Mac only and do not run. OpenAction plugins are fetched from their GitHub releases. Not every plugin works in deckd.
+The Ulanzi catalogue is read from the undocumented list Ulanzi Studio uses; it may change or stop working at any time. The Elgato archive is a third-party mirror (`plugins.amankhanna.me`, the one OpenDeck uses): some of its plugins are for Mac only and do not run. OpenAction plugins are fetched from their GitHub releases. Not every plugin works in deckd.
 
 - **Resources:** a plugin only runs while it is switched on and a key uses one of its actions.
 - **HTML plugins** run in one hidden browser (Microsoft WebView2) that costs about 100 MB of memory, and about 40 MB for each further one. The Plugins tab shows what plugins use.
 - **Runtime:** Windows programs need no extra runtime for deckd. Node plugins require Node.js (`[plugins] node` in `deckd.toml`, `node` on `PATH`, or the one Ulanzi Studio ships). Without any, the Plugins tab offers to download it.
 - **Settings pages:** selecting a plugin key in the editor opens the plugin's own settings page. It can talk to its local plugin process and load `https` images, with no other internet access.
-- **Not yet implemented:** file choosers / extra popup windows on settings pages, automatic plugin updates, and for Stream Deck plugins: web-page plugins, dials, multi-actions and profiles. The catalogue cannot update Stream Deck plugins; remove and install again.
+- **Not yet implemented:** file choosers / extra popup windows on settings pages, automatic plugin updates, and for Stream Deck plugins: dials, multi-actions and profiles. The catalogue cannot update Stream Deck plugins; remove and install again.
 
 ---
 
