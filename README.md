@@ -399,3 +399,5 @@ If `deckd` saves you RAM, keeps your stream setup snappy, or replaces bloatware 
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT License](LICENSE-MIT) at your option.
+
+The key symbols are from [Phosphor Icons](https://phosphoricons.com), MIT License, Copyright (c) 2023 Phosphor Icons ([notice](assets/default-profile/LICENSES.md)).

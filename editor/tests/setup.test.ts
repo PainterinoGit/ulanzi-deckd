@@ -150,6 +150,19 @@ describe("setup drafts", () => {
   });
 });
 
+describe("deck off", () => {
+  it("is off by default and saves the switch", async () => {
+    const s = service({ "GET /api/status": status(), "GET /api/deck": { off: false }, "POST /api/deck": { off: true } });
+    await open();
+    const box = $<HTMLInputElement>("#deck-off");
+    expect(box.checked).toBe(false);
+    await fireEvent.click(box);
+    await settle();
+    expect(s.posts("/api/deck")[0].body).toEqual({ off: true });
+    expect($<HTMLInputElement>("#deck-off").checked).toBe(true);
+  });
+});
+
 describe("mcp", () => {
   it("is off until the user switches it on and then shows how to connect", async () => {
     const exe = "C:\apps\deckd.exe";

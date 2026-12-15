@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "../lib/api.svelte";
-  import { BACK, carriesExtras, deleteKey, extraOk, FOLDER, pageTree, updateKey, type Action, type Key } from "../lib/doc";
+  import { BACK, carriesExtras, deleteKey, extraOk, FOLDER, NONE, pageTree, shownKind, showable, updateKey, type Action, type Key } from "../lib/doc";
   import { groupName, t } from "../lib/i18n";
   import Icon from "../lib/Icon.svelte";
   import { icons, want } from "../lib/icons.svelte";
@@ -13,6 +13,10 @@
   let { store, catalog, selected }: { store: Store; catalog: Action[]; selected: string } = $props();
   const key = $derived(store.doc?.pages[store.page]?.keys[selected]);
   const known = $derived(catalog.find((a) => a.id === key?.action));
+  const shown = $derived(key ? shownKind(key, catalog) : "");
+  const shownAction = $derived(catalog.find((a) => a.id === "com.deckd.widget." + shown));
+  /** The old way: the widget is the key's action, its options flat in `param`. */
+  const legacy = $derived(!!known && showable(known));
   const states = $derived(Math.max(known?.states ?? 1, key?.icons?.length ?? 0, 1));
   let picking = $state<number | null>(null);
   type Press = "press" | "double" | "long";
@@ -52,7 +56,7 @@
   const font = (name: string, v: unknown) => { const all = store.doc!.font; change((k) => void (k.font = { ...all, ...k.font, [name]: v })); };
   const colour = $derived("#" + Number(look.Color ?? 0xffffff).toString(16).padStart(6, "0"));
 
-  const testable = $derived(!!known && !known.display && key?.action !== FOLDER && key?.action !== BACK && !["com.deckd.widget", "com.deckd.sequence"].includes(key?.action ?? ""));
+  const testable = $derived(!!known && !known.display && key?.action !== FOLDER && key?.action !== BACK && key?.action !== NONE && !["com.deckd.widget", "com.deckd.sequence"].includes(key?.action ?? ""));
   let tried = $state("");
   async function test() {
     tried = "";
@@ -60,6 +64,18 @@
     if (r.status !== 200) tried = t("problem", r.data.error || r.status);
   }
 
+  /** Display and function are apart: the widget lands in `param.shown`, and an old widget action becomes "no function". */
+  function setShown(kind: string) {
+    const w = catalog.find((a) => a.id === "com.deckd.widget." + kind);
+    change((k) => {
+      if (legacy) (k.action = NONE), (k.param = {}), delete k.double, delete k.long;
+      if (!w) delete k.param.shown;
+      else k.param = { ...k.param, shown: w.fields.length ? { kind, ...structuredClone(w.defaults) } : kind };
+    });
+  }
+  function setShownOptions(patch: Record<string, unknown>, where?: string) {
+    changeAt(where ?? here, (k) => void (k.param = { ...k.param, shown: { kind: shown, ...(typeof k.param.shown === "object" ? k.param.shown : {}), ...patch } }));
+  }
   function setAction(id: string) {
     const next = catalog.find((a) => a.id === id);
     if (next) change((k) => {
@@ -104,7 +120,7 @@
 {#if key}
   <section class="settings panel" aria-label={t("keyTitle", selected)}>
     <div class="head">
-      <h2>{known ? known.name : key.action}</h2>
+      <h2>{shownAction && !legacy ? shownAction.name : known ? known.name : key.action}</h2>
       <button type="button" class="secondary icon" id="s-delete" aria-label={t("delete")} title="{t('delete')} (Entf)" onclick={() => store.change(deleteKey(store.doc!, store.page, selected))}><Icon name="trash" /></button>
     </div>
     {#if carriesExtras(known)}
@@ -138,7 +154,7 @@
       <div class="field"><label for="s-action">{t("action")}</label>
         <select id="s-action" value={rep(key.action)} onchange={(e) => setAction(e.currentTarget.value)}>
           {#each groups as g (g)}
-            <optgroup label={groupName(g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER && (a.id !== "com.deckd.widget" || key.action === a.id) && rep(a.id) === a.id) as a}<option value={a.id}>{a.family ?? a.name}</option>{/each}</optgroup>
+            <optgroup label={groupName(g)}>{#each catalog.filter((a) => a.group === g && a.id !== FOLDER && (a.id !== "com.deckd.widget" || key.action === a.id) && (!showable(a) || key.action === a.id) && rep(a.id) === a.id) as a}<option value={a.id}>{a.family ?? a.name}</option>{/each}</optgroup>
           {/each}
         </select></div>
       {#if variants.length}
@@ -180,8 +196,20 @@
     {/if}
 
     <h3>{t("icon")}</h3>
-    {#if known?.drawn}
-      <div class="iconslot"><div class="preview"><img src={known.drawn.icon} alt="" /></div><p class="hint">{t("drawnHint")}</p></div>
+    {#if !known?.drawn || legacy}
+      <div class="field"><label for="s-shown">{t("shown")}</label>
+        <select id="s-shown" value={shown} onchange={(e) => setShown(e.currentTarget.value)}>
+          <option value="">{t("shownIcon")}</option>
+          {#each catalog.filter(showable) as a (a.id)}<option value={a.id.slice("com.deckd.widget.".length)}>{a.name}</option>{/each}
+        </select></div>
+      {#if shownAction && !legacy}
+        {#each shownAction.fields as f (selected + store.page + shown + f.key)}
+          <Field field={f} param={typeof key.param.shown === "object" ? key.param.shown : {}} at={here} onchange={setShownOptions} />
+        {/each}
+      {/if}
+    {/if}
+    {#if shown || known?.drawn}
+      <div class="iconslot"><div class="preview"><img src={(shownAction ?? known)?.drawn?.icon} alt="" /></div><p class="hint">{t("drawnHint")}</p></div>
     {:else}
       {#each Array(states) as _, i}
         <div class="iconslot" class:editing={picking === i} data-icon-state={i} role="group" ondragover={(e) => e.dataTransfer?.types.includes(ICON) && e.preventDefault()} ondrop={(e) => dropIcon(e, i)}>

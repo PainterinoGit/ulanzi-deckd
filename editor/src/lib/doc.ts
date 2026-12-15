@@ -32,9 +32,20 @@ export type Action = { id: string; group: string; name: string; states: number; 
 
 export const FOLDER = "com.ulanzi.ulanzideck.page.folder";
 export const BACK = "com.ulanzi.ulanzideck.page.back";
+/** An action that does nothing: a key that only shows a widget. */
+export const NONE = "com.deckd.none";
+const WIDGET = "com.deckd.widget.";
+/** A widget that takes the press itself (count, start, stop) stays an action; the others only show. */
+export const showable = (a: Action): boolean => a.id.startsWith(WIDGET) && !["timer", "stopwatch", "counter"].some((k) => a.id === WIDGET + k);
+/** The widget a key shows: its own `shown` setting, or the old widget action it still has. */
+export function shownKind(k: Key, catalog: Action[]): string {
+  const s = k.param?.shown;
+  if (s) return typeof s === "string" ? s : (s.kind ?? "");
+  return catalog.some((a) => a.id === k.action && showable(a)) ? k.action.slice(WIDGET.length) : "";
+}
 
 // The same rules as catalog.rs: push-to-talk and plugins need the press and the release themselves.
-export const carriesExtras = (a?: Action): boolean => !!a && a.id !== "com.buzs.ulanzideck.discord.pushtotalk" && !a.group.startsWith("plugin:");
+export const carriesExtras = (a?: Action): boolean => !!a && a.id !== "com.buzs.ulanzideck.discord.pushtotalk" && !a.group.startsWith("plugin:") && !a.id.startsWith(WIDGET) && a.id !== "com.deckd.widget";
 export const extraOk = (a: Action): boolean => carriesExtras(a) && !a.display && a.id !== "com.deckd.claude.allow" && a.id !== "com.deckd.claude.deny";
 
 /** The wide display, picked in the grid like a key. */

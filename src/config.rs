@@ -12,6 +12,14 @@ pub struct Config {
     pub plugins: PluginsCfg,
     pub voice: VoiceCfg,
     pub mcp: McpCfg,
+    pub deck: DeckCfg,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct DeckCfg {
+    /// Quitting deckd or shutting Windows down turns the deck dark instead of leaving its standby picture.
+    pub off_with_pc: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -121,7 +129,7 @@ pub fn load_checked(path: &std::path::Path) -> Result<Config, String> {
 
 /// Keys in the file that deckd does not know ("section.key"), for a warning in the log.
 pub fn unknown_keys(text: &str) -> Vec<String> {
-    const KNOWN: [&str; 11] = ["mcp.enabled", "discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone", "voice.playback_before", "voice.communications", "voice.playback_communications_before"];
+    const KNOWN: [&str; 12] = ["deck.off_with_pc", "mcp.enabled", "discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone", "voice.playback_before", "voice.communications", "voice.playback_communications_before"];
     let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
     let mut out = Vec::new();
     for (section, v) in &table {
@@ -166,6 +174,9 @@ impl Config {
              # Communications devices that differ from the main ones.\n\
              communications = {}\n\
              playback_communications_before = {}\n\n\
+             [deck]\n\
+             # true: the deck goes dark when deckd quits or Windows shuts down (else it keeps its standby picture).\n\
+             off_with_pc = {}\n\n\
              [mcp]\n\
              # AI assistants may read and change pages and keys; keys that start programs stay yours.\n\
              enabled = {}\n",
@@ -178,6 +189,7 @@ impl Config {
             toml::Value::String(self.voice.playback_before.clone()),
             toml::Value::String(self.voice.communications.clone()),
             toml::Value::String(self.voice.playback_communications_before.clone()),
+            self.deck.off_with_pc,
             self.mcp.enabled,
         );
         if let Some(dir) = path.parent() {
@@ -253,7 +265,7 @@ mod tests {
     #[test]
     fn saved_file_has_comments_and_loads_back() {
         let p = tmp("save", None);
-        let c = Config { plugins: Default::default(), voice: Default::default(), mcp: McpCfg { enabled: true },
+        let c = Config { plugins: Default::default(), voice: Default::default(), mcp: McpCfg { enabled: true }, deck: DeckCfg { off_with_pc: true },
             discord: DiscordCfg { output_devices: vec!["Kopfhörer (Realtek".into(), "a \"quoted\" name".into()] },
             clock: ClockCfg { folder: "Dash".into() },
             twitch: TwitchCfg { client_id: "abc123".into() },

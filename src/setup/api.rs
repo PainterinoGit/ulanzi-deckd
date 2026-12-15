@@ -173,6 +173,11 @@ impl Api {
                 Some(on) => self.set_mcp(on).map(|()| self.mcp_json()),
                 None => return bad_json(),
             },
+            ("GET", "/api/deck") => Ok(self.deck_json()),
+            ("POST", "/api/deck") => match parsed().and_then(|v| v["off"].as_bool()) {
+                Some(off) => self.set_deck_off(off).map(|()| self.deck_json()),
+                None => return bad_json(),
+            },
             ("GET", "/api/voice") => Ok(self.voice.view(&self.config_path())),
             ("POST", "/api/voice") => match parsed() {
                 Some(v) => match self.voice.change(&self.config_path(), &v) {
@@ -430,6 +435,16 @@ impl Api {
         }
         let mut c = crate::config::load_checked(&self.config_path()).map_err(anyhow::Error::msg)?;
         c.mcp.enabled = on;
+        c.save(&self.config_path())
+    }
+
+    fn deck_json(&self) -> serde_json::Value {
+        json!({"off": crate::config::load(&self.config_path()).deck.off_with_pc})
+    }
+
+    fn set_deck_off(&self, off: bool) -> anyhow::Result<()> {
+        let mut c = crate::config::load_checked(&self.config_path()).map_err(anyhow::Error::msg)?;
+        c.deck.off_with_pc = off;
         c.save(&self.config_path())
     }
 
@@ -738,6 +753,17 @@ mod tests {
         let (_, v) = json(api.handle("POST", "/api/claude", br#"{"on":false}"#));
         assert_eq!(v["connected"], false);
         assert_eq!(api.handle("POST", "/api/claude", b"{}").0, 400);
+    }
+
+    #[test]
+    fn deck_off_switch() {
+        let e = Env::new("deckoff");
+        let mut api = e.api();
+        assert_eq!(json(api.handle("GET", "/api/deck", b"")).1["off"], false, "default: as before");
+        assert_eq!(json(api.handle("POST", "/api/deck", br#"{"off":true}"#)).1["off"], true);
+        assert!(crate::config::load(&api.config_path()).deck.off_with_pc);
+        assert_eq!(json(api.handle("POST", "/api/deck", br#"{"off":false}"#)).1["off"], false);
+        assert_eq!(api.handle("POST", "/api/deck", b"{}").0, 400);
     }
 
     #[test]

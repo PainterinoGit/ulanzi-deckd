@@ -9,6 +9,7 @@ mod device;
 mod discord;
 mod foreground;
 mod gesture;
+mod glyphs;
 mod guard;
 mod http_key;
 mod install;
@@ -155,6 +156,9 @@ fn main() -> anyhow::Result<()> {
             }
             other => {
                 tray::remove();
+                if matches!(other, Ok(Exit::Quit)) {
+                    device::hid::switch_off_if_wanted(&deckd_dir()?.join("deckd.toml"));
+                }
                 return other.map(|_| ());
             }
         }

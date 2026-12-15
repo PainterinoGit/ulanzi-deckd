@@ -1,30 +1,42 @@
 //! Live key images (state drawn by deckd), sent as SVG: the device renders SVG itself.
 use crate::device::KeyView;
+use crate::glyphs;
 
-/// Windows mute key: green speaker + "AN" / red speaker with cross + "STUMM".
-/// Shapes only (like Ulanzi's own SVGs); the state word is the key title, drawn by the device.
-pub fn mute_view(muted: bool, font: &serde_json::Value) -> KeyView {
-    let (c, label) = if muted { ("#ef4444", crate::config::tr("STUMM", "MUTED")) } else { ("#22c55e", crate::config::tr("AN", "ON")) };
-    let speaker = r##"<path d="M52 82 H76 L104 58 V138 L76 114 H52 Z" fill="#ffffff"/>"##;
-    let mark = if muted {
-        r##"<path d="M120 80 L152 112 M152 80 L120 112" stroke="#ffffff" stroke-width="10" stroke-linecap="round"/>"##
-    } else {
-        r##"<path d="M118 78 Q134 98 118 118 M132 66 Q156 98 132 130" stroke="#ffffff" stroke-width="9" fill="none" stroke-linecap="round"/>"##
-    };
+const BG: &str = "#111113";
+const INK: &str = "#ededee";
+const GREY: &str = "#52525b";
+const RED: &str = "#ef4444";
+const GREEN: &str = "#22c55e";
+
+/// A dark key without a frame: colour means that something is on or wants attention.
+fn svg(body: &str) -> Option<(String, Vec<u8>)> {
     let svg = format!(
         r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="196" height="196" fill="#0d0d11"/>
-<rect x="6" y="6" width="184" height="184" rx="18" fill="{c}" fill-opacity="0.35" stroke="{c}" stroke-width="6"/>
-{speaker}
-{mark}
+<rect width="196" height="196" fill="{BG}"/>
+{body}
 </svg>"##
     );
-    KeyView { text: label.into(), font: font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
+    Some(("svg".into(), svg.into_bytes()))
 }
 
-const GREY: &str = "#52525b";
+fn glyph(d: &str, ink: &str) -> String {
+    format!(r#"<path d="{d}" fill="{ink}"/>"#)
+}
 
-/// The Claude Code keys: frame and symbol in the SVG, words in the title (the D200 cannot draw SVG text).
+/// The strip along the bottom edge of a key that is on: readable without telling the colours apart.
+fn strip(colour: &str) -> String {
+    format!(r#"<rect x="0" y="188" width="196" height="8" fill="{colour}"/>"#)
+}
+
+/// Windows mute key: speaker + "AN" / red crossed-out speaker + "STUMM".
+/// Shapes only (like Ulanzi's own SVGs); the state word is the key title, drawn by the device.
+pub fn mute_view(muted: bool, font: &serde_json::Value) -> KeyView {
+    let label = if muted { crate::config::tr("STUMM", "MUTED") } else { crate::config::tr("AN", "ON") };
+    let body = if muted { glyph(glyphs::SPEAKER_OFF, RED) + &strip(RED) } else { glyph(glyphs::SPEAKER, INK) };
+    KeyView { text: label.into(), font: font.clone(), icon: svg(&body) }
+}
+
+/// The Claude Code keys: symbol in the SVG, words in the title (the D200 cannot draw SVG text).
 pub fn claude_view(def: &crate::profile::KeyDef, v: &crate::claude::View) -> KeyView {
     use crate::claude::State;
     const CLAY: &str = "#d97757";
@@ -37,22 +49,22 @@ pub fn claude_view(def: &crate::profile::KeyDef, v: &crate::claude::View) -> Key
             match v.sessions.get(slot.saturating_sub(1)) {
                 Some(s) => {
                     let (c, symbol, word) = match s.state {
-                        State::Working => (CLAY, r#"<path d="M98 108 V160 M72 134 H124 M80 116 L116 152 M116 116 L80 152"/>"#, crate::config::tr("arbeitet", "working")),
-                        State::Waiting => ("#f59e0b", r#"<path d="M82 118 Q98 100 114 118 Q120 132 98 142 V148 M98 164 V166"/>"#, crate::config::tr("wartet", "waiting")),
-                        State::Done => ("#22c55e", r#"<path d="M70 134 L90 154 L128 114"/>"#, crate::config::tr("fertig", "done")),
+                        State::Working => (CLAY, glyphs::WORKING, crate::config::tr("arbeitet", "working")),
+                        State::Waiting => ("#f59e0b", glyphs::WAITING, crate::config::tr("wartet", "waiting")),
+                        State::Done => (GREEN, glyphs::DONE, crate::config::tr("fertig", "done")),
                     };
                     (c, symbol, format!("{}\n{word}", short(&s.name, 10)), None)
                 }
-                None => (GREY, r#"<path d="M78 134 H118"/>"#, String::new(), None),
+                None => (GREY, glyphs::IDLE, String::new(), None),
             }
         }
         "allow" | "deny" => {
             let allow = kind == "allow";
-            let symbol = if allow { r#"<path d="M68 134 L90 156 L130 112"/>"# } else { r#"<path d="M76 114 L120 158 M120 114 L76 158"/>"# };
+            let symbol = if allow { glyphs::ALLOW } else { glyphs::DENY };
             match &v.request {
                 Some(r) => {
                     let more = if r.waiting > 1 { format!(" +{}", r.waiting - 1) } else { String::new() };
-                    let colour = if allow { "#22c55e" } else { "#ef4444" };
+                    let colour = if allow { GREEN } else { RED };
                     (colour, symbol, format!("{}{more}\n{}", short(&r.tool, 9), short(&r.detail, 12)), None)
                 }
                 None => (GREY, symbol, if allow { crate::config::tr("Erlauben", "Allow") } else { crate::config::tr("Ablehnen", "Deny") }.to_string(), None),
@@ -80,20 +92,12 @@ pub fn claude_view(def: &crate::profile::KeyDef, v: &crate::claude::View) -> Key
         r##"<rect x="34" y="122" width="128" height="22" rx="11" fill="#27272a"/><rect x="34" y="122" width="{}" height="22" rx="11" fill="{colour}"/>"##,
         u32::from(p) * 128 / 100
     )).unwrap_or_default();
-    let ink = if colour == GREY { GREY } else { "#ffffff" };
-    let opacity = if colour == GREY { "0.08" } else { "0.3" };
-    let svg = format!(
-        r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="196" height="196" fill="#0d0d11"/>
-<rect x="6" y="6" width="184" height="184" rx="18" fill="{colour}" fill-opacity="{opacity}" stroke="{colour}" stroke-width="6"/>
-<g stroke="{ink}" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round">{symbol}</g>
-{bar}
-</svg>"##
-    );
-    KeyView { text, font: def.font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
+    // The usage keys have a bar and no symbol.
+    let body = if symbol.is_empty() { bar } else { glyph(symbol, colour) + &bar };
+    KeyView { text, font: def.font.clone(), icon: svg(&body) }
 }
 
-/// A voice changer key: its symbol, framed in colour while it is on, all grey while there is no voice changer.
+/// A voice changer key: its symbol, coloured while it is on, grey while there is no voice changer.
 pub fn voice_view(kind: &str, s: &crate::voice::State, font: &serde_json::Value) -> KeyView {
     use crate::voice::{Mod, SWITCHES};
     let ready = s.enabled && s.available;
@@ -104,80 +108,48 @@ pub fn voice_view(kind: &str, s: &crate::voice::State, font: &serde_json::Value)
         "chat" => s.chat,
         other => s.active.is_some_and(|m| m.id() == other),
     };
-    let colour = match kind {
-        _ if !on => GREY,
-        "mute" => "#ef4444",
-        "normal" | "monitor" | "chat" => "#22c55e",
-        _ => "#a855f7",
+    let colour = if kind == "mute" { RED } else { GREEN };
+    let body = match (ready, on) {
+        (false, _) => glyph(voice_symbol(kind), GREY),
+        (true, false) => glyph(voice_symbol(kind), INK),
+        (true, true) => glyph(voice_symbol(kind), colour) + &strip(colour),
     };
-    let ink = if ready { "#ffffff" } else { GREY };
-    let opacity = if on { "0.35" } else { "0.08" };
-    let symbol = voice_symbol(kind);
-    let svg = format!(
-        r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="196" height="196" fill="#0d0d11"/>
-<rect x="6" y="6" width="184" height="184" rx="18" fill="{colour}" fill-opacity="{opacity}" stroke="{colour}" stroke-width="6"/>
-<g stroke="{ink}" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round">{symbol}</g>
-</svg>"##
-    );
     let text = Mod::from_id(kind).map(|m| m.name()).or_else(|| SWITCHES.iter().find(|(id, _, _)| *id == kind).map(|(_, de, en)| crate::config::tr(de, en)));
-    KeyView { text: text.unwrap_or_default().into(), font: font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
+    KeyView { text: text.unwrap_or_default().into(), font: font.clone(), icon: svg(&body) }
 }
 
-/// Lines only, inside the square 40 .. 156.
 fn voice_symbol(kind: &str) -> &'static str {
-    const MIC: &str = r#"<rect x="82" y="46" width="32" height="60" rx="16"/><path d="M66 94 Q66 126 98 126 Q130 126 130 94 M98 126 V148 M80 148 H116"/>"#;
     match kind {
-        "demon" => r#"<path d="M62 78 L54 44 L82 62 M134 78 L142 44 L114 62 M62 78 Q98 48 134 78 Q134 138 98 148 Q62 138 62 78 M76 94 L90 102 M120 94 L106 102 M80 124 Q98 112 116 124"/>"#,
-        "chipmunk" => r#"<rect x="52" y="44" width="30" height="34" rx="15"/><rect x="114" y="44" width="30" height="34" rx="15"/><rect x="60" y="68" width="76" height="68" rx="32"/><path d="M90 118 V140 H106 V118 M80 94 H84 M112 94 H116"/>"#,
-        "high" => r#"<path d="M66 96 L98 62 L130 96 M66 136 L98 102 L130 136 M98 46 V48"/>"#,
-        "robot" => r#"<rect x="58" y="68" width="80" height="72" rx="8"/><path d="M98 68 V48 M90 46 H106 M78 92 H84 M112 92 H118 M78 118 H118"/>"#,
-        "vocoder" => r#"<path d="M52 110 V86 M75 130 V66 M98 146 V50 M121 122 V74 M144 106 V90"/>"#,
-        "alien" => r#"<path d="M98 46 Q150 50 142 90 Q130 134 98 150 Q66 134 54 90 Q46 50 98 46 M68 86 Q86 90 88 108 Q72 106 68 86 M128 86 Q110 90 108 108 Q124 106 128 86"/>"#,
-        "megaphone" => r#"<path d="M52 84 H80 L138 54 V142 L80 112 H52 Z M66 112 L74 144 H90 L84 114"/>"#,
-        "underwater" => r#"<path d="M48 76 Q64 58 80 76 T112 76 T144 76 M48 102 Q64 84 80 102 T112 102 T144 102 M48 128 Q64 110 80 128 T112 128 T144 128"/>"#,
-        "stadium" => r#"<path d="M48 140 H148 M58 122 Q58 56 98 56 Q138 56 138 122 M78 122 Q78 82 98 82 Q118 82 118 122"/>"#,
-        "echo" => r#"<path d="M62 76 Q86 98 62 120 M90 62 Q126 98 90 134 M118 48 Q166 98 118 148"/>"#,
-        "mute" => r#"<rect x="82" y="46" width="32" height="60" rx="16"/><path d="M66 94 Q66 126 98 126 Q130 126 130 94 M98 126 V148 M80 148 H116 M54 52 L142 140"/>"#,
-        "monitor" => r#"<path d="M56 116 V96 Q56 54 98 54 Q140 54 140 96 V116"/><rect x="48" y="108" width="24" height="36" rx="8"/><rect x="124" y="108" width="24" height="36" rx="8"/>"#,
-        "chat" => r#"<path d="M50 56 H146 V122 H100 L74 146 V122 H50 Z M90 104 V74 L116 68 V98 M82 104 H90 M108 98 H116"/>"#,
-        _ => MIC,
+        "demon" => glyphs::DEMON,
+        "chipmunk" => glyphs::CHIPMUNK,
+        "high" => glyphs::HIGH,
+        "robot" => glyphs::ROBOT,
+        "vocoder" => glyphs::VOCODER,
+        "alien" => glyphs::ALIEN,
+        "megaphone" => glyphs::MEGAPHONE,
+        "underwater" => glyphs::UNDERWATER,
+        "stadium" => glyphs::STADIUM,
+        "echo" => glyphs::ECHO,
+        "mute" => glyphs::MIC_OFF,
+        "monitor" => glyphs::MONITOR,
+        "chat" => glyphs::CHAT,
+        _ => glyphs::MIC,
     }
 }
 
-/// Stream/record key while running: dark key, red frame, symbol at the bottom, so the
-/// title and the running time (drawn by the device at the top) stay readable.
+/// Stream/record key while running: red symbol at the bottom, so the title and the running
+/// time (drawn by the device at the top) stay readable.
 pub fn timer_view(live: bool, title: &str, time: &str, font: &serde_json::Value) -> KeyView {
-    // Live: round dot (rect with rx = radius); record: square stop-like mark.
-    let mark = if live {
-        r##"<rect x="76" y="124" width="44" height="44" rx="22" fill="#ef4444"/>"##
-    } else {
-        r##"<rect x="78" y="126" width="40" height="40" rx="6" fill="#ef4444"/>"##
-    };
-    let svg = format!(
-        r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="196" height="196" fill="#0d0d11"/>
-<rect x="6" y="6" width="184" height="184" rx="18" fill="#ef4444" fill-opacity="0.18" stroke="#ef4444" stroke-width="6"/>
-{mark}
-</svg>"##
-    );
-    KeyView { text: format!("{title}\n{time}"), font: font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
+    let mark = if live { glyphs::LIVE } else { glyphs::RECORD };
+    let body = glyph(mark, RED) + &strip(RED);
+    KeyView { text: format!("{title}\n{time}"), font: font.clone(), icon: svg(&body) }
 }
 
-/// OBS mic key: microphone shape, green "AN" / red "STUMM" (title), same frame as the mute key.
+/// OBS mic key: microphone + "AN" / red crossed-out microphone + "STUMM" (title), like the mute key.
 pub fn mic_view(muted: bool, font: &serde_json::Value) -> KeyView {
-    let (c, label) = if muted { ("#ef4444", crate::config::tr("STUMM", "MUTED")) } else { ("#22c55e", crate::config::tr("AN", "ON")) };
-    let slash = if muted { r##"<path d="M58 58 L138 138" stroke="#ffffff" stroke-width="10" stroke-linecap="round"/>"## } else { "" };
-    let svg = format!(
-        r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="196" height="196" fill="#0d0d11"/>
-<rect x="6" y="6" width="184" height="184" rx="18" fill="{c}" fill-opacity="0.35" stroke="{c}" stroke-width="6"/>
-<rect x="80" y="44" width="36" height="64" rx="18" fill="#ffffff"/>
-<path d="M66 98 Q66 130 98 130 Q130 130 130 98 M98 130 V150 M80 150 H116" stroke="#ffffff" stroke-width="8" fill="none" stroke-linecap="round"/>
-{slash}
-</svg>"##
-    );
-    KeyView { text: label.into(), font: font.clone(), icon: Some(("svg".into(), svg.into_bytes())) }
+    let label = if muted { crate::config::tr("STUMM", "MUTED") } else { crate::config::tr("AN", "ON") };
+    let body = if muted { glyph(glyphs::MIC_OFF, RED) + &strip(RED) } else { glyph(glyphs::MIC, INK) };
+    KeyView { text: label.into(), font: font.clone(), icon: svg(&body) }
 }
 
 #[cfg(test)]
@@ -229,7 +201,7 @@ mod tests {
         let svg = |m| String::from_utf8(v(m).icon.unwrap().1).unwrap();
         assert_eq!(v(true).text, "MUTED");
         assert_eq!(v(false).text, "ON");
-        assert!(svg(true).contains("#ef4444") && svg(false).contains("#22c55e"));
+        assert!(svg(true).contains(RED) && !svg(false).contains(RED));
     }
 
     #[test]

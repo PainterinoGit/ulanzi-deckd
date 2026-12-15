@@ -1,5 +1,4 @@
 <svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="196" height="196" fill="#0d0d11"/>
-<rect x="6" y="6" width="184" height="184" rx="18" fill="#f59e0b" fill-opacity="0.08" stroke="#f59e0b" stroke-width="6"/>
-<g transform="translate(50 56) scale(4)" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m19 6-5.2-3.9a.5.5 0 0 0-.8.4V18" /> <circle cx="9" cy="18" r="4" /></g>
+<rect width="196" height="196" fill="#111113"/>
+<path d="M 131.43 78.89 l -32.5 -9.75 A 3.25 3.25 0 0 0 94.75 72.25 V 116.23 A 19.5 19.5 0 1 0 101.25 130.75 V 96.12 l 28.32 8.49 A 3.25 3.25 0 0 0 133.75 101.5 V 82 A 3.25 3.25 0 0 0 131.43 78.89 Z" fill="#ededee"/>
 </svg>

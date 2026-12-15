@@ -2,19 +2,22 @@
 use super::format::{fmt, spark_points};
 use crate::device::KeyView;
 
-/// (label, unit, color) per metric, as METRICS in the old plugin.
-pub fn metric_info(metric: &str) -> Option<(&'static str, &'static str, &'static str)> {
+/// (label, unit) per metric, as METRICS in the old plugin.
+pub fn metric_info(metric: &str) -> Option<(&'static str, &'static str)> {
     Some(match metric {
-        "cpu" => ("CPU", "%", "#3b82f6"),
-        "ram" => ("RAM", "%", "#a855f7"),
-        "gpu" => ("GPU", "%", "#22c55e"),
-        "gputemp" => ("GPU", "°C", "#f97316"),
-        "vram" => ("VRAM", "GB", "#eab308"),
-        "netdown" => ("DOWN", "MB/s", "#06b6d4"),
-        "netup" => ("UP", "MB/s", "#ec4899"),
+        "cpu" => ("CPU", "%"),
+        "ram" => ("RAM", "%"),
+        "gpu" => ("GPU", "%"),
+        "gputemp" => ("GPU", "°C"),
+        "vram" => ("VRAM", "GB"),
+        "netdown" => ("DOWN", "MB/s"),
+        "netup" => ("UP", "MB/s"),
         _ => return None,
     })
 }
+
+/// One neutral colour for every graph: the title says which value it is.
+const LINE: &str = "#9a9aa2";
 
 /// Scale top of the sparkline: 100 for %/°C, total VRAM for VRAM, the history peak (at least 1) for network.
 fn scale(metric: &str, hist: &[f64], vram_total: Option<f64>) -> f64 {
@@ -26,7 +29,8 @@ fn scale(metric: &str, hist: &[f64], vram_total: Option<f64>) -> f64 {
 }
 
 pub fn metric_view(metric: &str, value: Option<f64>, hist: &[f64], vram_total: Option<f64>, font: &serde_json::Value) -> KeyView {
-    let (label, unit, c) = metric_info(metric).unwrap_or(("?", "", "#64748b"));
+    let (label, unit) = metric_info(metric).unwrap_or(("?", ""));
+    let c = LINE;
     let max = scale(metric, hist, vram_total);
     let (text, unit) = fmt(value, unit);
     let pct = (value.unwrap_or(0.0) / max).clamp(0.0, 1.0);
@@ -50,7 +54,7 @@ pub fn metric_view(metric: &str, value: Option<f64>, hist: &[f64], vram_total: O
         String::new()
     };
     let svg = format!(
-        r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="196" height="196" fill="#0b0b0f"/>{curve}<rect x="0" y="188" width="{:.1}" height="8" fill="{c}"/></svg>"##,
+        r##"<svg width="196" height="196" viewBox="0 0 196 196" fill="none" xmlns="http://www.w3.org/2000/svg"><rect width="196" height="196" fill="#111113"/>{curve}<rect x="0" y="188" width="{:.1}" height="8" fill="{c}"/></svg>"##,
         196.0 * pct
     );
     // Two lines: "DOWN 250 kB/s" in one line was cut off on the key.
@@ -82,7 +86,7 @@ mod tests {
         // Same shape vocabulary as the SVGs the device is known to draw: rect + path, no scaling viewBox.
         assert!(s.starts_with(r#"<svg width="196" height="196" viewBox="0 0 196 196""#), "{s}");
         assert!(!s.contains("<polyline") && !s.contains("<polygon"), "{s}");
-        assert!(s.contains("<path d=\"M") && s.contains("#a855f7"));
+        assert!(s.contains("<path d=\"M") && s.contains(LINE));
     }
 
     #[test]

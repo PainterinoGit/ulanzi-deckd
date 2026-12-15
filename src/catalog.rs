@@ -213,6 +213,7 @@ fn build() -> Vec<Action> {
             json!({"Method": "GET", "Url": "", "Body": "", "Secret": ""}),
             json!({"Method": "POST", "Url": "https://example.org/hook", "Body": "{}", "Secret": ""}),
         ),
+        action(crate::widgets::NONE, "system", "Keine Funktion"),
         action(crate::widgets::ACTION, "system", "Widget").with(
             vec![field("widgets", "Widgets (lang drücken: nächstes)", "widgets")],
             json!({"widgets": []}),

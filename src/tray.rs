@@ -145,10 +145,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             0
         }
-        // Log-off or shutdown ends deckd without warning: the real microphone first.
+        // Log-off or shutdown ends deckd without warning: the real microphone, then the deck.
         WM_ENDSESSION => {
             if wparam != 0 {
                 crate::voice::end_of_session();
+                if let Ok(a) = std::env::var("APPDATA") {
+                    crate::device::hid::switch_off_if_wanted(&std::path::Path::new(&a).join(r"deckd\deckd.toml"));
+                }
             }
             0
         }

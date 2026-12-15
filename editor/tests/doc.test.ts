@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addApp, removeApp } from "../src/lib/doc";
 import { addFolder, addKey, copyKey, deleteKey, deletePage, moveKey, pageTree, renamePage, SLOTS } from "../src/lib/doc";
 import { mergeParams, updateKey as changed } from "../src/lib/doc";
-import { carriesExtras, extraOk, FOLDER, parentOf } from "../src/lib/doc";
+import { carriesExtras, extraOk, FOLDER, NONE, parentOf, shownKind, showable } from "../src/lib/doc";
 import { sample as base } from "./sample";
 import { action, sample } from "./sample";
 
@@ -145,5 +145,19 @@ describe("double and long press", () => {
     expect([carriesExtras(cpu), extraOk(cpu)]).toEqual([true, false]);
     const plugin = entry("com.example.plugin.x", { group: "plugin:Example" });
     expect([carriesExtras(plugin), extraOk(plugin), carriesExtras(undefined)]).toEqual([false, false, false]);
+  });
+
+  it("keeps display and function of a key apart", () => {
+    const entry = (id: string) => action(id, {}, 1);
+    const moon = entry("com.deckd.widget.moon"), timer = entry("com.deckd.widget.timer");
+    const cat = [moon, timer, entry(NONE)];
+    expect([showable(moon), showable(timer), showable(entry(NONE))]).toEqual([true, false, false]);
+    // The press tabs belong to keys with a function: not to widget actions, but to "no function" with a widget shown.
+    expect([carriesExtras(moon), carriesExtras(timer), carriesExtras(entry("com.deckd.widget")), carriesExtras(entry(NONE))]).toEqual([false, false, false, true]);
+    const key = (act: string, param: Record<string, any>) => ({ action: act, title: "", param, font: {}, icons: [] });
+    expect(shownKind(key(NONE, { shown: "playing" }), cat)).toBe("playing");
+    expect(shownKind(key("x", { shown: { kind: "countdown", target: "t" } }), cat)).toBe("countdown");
+    expect(shownKind(key(moon.id, {}), cat)).toBe("moon");
+    expect([shownKind(key(timer.id, {}), cat), shownKind(key(NONE, {}), cat)]).toEqual(["", ""]);
   });
 });

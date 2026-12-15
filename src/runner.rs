@@ -344,7 +344,7 @@ impl Runner {
             return Ok(());
         }
         let keys: Vec<_> = self.profile.pages.get(self.nav.current()).into_iter().flat_map(|p| p.keys.iter())
-            .filter(|(_, d)| crate::widgets::is_key(&d.action)).collect();
+            .filter(|(_, d)| crate::widgets::draws(d)).collect();
         if keys.is_empty() {
             self.kw_shown.clear();
             return Ok(());
@@ -363,7 +363,7 @@ impl Runner {
     }
 
     fn view_at(&self, id: KeyId, def: &crate::profile::KeyDef) -> KeyView {
-        if crate::widgets::is_key(&def.action) {
+        if crate::widgets::draws(def) {
             return self.key_widget_view(id, def);
         }
         match self.plugin_views.get(&(self.nav.current().to_string(), id)) {
@@ -642,10 +642,8 @@ impl Runner {
         if let Some(p) = self.profile.pages.get(self.nav.current()) {
             for k in p.keys.values() {
                 on_page |= k.action.starts_with(SYSMON) && k.action != MUTE_ACTION;
-                if crate::widgets::is_key(&k.action) {
-                    for w in crate::widgets::items_of_def(k) {
-                        on_page |= shown(&w);
-                    }
+                for w in crate::widgets::items_of_def(k) {
+                    on_page |= shown(&w);
                 }
             }
         }
@@ -2286,6 +2284,18 @@ mod tests {
         // Unknown kinds are skipped: two widgets, so the next hold goes back to the counter.
         r.widget_key_up(id, crate::gesture::LONG).unwrap();
         assert_eq!(r.key_widgets[&(page, id)].0, 0);
+    }
+
+    #[test]
+    fn a_key_can_show_a_widget_and_still_run_its_action() {
+        let (r, _mock, _opens) = setup();
+        let id = KeyId::parse("4_2").unwrap();
+        let key = |action: &str, param: serde_json::Value| crate::profile::KeyDef { action: action.into(), param, title: String::new(), font: serde_json::json!({}), icons: vec![], double: None, long: None };
+        let shown = key("com.ulanzi.ulanzideck.system.multimedia", serde_json::json!({"Hotkey": "Play_Pause", "shown": "calendar"}));
+        assert!(r.view_at(id, &shown).icon.is_some(), "the widget is the picture");
+        // Its press stays an ordinary press: only widget actions take the widget path in the runner.
+        assert!(!crate::widgets::is_key(&shown.action) && crate::widgets::draws(&shown));
+        assert!(r.view_at(id, &key("com.ulanzi.ulanzideck.system.multimedia", serde_json::json!({"Hotkey": "Play_Pause"}))).icon.is_none());
     }
 
     #[test]

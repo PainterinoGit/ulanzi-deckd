@@ -72,6 +72,23 @@ pub fn open(brightness: u8, font: &serde_json::Value) -> anyhow::Result<HidDeck>
     Ok(deck)
 }
 
+/// Turns the backlight off through a handle of its own (the run loop may still hold the main one).
+/// The deck keeps this until deckd sets a brightness again; untested whether its firmware still shows the standby picture dimly.
+pub fn switch_off() -> anyhow::Result<()> {
+    let path = find_path().ok_or_else(|| anyhow::anyhow!("D200 not found"))?;
+    let mut deck = HidDeck { dev: crate::winio::OverlappedFile::open(&path)?, screen_font: serde_json::Value::Null, screen: Default::default() };
+    deck.send(&packet(CMD_HANDSHAKE, b""))?;
+    deck.set_brightness(0)
+}
+
+/// Quit or Windows shutdown: dark deck if the setting `deck.off_with_pc` is on. `toml`: path of deckd.toml.
+pub fn switch_off_if_wanted(toml: &std::path::Path) {
+    if crate::config::load(toml).deck.off_with_pc
+        && let Err(e) = switch_off() {
+            tracing::warn!("deck not switched off: {e:#}");
+        }
+}
+
 impl HidDeck {
     fn send(&mut self, report: &[u8]) -> anyhow::Result<()> {
         // Windows HID: report ID 0x00 + 1024 data bytes (HidP_GetCaps: 1025).

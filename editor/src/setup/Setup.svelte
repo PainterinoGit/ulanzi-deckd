@@ -7,6 +7,7 @@
   import Step from "./Step.svelte";
   import Update from "./Update.svelte";
   import Voice from "./Voice.svelte";
+  import DeckOff from "./DeckOff.svelte";
   import Mcp from "./Mcp.svelte";
 
   type Cls = "" | "ok" | "wait" | "bad";
@@ -315,6 +316,8 @@
   </Step>
 
   <Voice {unsaved} beat={s} />
+
+  <DeckOff />
 
   <Mcp />
 

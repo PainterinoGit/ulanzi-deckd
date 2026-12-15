@@ -111,7 +111,7 @@ impl Now {
     }
 }
 
-const BG: &str = "#0d0d11";
+const BG: &str = "#111113";
 const ACCENT: &str = "#38bdf8";
 const FONT: &str = "Segoe UI, Arial, sans-serif";
 
@@ -126,11 +126,9 @@ fn line(x: u16, y: u16, size: u16, fill: &str, s: &str) -> String {
 
 fn frame(inner: &str, key: bool) -> String {
     let w = if key { 196 } else { 458 };
-    let inset = w - 8;
     format!(
         r##"<svg width="{w}" height="196" viewBox="0 0 {w} 196" fill="none" xmlns="http://www.w3.org/2000/svg">
 <rect width="{w}" height="196" fill="{BG}"/>
-<rect x="4" y="4" width="{inset}" height="188" rx="16" fill="{ACCENT}" fill-opacity="0.10" stroke="{ACCENT}" stroke-width="4"/>
 {inner}
 </svg>"##
     )
@@ -164,16 +162,31 @@ pub fn is_key(action: &str) -> bool {
     action == ACTION || action.starts_with(PREFIX)
 }
 
+/// An action that does nothing: a key that only shows a widget (`param["shown"]`) has no function of its own.
+pub const NONE: &str = "com.deckd.none";
+
 /// The widgets of a widget key: the list of the old multi-widget action, or the one kind named by the action.
+/// Any other key may show one widget as its picture: `param["shown"]` is a kind, or `{"kind": .., options}`.
 pub fn items_of_def(def: &crate::profile::KeyDef) -> Vec<Item> {
     if def.action == ACTION {
         return items_of(&def.param);
     }
-    let Some(kind) = def.action.strip_prefix(PREFIX).and_then(|k| serde_json::from_value(k.into()).ok()) else { return Vec::new() };
-    let p = &def.param;
+    let (kind, p) = match def.action.strip_prefix(PREFIX) {
+        Some(k) => (k, &def.param),
+        None => match &def.param["shown"] {
+            serde_json::Value::String(k) => (k.as_str(), &serde_json::Value::Null),
+            s => (s["kind"].as_str().unwrap_or_default(), s),
+        },
+    };
+    let Ok(kind) = serde_json::from_value(kind.into()) else { return Vec::new() };
     let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
     let zones = ["zone1", "zone2", "zone3"].iter().map(|k| text(k)).filter(|z| !z.is_empty()).collect();
     vec![Item { kind, target: text("target"), zones, minutes: p["minutes"].as_f64().map_or(0, |m| m.clamp(0.0, 999.0) as u32), device: text("device") }]
+}
+
+/// The key's picture is drawn by a widget: it is a widget key, or a key that shows a widget besides its action.
+pub fn draws(def: &crate::profile::KeyDef) -> bool {
+    is_key(&def.action) || !items_of_def(def).is_empty()
 }
 
 /// The widgets a key's settings name; unknown kinds are skipped.
@@ -597,6 +610,20 @@ mod tests {
         assert_eq!(items_of_def(&key("com.deckd.widget.timer", serde_json::json!({"minutes": 12})))[0].minutes, 12);
         assert!(items_of_def(&key("com.deckd.widget.nonsense", serde_json::json!({}))).is_empty());
         assert_eq!(items_of_def(&key(ACTION, serde_json::json!({"widgets": ["moon"]})))[0].kind, Widget::Moon);
+    }
+
+    #[test]
+    fn any_key_can_show_a_widget_besides_its_action() {
+        let key = |action: &str, param: serde_json::Value| crate::profile::KeyDef { action: action.into(), param, title: String::new(), font: serde_json::json!({}), icons: vec![], double: None, long: None };
+        let by_name = key(NONE, serde_json::json!({"shown": "playing"}));
+        assert_eq!(items_of_def(&by_name)[0].kind, Widget::Playing);
+        let with_options = key("com.ulanzi.ulanzideck.obsstudio.scene", serde_json::json!({"target": "Cam", "shown": {"kind": "countdown", "target": "2030-01-01 00:00"}}));
+        let item = &items_of_def(&with_options)[0];
+        assert_eq!((item.kind, item.target.as_str()), (Widget::Countdown, "2030-01-01 00:00"), "the widget's own options, not the action's");
+        for none in [key(NONE, serde_json::json!({})), key(NONE, serde_json::json!({"shown": "nonsense"})), key(NONE, serde_json::json!({"shown": null}))] {
+            assert!(!draws(&none));
+        }
+        assert!(draws(&key("com.deckd.widget.moon", serde_json::json!({}))) && draws(&key(ACTION, serde_json::json!({}))));
     }
 
     #[test]
