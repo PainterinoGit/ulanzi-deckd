@@ -95,7 +95,7 @@ fn refresh(hwnd: HWND, add: bool) {
         n.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
         n.uCallbackMessage = WM_TRAY;
         n.hIcon = if s.deck == Part::Ok { c.icon_on } else { c.icon_off };
-        copy_into(&mut n.szTip, &format!("deckd – {}", s.summary()));
+        copy_into(&mut n.szTip, &format!("deckd {}\n{}", env!("CARGO_PKG_VERSION"), s.summary()));
         unsafe { Shell_NotifyIconW(if add { NIM_ADD } else { NIM_MODIFY }, &n) };
     });
 }
