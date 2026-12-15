@@ -13,6 +13,22 @@ pub struct Config {
     pub voice: VoiceCfg,
     pub mcp: McpCfg,
     pub deck: DeckCfg,
+    pub update: UpdateCfg,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct UpdateCfg {
+    /// Look for newer releases on GitHub (at the start, then every few hours).
+    pub check: bool,
+    /// The version the user postponed with "Later": not offered again in a window.
+    pub later: String,
+}
+
+impl Default for UpdateCfg {
+    fn default() -> Self {
+        UpdateCfg { check: true, later: String::new() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -129,7 +145,7 @@ pub fn load_checked(path: &std::path::Path) -> Result<Config, String> {
 
 /// Keys in the file that deckd does not know ("section.key"), for a warning in the log.
 pub fn unknown_keys(text: &str) -> Vec<String> {
-    const KNOWN: [&str; 12] = ["deck.off_with_pc", "mcp.enabled", "discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone", "voice.playback_before", "voice.communications", "voice.playback_communications_before"];
+    const KNOWN: [&str; 14] = ["update.check", "update.later", "deck.off_with_pc", "mcp.enabled", "discord.output_devices", "clock.folder", "twitch.client_id", "log.level", "plugins.node", "voice.enabled", "voice.microphone", "voice.playback_before", "voice.communications", "voice.playback_communications_before"];
     let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
     let mut out = Vec::new();
     for (section, v) in &table {
@@ -179,7 +195,12 @@ impl Config {
              off_with_pc = {}\n\n\
              [mcp]\n\
              # AI assistants may read and change pages and keys; keys that start programs stay yours.\n\
-             enabled = {}\n",
+             enabled = {}\n\n\
+             [update]\n\
+             # false: deckd never asks GitHub for newer versions.\n\
+             check = {}\n\
+             # The version you postponed with \"Later\" (set by the window).\n\
+             later = {}\n",
             toml::Value::String(self.clock.folder.clone()),
             toml::Value::String(self.twitch.client_id.clone()),
             toml::Value::String(self.log.level.clone()),
@@ -191,6 +212,8 @@ impl Config {
             toml::Value::String(self.voice.playback_communications_before.clone()),
             self.deck.off_with_pc,
             self.mcp.enabled,
+            self.update.check,
+            toml::Value::String(self.update.later.clone()),
         );
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -265,7 +288,7 @@ mod tests {
     #[test]
     fn saved_file_has_comments_and_loads_back() {
         let p = tmp("save", None);
-        let c = Config { plugins: Default::default(), voice: Default::default(), mcp: McpCfg { enabled: true }, deck: DeckCfg { off_with_pc: true },
+        let c = Config { plugins: Default::default(), voice: Default::default(), mcp: McpCfg { enabled: true }, deck: DeckCfg { off_with_pc: true }, update: UpdateCfg { check: false, later: "0.9.0".into() },
             discord: DiscordCfg { output_devices: vec!["Kopfhörer (Realtek".into(), "a \"quoted\" name".into()] },
             clock: ClockCfg { folder: "Dash".into() },
             twitch: TwitchCfg { client_id: "abc123".into() },
@@ -279,6 +302,14 @@ mod tests {
         }
         assert_eq!(load(&p), c);
         std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn update_check_is_on_unless_switched_off() {
+        assert!(Config::default().update.check);
+        let c: Config = toml::from_str("[update]\ncheck = false\n").unwrap();
+        assert!(!c.update.check);
+        assert!(unknown_keys("[update]\ncheck = true\nlater = \"1.0.0\"").is_empty());
     }
 
     #[test]

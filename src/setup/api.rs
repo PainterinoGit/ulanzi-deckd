@@ -208,7 +208,16 @@ impl Api {
                 }
                 None => return bad_json(),
             },
-            ("GET", "/api/update") => Ok(json!({"current": self.update.current()})),
+            ("GET", "/api/update") => Ok(self.update_json()),
+            ("POST", "/api/update/setting") => match parsed().and_then(|v| v["check"].as_bool()) {
+                Some(on) => self.edit_update(|u| u.check = on).map(|()| self.update_json()),
+                None => return bad_json(),
+            },
+            // "Later": the version on offer is not offered again.
+            ("POST", "/api/update/later") => match self.update.found() {
+                Some(v) => self.edit_update(|u| u.later = v).map(|()| self.update_json()),
+                None => return (400, json!({"error": "no update is on offer"}).to_string()),
+            },
             ("POST", "/api/update/check") => self.update.check().map(|r| json!({"latest": r.map(|r| r.version)})),
             ("POST", "/api/update/install") => self.update.start(&self.paths.current_exe).map(|()| json!({"started": true})),
             ("GET", "/api/update/progress") => Ok(self.update.progress()),
@@ -435,6 +444,17 @@ impl Api {
         }
         let mut c = crate::config::load_checked(&self.config_path()).map_err(anyhow::Error::msg)?;
         c.mcp.enabled = on;
+        c.save(&self.config_path())
+    }
+
+    fn update_json(&self) -> serde_json::Value {
+        let u = crate::config::load(&self.config_path()).update;
+        json!({"current": self.update.current(), "latest": self.update.found(), "check": u.check, "later": u.later})
+    }
+
+    fn edit_update(&self, f: impl FnOnce(&mut crate::config::UpdateCfg)) -> anyhow::Result<()> {
+        let mut c = crate::config::load_checked(&self.config_path()).map_err(anyhow::Error::msg)?;
+        f(&mut c.update);
         c.save(&self.config_path())
     }
 
@@ -930,7 +950,15 @@ mod tests {
     fn update_routes() {
         let e = Env::new("update");
         let mut api = e.api();
-        assert_eq!(json(api.handle("GET", "/api/update", b"")).1, serde_json::json!({"current": "0.1.0"}));
+        assert_eq!(json(api.handle("GET", "/api/update", b"")).1, serde_json::json!({"current": "0.1.0", "latest": null, "check": true, "later": ""}));
+        assert_eq!(json(api.handle("POST", "/api/update/setting", br#"{"check":false}"#)).1["check"], false);
+        assert!(!crate::config::load(&api.config_path()).update.check);
+        assert_eq!(api.handle("POST", "/api/update/setting", b"{}").0, 400);
+        assert_eq!(api.handle("POST", "/api/update/later", b"{}").0, 400, "nothing on offer");
+        api.update.pretend_found("0.2.0");
+        let v = json(api.handle("POST", "/api/update/later", b"{}")).1;
+        assert_eq!((v["latest"].as_str(), v["later"].as_str()), (Some("0.2.0"), Some("0.2.0")));
+        assert_eq!(crate::config::load(&api.config_path()).update.later, "0.2.0");
         assert_eq!(api.handle("POST", "/api/update/check", b"{}").0, 500, "nothing listens there");
         assert_eq!(api.handle("POST", "/api/update/finish", b"{}").0, 400, "nothing installed yet");
         assert_eq!(api.handle("POST", "/api/update/install", b"{}").0, 200);

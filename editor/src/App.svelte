@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import AppSettings from "./keys/AppSettings.svelte";
+  import UpdateAsk from "./keys/UpdateAsk.svelte";
   import Keys from "./keys/Keys.svelte";
   import Plugins from "./plugins/Plugins.svelte";
   import { api, session, ui } from "./lib/api.svelte";
   import { language, onLanguage, setLanguage, t } from "./lib/i18n";
   import Icon from "./lib/Icon.svelte";
+  import { refresh } from "./lib/update.svelte";
   import { createStore } from "./lib/store.svelte";
   import type { Drafts } from "./setup/drafts";
   import Setup from "./setup/Setup.svelte";
@@ -20,6 +22,14 @@
   $effect(() => void (document.documentElement.lang = lang));
   onLanguage((l) => (lang = l));
   onMount(() => void api("GET", "/api/status").then((r) => setLanguage(r.data?.language === "de" ? "de" : "en")).catch(() => {}));
+
+  // deckd checks GitHub in the background; the window asks what it found now and then.
+  onMount(() => {
+    const look = () => void refresh().catch(() => {});
+    look();
+    const timer = setInterval(look, 10 * 60 * 1000);
+    return () => clearInterval(timer);
+  });
 
   /** Ends deckd's window; a browser tab can only be closed by hand. */
   function leave() {
@@ -73,6 +83,7 @@
   {#if ui.settings}
     <AppSettings {store} />
   {/if}
+  <UpdateAsk unsaved={!!store.doc && store.dirty} />
   {#if closing}
     <div class="veil">
       <div class="dialog" id="close-ask" role="alertdialog" aria-labelledby="close-text">

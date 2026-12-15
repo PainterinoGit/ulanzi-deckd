@@ -25,6 +25,8 @@ pub struct Updater {
     base: String,
     current: &'static str,
     job: Arc<Mutex<Job>>,
+    /// The newest version the last check found (None: none newer, or no check yet).
+    found: Arc<Mutex<Option<String>>>,
 }
 
 /// The download running in the background, and what became of it.
@@ -55,7 +57,7 @@ impl Updater {
     }
 
     pub(crate) fn with(base: String, current: &'static str) -> Self {
-        Updater { base, current, job: Default::default() }
+        Updater { base, current, job: Default::default(), found: Default::default() }
     }
 
     pub fn current(&self) -> &str {
@@ -73,8 +75,24 @@ impl Updater {
         }
     }
 
+    /// The version the last check found, for the window's offer.
+    pub fn found(&self) -> Option<String> {
+        self.found.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pretend_found(&self, version: &str) {
+        *self.found.lock().unwrap() = Some(version.into());
+    }
+
     /// The newest release, when it is newer than this deckd.
     pub fn check(&self) -> anyhow::Result<Option<Release>> {
+        let r = self.look()?;
+        *self.found.lock().unwrap_or_else(|e| e.into_inner()) = r.as_ref().map(|r| r.version.clone());
+        Ok(r)
+    }
+
+    fn look(&self) -> anyhow::Result<Option<Release>> {
         let url = format!("{}/repos/{REPOSITORY}/releases/latest", self.base);
         let mut r = self.get(&url, "application/vnd.github+json", Duration::from_secs(15))?;
         let v: Value = serde_json::from_reader(r.body_mut().with_config().limit(1024 * 1024).reader()).context("unreadable answer")?;
@@ -179,22 +197,25 @@ impl Updater {
     }
 }
 
-/// Looks after the start and once a day; each new version is told once.
-pub fn watch(updater: Updater, tell: impl Fn(&str) + Send + 'static) {
+/// Looks after the start and then every 6 hours, unless `update.check` is off in `config`; each new version is told once.
+pub fn watch(updater: Updater, config: std::path::PathBuf, tell: impl Fn(&str) + Send + 'static) {
     std::thread::spawn(move || {
         let mut told = String::new();
         loop {
             std::thread::sleep(Duration::from_secs(30));
-            match updater.check() {
-                Ok(Some(r)) if r.version != told => {
-                    tracing::info!("deckd {} is available", r.version);
-                    tell(&r.version);
-                    told = r.version;
+            let cfg = crate::config::load(&config).update;
+            if cfg.check {
+                match updater.check() {
+                    Ok(Some(r)) if r.version != told && r.version != cfg.later => {
+                        tracing::info!("deckd {} is available", r.version);
+                        tell(&r.version);
+                        told = r.version;
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::debug!("update check: {e:#}"),
                 }
-                Ok(_) => {}
-                Err(e) => tracing::debug!("update check: {e:#}"),
             }
-            std::thread::sleep(Duration::from_secs(24 * 60 * 60));
+            std::thread::sleep(Duration::from_secs(6 * 60 * 60));
         }
     });
 }
@@ -242,6 +263,16 @@ mod tests {
             let found = updater(&base).check().unwrap();
             assert_eq!(found.map(|r| r.version).as_deref(), expected, "{tag}");
         }
+    }
+
+    #[test]
+    fn the_last_find_is_remembered() {
+        let base = github("v0.2.0", digest(NEW));
+        let u = updater(&base);
+        assert_eq!(u.found(), None);
+        u.check().unwrap();
+        assert_eq!(u.found().as_deref(), Some("0.2.0"));
+        assert_eq!(Updater::with(github("v0.1.0", digest(NEW)), "0.1.0").found(), None);
     }
 
     #[test]

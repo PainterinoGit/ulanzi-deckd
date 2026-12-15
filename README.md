@@ -279,7 +279,7 @@ Without explicit settings, the Discord volume key cycles through `50 / 100 / 150
 
 ## Updates
 
-In the setup window, **Update** checks for a newer release, downloads it, verifies its SHA-256 checksum, and replaces `deckd.exe` (keeping the previous binary as `deckd.prev.exe`). `deckd` also checks once a day and notifies you in the tray.
+In the setup window, **Update** checks for a newer release, downloads it, verifies its SHA-256 checksum, and replaces `deckd.exe` (keeping the previous binary as `deckd.prev.exe`). `deckd` also checks at the start and every few hours, notifies you in the tray, and offers the update in a popup in the editor (**Update now** / **Later**; a postponed version is not offered again). **Check for updates automatically** in the Update section (or `[update] check = false` in `deckd.toml`) switches the check off.
 
 ---
 

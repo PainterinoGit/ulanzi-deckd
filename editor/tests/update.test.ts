@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App.svelte";
 import { resetSession } from "../src/lib/api.svelte";
+import { resetUpdate } from "../src/lib/update.svelte";
 import { service, status } from "./fake";
 
 const $ = <T extends Element = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -25,6 +26,7 @@ async function click(sel: string) {
 beforeEach(() => {
   vi.useFakeTimers();
   resetSession();
+  resetUpdate();
 });
 afterEach(() => {
   cleanup();
@@ -74,5 +76,33 @@ describe("updates", () => {
     s.routes["POST /api/update/check"] = [500, { error: "private" }];
     await click("#update-check");
     expect($("#update-st").textContent).toContain("private");
+  });
+
+  it("asks in a popup once per version: later is remembered, now installs", async () => {
+    const idle = { running: false, done: 0, total: 0, speed: 0, installed: null, error: null };
+    const s = await open({ "GET /api/update": { current: "0.1.0", latest: "0.2.0", check: true, later: "" }, "GET /api/update/progress": idle,
+      "POST /api/update/later": { current: "0.1.0", latest: "0.2.0", check: true, later: "0.2.0" }, "POST /api/update/install": { started: true } });
+    expect($("#update-ask").textContent).toContain("0.2.0");
+    await click("#ask-later");
+    expect(s.posts("/api/update/later")).toHaveLength(1);
+    expect($("#update-ask")).toBeNull();
+    resetUpdate();
+    s.routes["GET /api/update"] = { current: "0.1.0", latest: "0.3.0", check: true, later: "0.2.0" };
+    cleanup();
+    render(App);
+    await settle();
+    expect($("#update-ask").textContent).toContain("0.3.0");
+    await click("#ask-install");
+    expect(s.posts("/api/update/install")).toHaveLength(1);
+  });
+
+  it("never asks while checking is off, and the switch is saved", async () => {
+    const s = await open({ "GET /api/update": { current: "0.1.0", latest: "0.2.0", check: false, later: "" },
+      "POST /api/update/setting": { current: "0.1.0", latest: "0.2.0", check: true, later: "" } });
+    expect($("#update-ask")).toBeNull();
+    expect($<HTMLInputElement>("#update-auto").checked).toBe(false);
+    await click("#update-auto");
+    expect(s.calls.find((c) => c.path === "/api/update/setting")?.body).toEqual({ check: true });
+    expect($("#update-ask")).not.toBeNull();
   });
 });
